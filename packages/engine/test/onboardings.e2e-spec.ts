@@ -25,6 +25,7 @@ import {
 import { AgreementsService } from '../src/agreements/agreements.service';
 import { OnboardingAgreementsRepository } from '../src/onboardings/onboarding-agreements.repository';
 import { OnboardingsRepository } from '../src/onboardings/onboardings.repository';
+import { CustomersRepository } from '../src/customers/customers.repository';
 import { OrganizationsRepository } from '../src/organizations/organizations.repository';
 import { OnboardingsService } from '../src/onboardings/onboardings.service';
 import { AuditService } from '../src/audit/audit.service';
@@ -325,6 +326,7 @@ describe('OnboardingsController (e2e)', () => {
       scores: {},
       agreementStatus: 'not_accepted',
       pendingConnector: null,
+      customerId: null,
       ...summary,
     }));
 
@@ -2148,7 +2150,12 @@ describe('OnboardingsController (e2e)', () => {
         config: {},
         async: false,
       },
-      execution: { onboardingId, stepName: 'collect_email' },
+      execution: {
+        onboardingId,
+        stepName: 'collect_email',
+        customerId: null,
+        customerExternalId: null,
+      },
       context: { email: 'person@example.com' },
       payload: { email: 'person@example.com' },
       payloadFieldSources: { email: 'email' },
@@ -2179,7 +2186,12 @@ describe('OnboardingsController (e2e)', () => {
         config: {},
         async: false,
       },
-      execution: { onboardingId, stepName: 'accept_terms' },
+      execution: {
+        onboardingId,
+        stepName: 'accept_terms',
+        customerId: null,
+        customerExternalId: null,
+      },
       context: { email: 'person@example.com', acceptedTerms: true },
       payload: { email: 'person@example.com', acceptedTerms: true },
       payloadFieldSources: {
@@ -2194,7 +2206,12 @@ describe('OnboardingsController (e2e)', () => {
         config: {},
         async: false,
       },
-      execution: { onboardingId, stepName: 'accept_terms' },
+      execution: {
+        onboardingId,
+        stepName: 'accept_terms',
+        customerId: null,
+        customerExternalId: null,
+      },
       context: { email: 'person@example.com', acceptedTerms: true },
       payload: { email: 'person@example.com' },
       payloadFieldSources: { email: 'email' },
@@ -2249,7 +2266,12 @@ describe('OnboardingsController (e2e)', () => {
         config: {},
         async: false,
       },
-      execution: { onboardingId, stepName: 'collect_structured' },
+      execution: {
+        onboardingId,
+        stepName: 'collect_structured',
+        customerId: null,
+        customerExternalId: null,
+      },
       context: submittedData,
       payload: submittedData,
       payloadFieldSources: {
@@ -2376,7 +2398,12 @@ describe('OnboardingsController (e2e)', () => {
 
     expect(verifySpy).toHaveBeenCalledWith(
       expect.objectContaining({
-        execution: { onboardingId: matchingOnboardingId, stepName: 'collect_details' },
+        execution: {
+          onboardingId: matchingOnboardingId,
+          stepName: 'collect_details',
+          customerId: null,
+          customerExternalId: null,
+        },
         context: { country: 'US', taxId: 'ABC', currentOnly: 'visible' },
         payload: { country: 'US', taxId: 'ABC', currentOnly: 'visible' },
         payloadFieldSources: {
@@ -3651,6 +3678,7 @@ describe('OnboardingsController (e2e)', () => {
       getApp().get(AgreementsService),
       getApp().get(OnboardingAgreementsRepository),
       getApp().get(OrganizationsRepository),
+      getApp().get(CustomersRepository),
     );
 
     await expect(
@@ -3694,6 +3722,9 @@ describe('OnboardingsController (e2e)', () => {
           return response;
         });
 
+      // `pg_stat_activity.query` is cut at `track_activity_query_size` (1024 bytes) and the entity's
+      // column list now fills it, so the trailing `FOR NO KEY UPDATE` never shows: recognise the
+      // select blocked on the row lock by its head instead.
       const barrierDeadline = Date.now() + 5000;
       let lockWaitObserved = false;
       while (!lockWaitObserved && !staleSettled && Date.now() < barrierDeadline) {
@@ -3701,7 +3732,7 @@ describe('OnboardingsController (e2e)', () => {
           `SELECT 1
            FROM pg_stat_activity
            WHERE wait_event_type = 'Lock'
-             AND query ILIKE '%FOR NO KEY UPDATE%'
+             AND query LIKE 'SELECT "OnboardingEntity"."id"%'
              AND pid <> pg_backend_pid()
            LIMIT 1`,
         );
@@ -3767,7 +3798,7 @@ describe('OnboardingsController (e2e)', () => {
           `SELECT 1
            FROM pg_stat_activity
            WHERE wait_event_type = 'Lock'
-             AND query ILIKE '%FOR NO KEY UPDATE%'
+             AND query LIKE 'SELECT "OnboardingEntity"."id"%'
              AND pid <> pg_backend_pid()
            LIMIT 1`,
         );
@@ -3824,6 +3855,7 @@ describe('OnboardingsController (e2e)', () => {
       { name: '0003_better_auth_schema_2056060800000' },
       { name: '0004_organization_ownership_2056147200000' },
       { name: '0005_single_admin_role_and_superadmin_membership_2056233600000' },
+      { name: '0006_customers_2056320000000' },
     ]);
 
     const tables = await dataSource.query(
@@ -3841,6 +3873,7 @@ describe('OnboardingsController (e2e)', () => {
       { table_name: 'audit_log' },
       { table_name: 'client_webhook_outbox' },
       { table_name: 'connectors' },
+      { table_name: 'customers' },
       { table_name: 'encryption_keys' },
       { table_name: 'migrations' },
       { table_name: 'onboarding_agreement_statuses' },
@@ -3962,6 +3995,20 @@ describe('OnboardingsController (e2e)', () => {
         is_nullable: 'YES',
         column_default: null,
       },
+      {
+        column_name: 'customer_id',
+        data_type: 'uuid',
+        udt_name: 'uuid',
+        is_nullable: 'YES',
+        column_default: null,
+      },
+      {
+        column_name: 'customer_external_id',
+        data_type: 'character varying',
+        udt_name: 'varchar',
+        is_nullable: 'YES',
+        column_default: null,
+      },
     ];
 
     expect(byColumnName(columns)).toEqual(byColumnName(expectedColumns));
@@ -3989,6 +4036,7 @@ describe('OnboardingsController (e2e)', () => {
         'idx_onboardings_in_progress_version',
         'idx_onboardings_created_at_id',
         'idx_onboardings_organization',
+        'idx_onboardings_customer',
       ]),
     );
     expect(indexesByName.get('onboardings_pkey')).toContain('UNIQUE INDEX onboardings_pkey');

@@ -1,5 +1,5 @@
-import { ApiProperty } from '@nestjs/swagger';
-import { IsNotEmpty, IsString } from 'class-validator';
+import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import { IsNotEmpty, IsOptional, IsString, IsUUID, Length } from 'class-validator';
 
 export class CreateOnboardingDto {
   @ApiProperty({
@@ -11,4 +11,26 @@ export class CreateOnboardingDto {
   @IsString()
   @IsNotEmpty()
   workflowId!: string;
+
+  @ApiPropertyOptional({
+    minLength: 1,
+    maxLength: 255,
+    description:
+      "The consumer's own reference for the customer the onboarding creates. Accepted only by a " +
+      "workflow that has a create-customer step, and unique among the organization's customers.",
+    example: 'crm-1',
+  })
+  @IsOptional()
+  @IsString()
+  @Length(1, 255)
+  externalId?: string;
+
+  @ApiPropertyOptional({
+    format: 'uuid',
+    description:
+      'Id of an existing customer. No workflow accepts one yet: a start that carries it is refused.',
+  })
+  @IsOptional()
+  @IsUUID()
+  customerId?: string;
 }

@@ -1,6 +1,6 @@
 # The step-type vocabulary
 
-Twenty built-in types, what each one exposes as ports, what it collects, and what it publishes to
+Twenty-one built-in types, what each one exposes as ports, what it collects, and what it publishes to
 the document contract. `docs/IMPLEMENTATION.md` §2.1 is the specification; this file is the lookup
 table for authoring, and every value in it is derived from
 `packages/shared/ddl-schema/src/step-types/`.
@@ -38,6 +38,7 @@ entry step — those names are what a `when`, a `fieldMapping` and a submit body
 | `notify`                    | `success`                                                                                                        | `connector`, `recipientField`                                                                                     | none                                                                                                                                |
 | `connector-call`            | `success`, plus `rejected` when a connector declares `canReject`                                                 | `connectors`                                                                                                      | whatever `fields` declares                                                                                                          |
 | `wait-for-external`         | `received`                                                                                                       | `fields`                                                                                                          | whatever `fields` declares                                                                                                          |
+| `create-customer`           | `success`                                                                                                        | —                                                                                                                 | —                                                                                                                                   |
 | `custom`                    | none — its `transitions` name compiled step names                                                                | `transitions`                                                                                                     | whatever `data` declares                                                                                                            |
 | `terminal`                  | none                                                                                                             | `outcome` (`approved` \| `rejected` \| `invalid`)                                                                 | none                                                                                                                                |
 
@@ -79,6 +80,7 @@ listed for a type is `UNKNOWN_PROPERTY`.
 | `notify`                    | —                                                                                            |
 | `connector-call`            | `fields`, `canonical`                                                                        |
 | `wait-for-external`         | —                                                                                            |
+| `create-customer`           | —                                                                                            |
 | `custom`                    | `status`, `data`, `connectors`, `scoring`                                                    |
 | `terminal`                  | —                                                                                            |
 

@@ -870,7 +870,11 @@ describe('http-call', () => {
         request: {
           method: 'POST',
           url: 'https://accounts.example.internal/v1/accounts',
-          headers: { 'Idempotency-Key': '{{execution.onboardingId}}' },
+          headers: {
+            'Idempotency-Key': '{{execution.onboardingId}}',
+            'X-Customer': '{{execution.customerId}}',
+            'X-Customer-External': '{{execution.customerExternalId}}',
+          },
           body: { firstName: '{{payload.firstName}}', town: '{{payload.town}}' },
         },
       },
@@ -1357,5 +1361,76 @@ describe('manual-review, given no invalid edge', () => {
       { status: 'manual.approve', target: 'done' },
       { status: 'manual.reject', target: 'refused' },
     ]);
+  });
+});
+
+describe('create-customer', () => {
+  const terminals = [
+    terminal('done'),
+    terminal('refused', 'rejected'),
+    terminal('void', 'invalid'),
+  ];
+  const createCustomer = (name: string, to = 'done'): RawWorkflowStep => ({
+    name,
+    type: 'create-customer',
+    edges: { success: to },
+  });
+  const workflow = (steps: RawWorkflowStep[], customer?: unknown): unknown => ({
+    id: 'customer',
+    version: 1,
+    ...(customer === undefined ? {} : { customer }),
+    steps: [...steps, ...terminals],
+  });
+
+  it('compiles to one step with no fields and a success transition', () => {
+    const compiled = compileWorkflow(workflow([createCustomer('register')]));
+    const step = compiled.steps.find((candidate) => candidate.name === 'register');
+
+    expect(step).toEqual({
+      name: 'register',
+      status: 'awaiting_user',
+      data: {},
+      transitions: [{ status: 'success', target: 'done' }],
+    });
+  });
+
+  it('publishes a root customer declaration naming the step', () => {
+    const compiled = compileWorkflow(workflow([createCustomer('register')]));
+
+    expect(compiled.customer).toEqual({ mode: 'creates', step: 'register' });
+    expect(validateAndNormalizeWorkflow(workflow([createCustomer('register')])).customer).toEqual({
+      mode: 'creates',
+      step: 'register',
+    });
+  });
+
+  it('declares no customer when no step creates one', () => {
+    expect(compileWorkflow(workflow([])).customer).toBeUndefined();
+  });
+
+  it('refuses two steps that create the customer', () => {
+    expect(() =>
+      compileWorkflow(workflow([createCustomer('first', 'second'), createCustomer('second')])),
+    ).toThrow('WORKFLOW_INVALID');
+  });
+
+  it('accepts a hand-written root declaration naming the publishing step', () => {
+    const compiled = compileWorkflow(
+      workflow([createCustomer('register')], { mode: 'creates', step: 'register' }),
+    );
+
+    expect(compiled.customer).toEqual({ mode: 'creates', step: 'register' });
+  });
+
+  it('refuses a hand-written root declaration naming a different step', () => {
+    expect(() =>
+      compileWorkflow(workflow([createCustomer('register')], { mode: 'creates', step: 'done' })),
+    ).toThrow('WORKFLOW_INVALID');
+  });
+
+  it('refuses a hand-written root declaration naming an unknown step', () => {
+    expect(() => compileWorkflow(workflow([], { mode: 'creates', step: 'nowhere' }))).toThrow(
+      'WORKFLOW_INVALID',
+    );
   });
 });

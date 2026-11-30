@@ -13,7 +13,12 @@ const scope: TemplateScope = {
     address: { city: 'Warsaw' },
   },
   secrets: { kycProvider: { baseUrl: 'https://api.example.com', token: 'secret-token' } },
-  execution: { onboardingId: 'onboarding-1', stepName: 'collect_email' },
+  execution: {
+    onboardingId: 'onboarding-1',
+    stepName: 'collect_email',
+    customerId: null,
+    customerExternalId: null,
+  },
 };
 
 describe('resolveTemplateValue', () => {
@@ -30,6 +35,28 @@ describe('resolveTemplateValue', () => {
     );
     expect(resolveTemplateValue('{{secrets.kycProvider.baseUrl}}/v1/customers', scope)).toBe(
       'https://api.example.com/v1/customers',
+    );
+  });
+
+  it('resolves the customer keys when the onboarding has a customer', () => {
+    const withCustomer: TemplateScope = {
+      ...scope,
+      execution: { ...scope.execution, customerId: 'cust-1', customerExternalId: 'ext-9' },
+    };
+
+    expect(resolveTemplateValue('{{execution.customerId}}', withCustomer)).toBe('cust-1');
+    expect(
+      resolveTemplateValue(
+        '{{execution.customerId}}:{{execution.customerExternalId}}',
+        withCustomer,
+      ),
+    ).toBe('cust-1:ext-9');
+  });
+
+  it('treats a null customer value like a null payload value', () => {
+    expect(resolveTemplateValue('{{execution.customerId}}', scope)).toBeNull();
+    expect(() => resolveTemplateValue('id-{{execution.customerExternalId}}', scope)).toThrow(
+      'must resolve to a scalar',
     );
   });
 

@@ -32,7 +32,12 @@ const createConnector = (outcome: SmtpSendOutcome) => {
 
 const send = (): ConnectorExecutionInput => ({
   declaration: { order: 0, config: { operation: 'send', channel: 'email' } },
-  execution: { onboardingId: 'onb-1', stepName: 'send_code' },
+  execution: {
+    onboardingId: 'onb-1',
+    stepName: 'send_code',
+    customerId: null,
+    customerExternalId: null,
+  },
   context: {},
   payload: { recipient: RECIPIENT },
   payloadFieldSources: { recipient: 'email' },

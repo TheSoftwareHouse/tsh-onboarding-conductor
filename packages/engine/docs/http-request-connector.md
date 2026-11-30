@@ -70,11 +70,12 @@ errors would blame the end user for a rotated credential.
 
 Placeholders are `{{ <namespace>.<path> }}` and only three namespaces exist:
 
-| Namespace                                      | Resolves to                                  |
-| ---------------------------------------------- | -------------------------------------------- |
-| `payload.<key>`                                | A key of the step's `fieldMapping`           |
-| `secrets.<alias>.<key>`                        | An entry of the `HTTP_CONNECTOR_SECRETS` map |
-| `execution.onboardingId`, `execution.stepName` | The current execution identity               |
+| Namespace                                              | Resolves to                                                                                                                                                                               |
+| ------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `payload.<key>`                                        | A key of the step's `fieldMapping`                                                                                                                                                        |
+| `secrets.<alias>.<key>`                                | An entry of the `HTTP_CONNECTOR_SECRETS` map                                                                                                                                              |
+| `execution.onboardingId`, `execution.stepName`         | The current execution identity                                                                                                                                                            |
+| `execution.customerId`, `execution.customerExternalId` | The onboarding's customer and its external ID, or `null` before the customer exists. A `null` resolves as `null` when the placeholder is the whole string and fails when embedded in text |
 
 Onboarding data is deliberately reachable only through `fieldMapping`, so there is no `context`
 namespace — every field a request sends must be declared on the step.

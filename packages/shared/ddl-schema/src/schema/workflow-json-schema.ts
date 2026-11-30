@@ -140,6 +140,8 @@ export const buildWorkflowJsonSchema = (): Record<string, unknown> => {
         minItems: 1,
         items: { $ref: '#/definitions/agreementDeclaration' },
       },
+      // The customer the workflow creates, normally published by a `create-customer` step.
+      customer: { $ref: '#/definitions/customerDeclaration' },
       meta: { $ref: '#/definitions/jsonObject' },
       steps: { type: 'array', minItems: 1, items: { $ref: '#/definitions/step' } },
     },

@@ -27,7 +27,12 @@ describe('MockAsyncCallbackConnector', () => {
 
     await second.execute({
       declaration: { order: 1, config: {} },
-      execution: { onboardingId: 'onboarding-2', stepName: 'accept_terms' },
+      execution: {
+        onboardingId: 'onboarding-2',
+        stepName: 'accept_terms',
+        customerId: null,
+        customerExternalId: null,
+      },
       context: {},
       payload: {},
       payloadFieldSources: {},
@@ -45,7 +50,12 @@ describe('MockAsyncCallbackConnector', () => {
     await expect(
       connector.execute({
         declaration: { order: 2, config: {} },
-        execution: { onboardingId: 'onboarding-1', stepName: 'accept_terms' },
+        execution: {
+          onboardingId: 'onboarding-1',
+          stepName: 'accept_terms',
+          customerId: null,
+          customerExternalId: null,
+        },
         context: { acceptedTerms: true },
         payload: {},
         payloadFieldSources: {},
@@ -72,7 +82,12 @@ describe('MockAsyncCallbackConnector', () => {
     const connector = new MockAsyncCallbackConnector();
     await connector.execute({
       declaration: { order: 1, config: {} },
-      execution: { onboardingId: 'onboarding-1', stepName: 'accept_terms' },
+      execution: {
+        onboardingId: 'onboarding-1',
+        stepName: 'accept_terms',
+        customerId: null,
+        customerExternalId: null,
+      },
       context: {},
       payload: {},
       payloadFieldSources: {},
@@ -98,7 +113,12 @@ describe('MockAsyncCallbackConnector', () => {
     const connector = new MockAsyncCallbackConnector();
     await connector.execute({
       declaration: { order: 2, config: {} },
-      execution: { onboardingId: 'onboarding-1', stepName: 'accept_terms' },
+      execution: {
+        onboardingId: 'onboarding-1',
+        stepName: 'accept_terms',
+        customerId: null,
+        customerExternalId: null,
+      },
       context: {},
       payload: {},
       payloadFieldSources: {},
@@ -135,7 +155,12 @@ describe('MockAsyncCallbackConnector', () => {
     const connector = new MockAsyncCallbackConnector();
     await connector.execute({
       declaration: { order: 2, config: {} },
-      execution: { onboardingId: 'onboarding-1', stepName: 'accept_terms' },
+      execution: {
+        onboardingId: 'onboarding-1',
+        stepName: 'accept_terms',
+        customerId: null,
+        customerExternalId: null,
+      },
       context: {},
       payload: {},
       payloadFieldSources: {},
@@ -174,7 +199,12 @@ describe('MockAsyncCallbackConnector', () => {
     const connector = new MockAsyncCallbackConnector();
     await connector.execute({
       declaration: { order: 4, config: {} },
-      execution: { onboardingId: 'onboarding-2', stepName: 'accept_terms' },
+      execution: {
+        onboardingId: 'onboarding-2',
+        stepName: 'accept_terms',
+        customerId: null,
+        customerExternalId: null,
+      },
       context: {},
       payload: {},
       payloadFieldSources: {},
@@ -284,7 +314,12 @@ describe('MockAsyncCallbackConnector', () => {
     const connector = new MockAsyncCallbackConnector();
     await connector.execute({
       declaration: { order: 1, config: {} },
-      execution: { onboardingId: 'onboarding-1', stepName: 'accept_terms' },
+      execution: {
+        onboardingId: 'onboarding-1',
+        stepName: 'accept_terms',
+        customerId: null,
+        customerExternalId: null,
+      },
       context: {},
       payload: {},
       payloadFieldSources: {},

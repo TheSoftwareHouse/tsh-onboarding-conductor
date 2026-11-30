@@ -4,6 +4,11 @@ import { AgreementsService } from '../agreements/agreements.service';
 import { AgreementVersionEntity } from '../agreements/entity/agreement-version.entity';
 import { AgreementNotFoundException } from '../agreements/errors/agreement-not-found.exception';
 import { AgreementNotPublishedException } from '../agreements/errors/agreement-not-published.exception';
+import { CustomersRepository } from '../customers/customers.repository';
+import { CustomerExternalIdTakenError } from '../customers/errors/customer-external-id-taken.error';
+import { CustomerExternalIdNotAcceptedException } from './errors/customer-external-id-not-accepted.exception';
+import { CustomerExternalIdTakenException } from './errors/customer-external-id-taken.exception';
+import { CustomerIdNotAcceptedException } from './errors/customer-id-not-accepted.exception';
 import { AdminOnboardingSummaryResponseDto } from './dto/admin-onboarding-summary.response.dto';
 import { CreateOnboardingDto } from './dto/create-onboarding.dto';
 import { CreateOnboardingResponseDto } from './dto/create-onboarding.response.dto';
@@ -83,6 +88,7 @@ export class OnboardingsService {
     private readonly agreementsService: AgreementsService,
     private readonly onboardingAgreementsRepository: OnboardingAgreementsRepository,
     private readonly organizationsRepository: OrganizationsRepository,
+    private readonly customersRepository: CustomersRepository,
   ) {}
 
   async start(dto: CreateOnboardingDto): Promise<CreateOnboardingResponseDto> {
@@ -90,6 +96,18 @@ export class OnboardingsService {
       dto.workflowId,
     );
     const initialState = workflow.initialize();
+
+    // Refused before any lookup, so the key cannot be used to probe customers.
+    if (dto.customerId != null) {
+      throw new CustomerIdNotAcceptedException();
+    }
+
+    // A null key is an absent one.
+    const externalId = dto.externalId ?? null;
+
+    if (externalId !== null && workflow.findCustomerDeclaration() === undefined) {
+      throw new CustomerExternalIdNotAcceptedException();
+    }
 
     const onboardingId = generateUuidV7();
 
@@ -104,6 +122,18 @@ export class OnboardingsService {
 
       const organizationId = await this.organizationsRepository.getDefaultId(manager);
 
+      if (
+        externalId !== null &&
+        ((await this.customersRepository.findByExternalId(manager, organizationId, externalId)) ||
+          (await this.onboardingsRepository.existsOpenWithoutCustomer(
+            manager,
+            organizationId,
+            externalId,
+          )))
+      ) {
+        throw new CustomerExternalIdTakenException();
+      }
+
       const createdOnboarding = await this.onboardingsRepository.createInitial(manager, {
         id: onboardingId,
         organizationId,
@@ -116,6 +146,7 @@ export class OnboardingsService {
         rejectionReason: null,
         scores: initialState.scores,
         pendingConnector: null,
+        customerExternalId: externalId,
       });
 
       // `createInitial` returns a freshly saved row, not a joined read, so the relation
@@ -379,6 +410,7 @@ export class OnboardingsService {
       completedAt: onboarding.completedAt,
       rejectionReason: onboarding.rejectionReason,
       scores: onboarding.scores,
+      customerId: onboarding.customerId,
       agreementStatus: onboarding.getAgreementStatus(),
       pendingConnector: onboarding.pendingConnector
         ? {
@@ -554,6 +586,8 @@ export class OnboardingsService {
           onboardingContext: onboarding.context,
           onboardingId: onboarding.id,
           onboardingScores: onboarding.scores,
+          customerId: onboarding.customerId,
+          customerExternalId: onboarding.customerExternalId,
           continuation:
             continuation?.resolvedConnector !== undefined
               ? { resolvedConnector: continuation.resolvedConnector }
@@ -576,6 +610,12 @@ export class OnboardingsService {
         onboarding.setLifecycleTakenTransition(evaluationResult.getTakenTransition());
 
         Object.assign(onboarding, nextState);
+
+        // Only an accepted step takes one of its declared transitions: a park, a connector
+        // rejection or a failure-made invalid outcome leaves the step unfinished.
+        if (evaluationResult.isAccepted()) {
+          await this.createDeclaredCustomer(manager, workflow, appliedStep ?? null, onboarding);
+        }
 
         await this.onboardingsRepository.saveLocked(manager, onboarding);
         await this.auditService.log(manager, {
@@ -757,6 +797,42 @@ export class OnboardingsService {
 
       return agreement;
     });
+  }
+
+  /**
+   * Creates the customer the workflow's create-customer step stands for, in the onboarding's own
+   * organization, once: an onboarding that already holds one (a loop back to the step) keeps it.
+   */
+  private async createDeclaredCustomer(
+    manager: EntityManager,
+    workflow: Workflow,
+    appliedStep: string | null,
+    onboarding: OnboardingEntity,
+  ): Promise<void> {
+    const declaration = workflow.findCustomerDeclaration();
+
+    if (
+      declaration === undefined ||
+      appliedStep !== declaration.step ||
+      onboarding.customerId !== null
+    ) {
+      return;
+    }
+
+    try {
+      const customer = await this.customersRepository.create(manager, {
+        organizationId: onboarding.organizationId,
+        externalId: onboarding.customerExternalId,
+      });
+
+      onboarding.customerId = customer.id;
+    } catch (error: unknown) {
+      if (error instanceof CustomerExternalIdTakenError) {
+        throw new CustomerExternalIdTakenException();
+      }
+
+      throw error;
+    }
   }
 
   /**

@@ -48,9 +48,23 @@ One product version covers the whole monorepo. Every pull request adds its line 
   workflow ID, so the fork no longer fails its first publish with `WORKFLOW_SOURCE_KEY_CONFLICT`.
 - Unsaved-changes guard — Leaving a workflow draft with unsaved edits, for another page or another
   version, now asks first; a reload or closing the tab gets the browser's own prompt.
+- Customers — The `create-customer` step creates the onboarding's customer when a submit at it is
+  accepted. The step takes no config and collects nothing, so it costs the applicant one empty
+  `POST /submit`. `POST /v1/onboardings` accepts `externalId` for a workflow that has the step; a
+  taken `externalId` (held by a customer or by an unfinished onboarding that has none yet) answers
+  `409 CUSTOMER_EXTERNAL_ID_TAKEN`. The customer remains if the
+  onboarding later ends `rejected` or `invalid`. The admin onboarding summary carries `customerId`,
+  and an `http_request` connector reads `{{execution.customerId}}` and
+  `{{execution.customerExternalId}}`, `null` until the customer exists. Migration `0006` adds
+  `customers` and two nullable `onboardings` columns. See
+  [ADR 0057](docs/decisions/0057-customers-created-by-a-root-declaration.md).
 
 ### Changed
 
+- **Breaking:** Customers — `POST /v1/onboardings` now refuses a body with a `customerId`
+  (`400 CUSTOMER_ID_NOT_ACCEPTED`) and an `externalId` sent to a workflow without a
+  `create-customer` step (`400 CUSTOMER_EXTERNAL_ID_NOT_ACCEPTED`). Both keys were stripped before.
+  Remove them from start requests that send them.
 - **Breaking:** Organizations — No one can create an organization, a superadmin included
   (`POST /v1/auth/organization/create` answers `403`), and no one can delete one
   (`POST /v1/auth/organization/delete` answers `404`). The admin panel's create-organization form is

@@ -58,8 +58,12 @@ Each of these produces a document that compiles, and most of them one that boots
   `retry.SELFIE` and `retry.QUESTIONNAIRE` do return to the step that owns the data.
 - **A document holds at most one `kyc-identity-verification` step.** It declares the five callback
   fields (`kycOutcome`, `kycAttemptCount` and the rest) the adapter emits, and field names are unique document-wide.
-- **`decision` and `risk-score` cost the customer an empty POST.** They collect nothing and the
-  engine advances only on a submit. Prefer a specialized step's own ports, or a conditional edge.
+- **`decision`, `risk-score` and `create-customer` cost the customer an empty POST.** They collect
+  nothing and the engine advances only on a submit. Prefer a specialized step's own ports, or a conditional edge.
+- **A document holds at most one `create-customer` step.** It takes no config. The engine creates
+  the onboarding's customer when a submit at it is accepted, so place it where the customer should
+  exist; it stays if the onboarding later ends `rejected` or `invalid`. A start may carry
+  `externalId` only for a workflow that has the step.
 - **`otp-verify` sends to a canonical field, not a configured one.** `sms` resolves
   `phoneNumber`, `email` resolves `email`; if no ancestor publishes it the document fails at load.
   Set `recipientField` when the value lives under another name.

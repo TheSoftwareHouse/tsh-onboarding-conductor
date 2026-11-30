@@ -4,6 +4,17 @@ import {
   ConnectorExecutionResult,
 } from './connector-execution-result';
 
+/**
+ * Who a connector call runs for. The customer fields are null until the onboarding's customer
+ * exists (a workflow without a customer never has one).
+ */
+export type ConnectorExecutionContext = Readonly<{
+  onboardingId: string;
+  stepName: string;
+  customerId: string | null;
+  customerExternalId: string | null;
+}>;
+
 export type ConnectorExecutionInput = {
   readonly declaration: Readonly<{
     order: number;
@@ -11,7 +22,7 @@ export type ConnectorExecutionInput = {
     /** True when the engine will park the step and wait for a callback with the verdict. */
     async?: boolean;
   }>;
-  readonly execution: Readonly<{ onboardingId: string; stepName: string }>;
+  readonly execution: ConnectorExecutionContext;
   readonly context: Readonly<Record<string, unknown>>;
   readonly payload: Readonly<Record<string, unknown>>;
   readonly payloadFieldSources: Readonly<Record<string, string>>;

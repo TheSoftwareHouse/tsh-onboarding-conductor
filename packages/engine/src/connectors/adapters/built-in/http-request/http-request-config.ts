@@ -182,7 +182,14 @@ const assertUrlAbsolute = (
   const probeUrl = resolveTemplateValue(url, {
     payload: probePayload,
     secrets,
-    execution: { onboardingId: 'probe', stepName: 'probe' },
+    // Every execution value probes as a scalar, so a customer placeholder embedded in the url
+    // validates here; at run time a null customer value fails it instead (http-request-template.ts).
+    execution: {
+      onboardingId: 'probe',
+      stepName: 'probe',
+      customerId: 'probe',
+      customerExternalId: 'probe',
+    },
   });
 
   let parsedUrl: URL;

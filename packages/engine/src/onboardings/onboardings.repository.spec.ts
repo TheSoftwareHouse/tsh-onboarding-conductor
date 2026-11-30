@@ -1,4 +1,4 @@
-import { EntityManager, In, Repository } from 'typeorm';
+import { EntityManager, In, IsNull, Not, Repository } from 'typeorm';
 import { OnboardingAgreementStatusView } from './entity/onboarding-agreement-status.view';
 import { OnboardingEntity } from './entity/onboarding.entity';
 import { ListAdminOnboardingsQueryDto } from './dto/list-admin-onboardings.query.dto';
@@ -42,6 +42,7 @@ describe('OnboardingsRepository', () => {
     const repositoryMock = {
       find: jest.fn().mockResolvedValue([]),
       findOne: jest.fn(),
+      exists: jest.fn().mockResolvedValue(false),
       create: jest.fn(),
       save: jest.fn(),
       createQueryBuilder: jest.fn().mockReturnValue(queryBuilder),
@@ -130,6 +131,26 @@ describe('OnboardingsRepository', () => {
       await harness.sut.findForAdmin(harness.manager, createQuery({ status: 'approved' }));
 
       expect(findStatusFilter(harness.queryBuilder)).toBeUndefined();
+    });
+  });
+
+  describe('existsOpenWithoutCustomer', () => {
+    it('looks for an unfinished onboarding of the organization that holds the id with no customer', async () => {
+      const harness = createHarness();
+      (harness.repositoryMock.exists as jest.Mock).mockResolvedValue(true);
+
+      await expect(
+        harness.sut.existsOpenWithoutCustomer(harness.manager, 'org-1', 'crm-1'),
+      ).resolves.toBe(true);
+
+      expect(harness.repositoryMock.exists).toHaveBeenCalledWith({
+        where: {
+          organizationId: 'org-1',
+          customerExternalId: 'crm-1',
+          customerId: IsNull(),
+          status: Not(In(['approved', 'rejected', 'invalid'])),
+        },
+      });
     });
   });
 
@@ -390,6 +411,7 @@ describe('OnboardingsRepository', () => {
         rejectionReason: null,
         scores: {},
         pendingConnector: null,
+        customerExternalId: null,
       } as const;
       (harness.repositoryMock.create as jest.Mock).mockReturnValue(data);
       (harness.repositoryMock.save as jest.Mock).mockResolvedValue(data);

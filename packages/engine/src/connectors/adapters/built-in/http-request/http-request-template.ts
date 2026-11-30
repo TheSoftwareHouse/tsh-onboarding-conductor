@@ -1,10 +1,22 @@
+import type { ConnectorExecutionContext } from '../../../ports/connector-adapter.port';
 import type { HttpConnectorSecrets } from '../../../../config/http-connector-secrets.config';
 
 export const TEMPLATE_ROOTS = ['payload', 'secrets', 'execution'] as const;
 
 export type TemplateRoot = (typeof TEMPLATE_ROOTS)[number];
 
-export const EXECUTION_TEMPLATE_KEYS = ['onboardingId', 'stepName'] as const;
+/**
+ * `customerId` and `customerExternalId` are null until the onboarding has a customer. A null is
+ * treated like any other null value in the scope: a placeholder that is the whole value resolves
+ * to null, and one embedded in text fails with "must resolve to a scalar" (as a payload field
+ * holding null does). It is not rendered as an empty string.
+ */
+export const EXECUTION_TEMPLATE_KEYS = [
+  'onboardingId',
+  'stepName',
+  'customerId',
+  'customerExternalId',
+] as const;
 
 export type ExecutionTemplateKey = (typeof EXECUTION_TEMPLATE_KEYS)[number];
 
@@ -17,7 +29,7 @@ export type TemplateReference = {
 export type TemplateScope = {
   readonly payload: Readonly<Record<string, unknown>>;
   readonly secrets: HttpConnectorSecrets;
-  readonly execution: Readonly<{ onboardingId: string; stepName: string }>;
+  readonly execution: ConnectorExecutionContext;
 };
 
 type TemplateSegment =

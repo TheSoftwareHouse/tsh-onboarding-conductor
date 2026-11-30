@@ -38,6 +38,8 @@ const HTTP_CONNECTOR_SLOT: StepConnectorSlot = {
 /**
  * Matches the placeholder grammar `http-request-template.ts` parses, narrowed to the payload
  * namespace: every `{{payload.<key>}}` the request url, headers, query or body references.
+ * `{{execution.*}}` placeholders (onboardingId, stepName, customerId, customerExternalId) are
+ * engine-resolved and never map to a payload field, so no key here is needed for them.
  */
 const PAYLOAD_PLACEHOLDER_PATTERN = /\{\{\s*payload\.([A-Za-z0-9_-]+)\s*\}\}/g;
 

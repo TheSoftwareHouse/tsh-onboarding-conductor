@@ -43,6 +43,9 @@ import { API_TAGS } from '../openapi/openapi.constants';
 import { WebhookDeliveryFailedException } from '../webhook/errors/webhook-delivery-failed.exception';
 import { WorkflowNotFoundException } from '../workflows/errors/workflow-not-found.exception';
 import { WorkflowRetiredException } from '../workflows/errors/workflow-retired.exception';
+import { CustomerExternalIdNotAcceptedException } from './errors/customer-external-id-not-accepted.exception';
+import { CustomerExternalIdTakenException } from './errors/customer-external-id-taken.exception';
+import { CustomerIdNotAcceptedException } from './errors/customer-id-not-accepted.exception';
 import { AdminOnboardingSummaryResponseDto } from './dto/admin-onboarding-summary.response.dto';
 import { ExportAdminOnboardingsQueryDto } from './dto/export-admin-onboardings.query.dto';
 import { ListAdminOnboardingsQueryDto } from './dto/list-admin-onboardings.query.dto';
@@ -156,7 +159,14 @@ export class OnboardingsController {
     type: CreateOnboardingResponseDto,
     description: 'The onboarding exists and sits on its initial step.',
   })
-  @ApiErrorResponses(VALIDATION_ERROR, WorkflowNotFoundException, AgreementNotPublishedException)
+  @ApiErrorResponses(
+    VALIDATION_ERROR,
+    WorkflowNotFoundException,
+    AgreementNotPublishedException,
+    CustomerIdNotAcceptedException,
+    CustomerExternalIdNotAcceptedException,
+    CustomerExternalIdTakenException,
+  )
   start(@Body() dto: CreateOnboardingDto): Promise<CreateOnboardingResponseDto> {
     return this.onboardingsService.start(dto);
   }
@@ -198,6 +208,7 @@ export class OnboardingsController {
     UnknownWorkflowEvaluationException,
     ...CONNECTOR_EXECUTION_ERRORS,
     AgreementNotPublishedException,
+    CustomerExternalIdTakenException,
     WebhookDeliveryFailedException,
   )
   submit(

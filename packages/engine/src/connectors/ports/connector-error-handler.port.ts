@@ -3,10 +3,12 @@ import type {
   NormalizedWorkflowConnectorRetry,
 } from '@tsh/ddl-schema';
 
+import type { ConnectorExecutionContext } from './connector-adapter.port';
+
 export type ConnectorFailure = Readonly<{
   /** The declaration whose adapter threw — the primary, or its fallback. */
   declaration: NormalizedWorkflowConnectorFallback;
-  execution: Readonly<{ onboardingId: string; stepName: string }>;
+  execution: ConnectorExecutionContext;
   error: unknown;
   /** The status the error carries when it is a Nest `HttpException`; `undefined` otherwise. */
   status?: number;

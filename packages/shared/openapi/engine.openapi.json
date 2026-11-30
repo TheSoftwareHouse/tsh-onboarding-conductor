@@ -4823,11 +4823,34 @@
             }
           },
           "400": {
-            "description": "The body or query violates its declared shape; `message` names each violated rule.",
+            "description": "The body or query violates its declared shape; `message` names each violated rule.\n\n`CUSTOMER_ID_NOT_ACCEPTED`: The start body carries a `customerId`, and no workflow mode accepts an existing customer yet.\n\n`CUSTOMER_EXTERNAL_ID_NOT_ACCEPTED`: The start body carries an `externalId`, but the workflow declares no step that creates a customer.",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/NestHttpError"
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/NestHttpError"
+                    },
+                    {
+                      "allOf": [
+                        {
+                          "$ref": "#/components/schemas/ApiError"
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "code": {
+                              "type": "string",
+                              "enum": [
+                                "CUSTOMER_ID_NOT_ACCEPTED",
+                                "CUSTOMER_EXTERNAL_ID_NOT_ACCEPTED"
+                              ]
+                            }
+                          }
+                        }
+                      ]
+                    }
+                  ]
                 }
               }
             }
@@ -4848,6 +4871,31 @@
                           "type": "string",
                           "enum": [
                             "WORKFLOW_NOT_FOUND"
+                          ]
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`CUSTOMER_EXTERNAL_ID_TAKEN`: A customer of the organization already has this `externalId`, at start or when the step creates the customer.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ApiError"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "CUSTOMER_EXTERNAL_ID_TAKEN"
                           ]
                         }
                       }
@@ -5203,7 +5251,7 @@
             }
           },
           "409": {
-            "description": "`ONBOARDING_COMPLETED`: The onboarding is already approved or completed and accepts no further moves.\n\n`ONBOARDING_AWAITING_CONNECTOR`: The onboarding is parked on an asynchronous connector and accepts no client submit until its callback, or an operator reconcile, decides the step; `pendingConnector` names the connector. Poll the state rather than resubmitting: a resubmit would open a second provider attempt.\n\n`UNKNOWN_WORKFLOW_EVALUATION`: The workflow produced no outcome the engine can apply; the onboarding is left unchanged.",
+            "description": "`ONBOARDING_COMPLETED`: The onboarding is already approved or completed and accepts no further moves.\n\n`ONBOARDING_AWAITING_CONNECTOR`: The onboarding is parked on an asynchronous connector and accepts no client submit until its callback, or an operator reconcile, decides the step; `pendingConnector` names the connector. Poll the state rather than resubmitting: a resubmit would open a second provider attempt.\n\n`UNKNOWN_WORKFLOW_EVALUATION`: The workflow produced no outcome the engine can apply; the onboarding is left unchanged.\n\n`CUSTOMER_EXTERNAL_ID_TAKEN`: A customer of the organization already has this `externalId`, at start or when the step creates the customer.",
             "content": {
               "application/json": {
                 "schema": {
@@ -5219,7 +5267,8 @@
                           "enum": [
                             "ONBOARDING_COMPLETED",
                             "ONBOARDING_AWAITING_CONNECTOR",
-                            "UNKNOWN_WORKFLOW_EVALUATION"
+                            "UNKNOWN_WORKFLOW_EVALUATION",
+                            "CUSTOMER_EXTERNAL_ID_TAKEN"
                           ]
                         }
                       }
@@ -8907,6 +8956,18 @@
             "type": "string",
             "description": "Id of a published workflow. The onboarding starts on its latest published revision and stays pinned to that revision for its whole life.",
             "example": "eu-b2c-individual-kyc-eea"
+          },
+          "externalId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 255,
+            "description": "The consumer's own reference for the customer the onboarding creates. Accepted only by a workflow that has a create-customer step, and unique among the organization's customers.",
+            "example": "crm-1"
+          },
+          "customerId": {
+            "type": "string",
+            "format": "uuid",
+            "description": "Id of an existing customer. No workflow accepts one yet: a start that carries it is refused."
           }
         },
         "required": [
@@ -9478,6 +9539,14 @@
             },
             "description": "The current value of every score the workflow declares, keyed by score name."
           },
+          "customerId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The customer the onboarding created at its create-customer step; null until that step is accepted, and for workflows without one."
+          },
           "agreementStatus": {
             "description": "Aggregated over every agreement family the onboarding holds, as the `onboarding_agreement_statuses` view derives it; `not_accepted` when it holds none.",
             "allOf": [
@@ -9515,6 +9584,7 @@
           "completedAt",
           "rejectionReason",
           "scores",
+          "customerId",
           "agreementStatus",
           "pendingConnector"
         ]
@@ -10070,6 +10140,9 @@
             "items": {
               "$ref": "#/components/schemas/WorkflowDocument_agreementDeclaration"
             }
+          },
+          "customer": {
+            "$ref": "#/components/schemas/WorkflowDocument_customerDeclaration"
           },
           "meta": {
             "$ref": "#/components/schemas/WorkflowDocument_jsonObject"
@@ -10717,6 +10790,25 @@
         "properties": {
           "notify": {
             "const": false
+          }
+        }
+      },
+      "WorkflowDocument_customerDeclaration": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "mode",
+          "step"
+        ],
+        "properties": {
+          "mode": {
+            "enum": [
+              "creates"
+            ]
+          },
+          "step": {
+            "type": "string",
+            "minLength": 1
           }
         }
       },
@@ -11916,6 +12008,7 @@
               "manual-review",
               "http-call",
               "notify",
+              "create-customer",
               "connector-call",
               "wait-for-external",
               "custom",
@@ -13096,6 +13189,27 @@
             "if": {
               "properties": {
                 "type": {
+                  "const": "create-customer"
+                }
+              },
+              "required": [
+                "type"
+              ]
+            },
+            "then": {
+              "properties": {
+                "config": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {}
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "type": {
                   "const": "connector-call"
                 }
               },
@@ -13380,6 +13494,9 @@
             "items": {
               "$ref": "#/components/schemas/CompiledWorkflowDocument_agreementDeclaration"
             }
+          },
+          "customer": {
+            "$ref": "#/components/schemas/CompiledWorkflowDocument_customerDeclaration"
           },
           "steps": {
             "type": "array",
@@ -14095,6 +14212,25 @@
         "properties": {
           "notify": {
             "const": false
+          }
+        }
+      },
+      "CompiledWorkflowDocument_customerDeclaration": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "mode",
+          "step"
+        ],
+        "properties": {
+          "mode": {
+            "enum": [
+              "creates"
+            ]
+          },
+          "step": {
+            "type": "string",
+            "minLength": 1
           }
         }
       },

@@ -58,7 +58,12 @@ const createInput = (
   payload: Readonly<Record<string, unknown>> = PAYLOAD,
 ): ConnectorExecutionInput => ({
   declaration: { order: 1, config: CONFIG },
-  execution: { onboardingId: ONBOARDING_ID, stepName: 'kyc' },
+  execution: {
+    onboardingId: ONBOARDING_ID,
+    stepName: 'kyc',
+    customerId: null,
+    customerExternalId: null,
+  },
   context: {},
   payload,
   payloadFieldSources: {},

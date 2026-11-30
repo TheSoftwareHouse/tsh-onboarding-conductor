@@ -35,6 +35,8 @@ const createConnectorInput = (
   execution: {
     onboardingId: 'onboarding-1',
     stepName: 'smtp-test',
+    customerId: null,
+    customerExternalId: null,
   },
   context: {},
   payload: {

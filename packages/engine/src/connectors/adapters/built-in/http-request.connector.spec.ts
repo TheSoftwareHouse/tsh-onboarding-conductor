@@ -26,7 +26,12 @@ const createInput = (
   overrides: Partial<ConnectorExecutionInput> = {},
 ): ConnectorExecutionInput => ({
   declaration: { order: 1, config },
-  execution: { onboardingId: 'onboarding-1', stepName: 'collect_customer' },
+  execution: {
+    onboardingId: 'onboarding-1',
+    stepName: 'collect_customer',
+    customerId: null,
+    customerExternalId: null,
+  },
   context: { email: 'user@example.com', age: 42 },
   payload: { customerEmail: 'user@example.com', customerAge: 42 },
   payloadFieldSources: { customerEmail: 'email', customerAge: 'age' },

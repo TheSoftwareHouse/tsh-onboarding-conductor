@@ -348,11 +348,11 @@ operators and consumers — the engine's behaviour is identical for every value.
 If the provider speaks plain JSON over HTTP, use the built-in `http_request` connector and describe
 the call entirely in the workflow's `config`. Placeholders come from exactly three namespaces:
 
-| Placeholder                                            | Resolves to                                      |
-| ------------------------------------------------------ | ------------------------------------------------ |
-| `{{payload.<key>}}`                                    | a `fieldMapping` key on this connector           |
-| `{{secrets.<alias>.<key>}}`                            | an entry of the `HTTP_CONNECTOR_SECRETS` env map |
-| `{{execution.onboardingId}}`, `{{execution.stepName}}` | the current execution                            |
+| Placeholder                                                                                                            | Resolves to                                                                                                                                                                     |
+| ---------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `{{payload.<key>}}`                                                                                                    | a `fieldMapping` key on this connector                                                                                                                                          |
+| `{{secrets.<alias>.<key>}}`                                                                                            | an entry of the `HTTP_CONNECTOR_SECRETS` env map                                                                                                                                |
+| `{{execution.onboardingId}}`, `{{execution.stepName}}`, `{{execution.customerId}}`, `{{execution.customerExternalId}}` | the current execution; the two customer keys are `null` until the onboarding has a customer (a whole-value placeholder resolves to `null`, one embedded in text fails the call) |
 
 Outcomes map by status: `2xx` accepts, `4xx` becomes retryable field errors translated back to your
 workflow's field names, and `3xx`/`5xx`/network/timeout is an integration failure rather than the
@@ -492,7 +492,7 @@ to a list of these one step at a time. Its transitions name compiled step names 
 so it is opaque to a builder, and its config is validated against the compiled schema's own
 definitions, so a mistake is reported at `steps[i].config.…`.
 
-`decision` and `risk-score` collect nothing, and the engine advances an onboarding only on a
+`decision`, `risk-score` and `create-customer` collect nothing, and the engine advances an onboarding only on a
 submit, so each costs the customer an extra empty `POST /submit`. Prefer a specialized step's own
 ports where you can — `document-choice` routes on the same submit that collects the choice — or a
 **conditional edge**, which forks any port without a step of its own:

@@ -6,7 +6,12 @@ const createInput = (documentId: unknown) => ({
     order: 1,
     config: {},
   },
-  execution: { onboardingId: 'onboarding-1', stepName: 'collect_identity' },
+  execution: {
+    onboardingId: 'onboarding-1',
+    stepName: 'collect_identity',
+    customerId: null,
+    customerExternalId: null,
+  },
   context: { identityDocument: documentId },
   payload: { documentId },
   payloadFieldSources: { documentId: 'identityDocument' },
