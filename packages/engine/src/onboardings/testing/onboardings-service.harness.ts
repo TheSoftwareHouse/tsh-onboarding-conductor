@@ -310,6 +310,7 @@ export const createHarness = (options: HarnessOptions = {}) => {
       ),
     findByExternalId: jest.fn().mockResolvedValue(null),
     lockExternalId: jest.fn().mockResolvedValue(undefined),
+    findById: jest.fn().mockResolvedValue(null),
   } as unknown as jest.Mocked<CustomersRepository>;
 
   return {

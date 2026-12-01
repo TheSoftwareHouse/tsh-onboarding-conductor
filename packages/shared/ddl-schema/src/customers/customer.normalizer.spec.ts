@@ -52,8 +52,38 @@ describe('normalizeWorkflowCustomer', () => {
     expectReason(() => normalizeWorkflowCustomer(definition, stepsByName), 'UNKNOWN_TARGET');
   });
 
-  it('rejects a mode the engine does not implement', () => {
+  it('normalizes an either declaration naming an existing step', () => {
+    const definition = buildDefinition({ mode: 'either', step: 'register' });
+
+    expect(normalizeWorkflowCustomer(definition, stepsByName)).toEqual({
+      mode: 'either',
+      step: 'register',
+    });
+  });
+
+  it('normalizes requires-existing without a step', () => {
+    const definition = buildDefinition({ mode: 'requires-existing' });
+
+    expect(normalizeWorkflowCustomer(definition, stepsByName)).toEqual({
+      mode: 'requires-existing',
+    });
+  });
+
+  it('rejects requires-existing with a step', () => {
     const definition = buildDefinition({ mode: 'requires-existing', step: 'register' });
+
+    expectReason(() => normalizeWorkflowCustomer(definition, stepsByName), 'INVALID_VALUE');
+  });
+
+  it.each(['creates', 'either'])('rejects %s without a step', (mode) => {
+    expectReason(
+      () => normalizeWorkflowCustomer(buildDefinition({ mode }), stepsByName),
+      'INVALID_VALUE',
+    );
+  });
+
+  it('rejects a mode the engine does not implement', () => {
+    const definition = buildDefinition({ mode: 'sometimes', step: 'register' });
 
     expectReason(() => normalizeWorkflowCustomer(definition, stepsByName), 'INVALID_VALUE');
   });

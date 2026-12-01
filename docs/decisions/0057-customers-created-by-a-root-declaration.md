@@ -4,7 +4,7 @@
 - **Date:** 2026-11-30
 - **Tags:** customers, workflows, ddl-schema, persistence, api, organizations
 - **Supersedes:** —
-- **Superseded by:** —
+- **Superseded by:** [0058](0058-customer-modes-for-existing-customers.md), its rule that a `customerId` at start is always refused only
 
 ## Decision
 

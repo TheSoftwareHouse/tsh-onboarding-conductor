@@ -46,6 +46,8 @@ import { WorkflowRetiredException } from '../workflows/errors/workflow-retired.e
 import { CustomerExternalIdNotAcceptedException } from './errors/customer-external-id-not-accepted.exception';
 import { CustomerExternalIdTakenException } from './errors/customer-external-id-taken.exception';
 import { CustomerIdNotAcceptedException } from './errors/customer-id-not-accepted.exception';
+import { CustomerIdRequiredException } from './errors/customer-id-required.exception';
+import { CustomerNotFoundException } from './errors/customer-not-found.exception';
 import { AdminOnboardingSummaryResponseDto } from './dto/admin-onboarding-summary.response.dto';
 import { ExportAdminOnboardingsQueryDto } from './dto/export-admin-onboardings.query.dto';
 import { ListAdminOnboardingsQueryDto } from './dto/list-admin-onboardings.query.dto';
@@ -164,6 +166,8 @@ export class OnboardingsController {
     WorkflowNotFoundException,
     AgreementNotPublishedException,
     CustomerIdNotAcceptedException,
+    CustomerIdRequiredException,
+    CustomerNotFoundException,
     CustomerExternalIdNotAcceptedException,
     CustomerExternalIdTakenException,
   )

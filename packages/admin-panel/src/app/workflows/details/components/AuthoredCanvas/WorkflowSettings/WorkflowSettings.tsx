@@ -1,4 +1,6 @@
 import { memo, type ReactElement } from 'react';
+import { CUSTOMER_MODE } from '@tsh/ddl-schema/workflow-contract';
+import { STEP_TYPE } from '@tsh/ddl-schema/step-types';
 import { getWorkflowJsonSchema } from '@tsh/ddl-schema/workflow-schema';
 import { Button } from '@/components/ui/Button/Button';
 import { Select } from '@/components/ui/Select/Select';
@@ -34,6 +36,9 @@ const EDITED_KEYS = ['name', 'webhook', 'scoring'] as const;
 /** The initial select's value for "the first step", which is what an unset `initial` means. */
 const FIRST_STEP = '\u0000first';
 
+/** The customer select's value for a root with no `customer`, which leaves the steps to decide. */
+const SET_BY_STEPS = 'set-by-steps';
+
 function readRootSchema(key: string): Schema {
   return (getWorkflowJsonSchema() as { properties: Record<string, Schema> }).properties[key]!;
 }
@@ -59,6 +64,25 @@ export const WorkflowSettings = memo(function WorkflowSettings({
     const next = { ...doc };
     delete next.initial;
     onChange(next);
+  }
+
+  // A create-customer step publishes the customer, so the root declaration is the compiler's to derive.
+  const creator = steps.find(({ step }) => step.type === STEP_TYPE.createCustomer)?.step.name;
+  const requiresExisting = doc.customer?.mode === CUSTOMER_MODE.requiresExisting;
+  // A step plus a root `requires-existing` is a document the compiler refuses; keeping the select
+  // live lets the operator clear the root here instead of in the JSON tab.
+  const customerLocked = creator !== undefined && !requiresExisting;
+
+  function handleCustomer(mode: string): void {
+    onChange(
+      setRootKeys(
+        doc,
+        ['customer'],
+        mode === CUSTOMER_MODE.requiresExisting
+          ? { customer: { mode: CUSTOMER_MODE.requiresExisting } }
+          : {},
+      ),
+    );
   }
 
   return (
@@ -94,6 +118,31 @@ export const WorkflowSettings = memo(function WorkflowSettings({
             onValueChange={handleInitial}
           />
         </div>
+      </InspectorBand>
+      <InspectorBand title="Customer">
+        <div className="flex items-center justify-between gap-2">
+          <Typography variant="body-sm" as="span">
+            Customer
+          </Typography>
+          <Select
+            aria-label="Customer"
+            items={[
+              { value: SET_BY_STEPS, label: 'Set by the steps' },
+              { value: CUSTOMER_MODE.requiresExisting, label: 'Requires an existing customer' },
+            ]}
+            value={requiresExisting ? CUSTOMER_MODE.requiresExisting : SET_BY_STEPS}
+            disabled={readOnly || customerLocked}
+            className="h-8 w-56"
+            onValueChange={handleCustomer}
+          />
+        </div>
+        {customerLocked && <Typography variant="meta">Set by the step "{creator}".</Typography>}
+        {creator !== undefined && requiresExisting && (
+          <Typography variant="meta">
+            The step "{creator}" creates the customer, so this workflow cannot also require an
+            existing one. Choose "Set by the steps".
+          </Typography>
+        )}
       </InspectorBand>
       {/* One band per setting, so each reads as its own section rather than one long form. */}
       {EDITED_KEYS.map((key) => {

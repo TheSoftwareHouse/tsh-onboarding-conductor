@@ -9,6 +9,7 @@ import {
   type RawWorkflowStepEdge,
   type RawWorkflowStepEdgeArm,
   type RawWorkflowTransition,
+  type WorkflowCustomerDeclaration,
 } from '../workflow-contract';
 import { failWorkflow, type WorkflowInvalidPath } from '../workflow-invalid.error';
 import {
@@ -306,24 +307,42 @@ export const compileWorkflowReport = (input: unknown): WorkflowCompilationReport
     failWorkflow('INVALID_VALUE', customerPublishers[1].path);
   }
 
-  if (
-    customerPublishers.length === 1 &&
-    definition.customer !== undefined &&
-    definition.customer.step !== customerPublishers[0].step.name
-  ) {
-    failWorkflow('INVALID_VALUE', 'customer.step');
-  }
+  const authoredCustomer = definition.customer;
+  let customer: WorkflowCustomerDeclaration | undefined;
 
-  const customerStepName = customerPublishers[0]?.step.name ?? definition.customer?.step;
-  const customer =
-    customerStepName === undefined
-      ? undefined
-      : {
-          mode: definition.customer?.mode ?? CUSTOMER_MODE.creates,
-          step:
-            entryStepByName.get(customerStepName) ??
-            failWorkflow('UNKNOWN_TARGET', 'customer.step'),
-        };
+  if (customerPublishers.length === 1) {
+    const publisher = customerPublishers[0];
+    const mode = publisher.definition.publish?.(publisher.config).acceptsExistingCustomer
+      ? CUSTOMER_MODE.either
+      : CUSTOMER_MODE.creates;
+
+    if (authoredCustomer?.mode === CUSTOMER_MODE.requiresExisting) {
+      failWorkflow('INVALID_VALUE', 'customer.mode');
+    } else if (authoredCustomer !== undefined) {
+      if (authoredCustomer.step !== publisher.step.name) {
+        failWorkflow('INVALID_VALUE', 'customer.step');
+      }
+
+      if (authoredCustomer.mode !== mode) {
+        failWorkflow('INVALID_VALUE', 'customer.mode');
+      }
+    }
+
+    customer = {
+      mode,
+      step:
+        entryStepByName.get(publisher.step.name) ?? failWorkflow('UNKNOWN_TARGET', 'customer.step'),
+    };
+  } else if (authoredCustomer?.mode === CUSTOMER_MODE.requiresExisting) {
+    customer = { mode: CUSTOMER_MODE.requiresExisting };
+  } else if (authoredCustomer !== undefined) {
+    customer = {
+      mode: authoredCustomer.mode,
+      step:
+        entryStepByName.get(authoredCustomer.step) ??
+        failWorkflow('UNKNOWN_TARGET', 'customer.step'),
+    };
+  }
 
   const initialStep = definition.initial ?? definition.steps[0].name;
   const initial = entryStepByName.get(initialStep) ?? failWorkflow('INVALID_VALUE', 'initial');

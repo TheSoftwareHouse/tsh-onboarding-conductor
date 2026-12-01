@@ -63,4 +63,17 @@ export class CustomersRepository {
 
     return manager.getRepository(CustomerEntity).findOne({ where: { organizationId, externalId } });
   }
+
+  /** Scoped to the organization: another organization's customer is no customer here. */
+  async findById(
+    manager: EntityManager,
+    organizationId: string,
+    id: string,
+  ): Promise<CustomerEntity | null> {
+    if (id === null || id === undefined || id === '') {
+      return null;
+    }
+
+    return manager.getRepository(CustomerEntity).findOne({ where: { organizationId, id } });
+  }
 }

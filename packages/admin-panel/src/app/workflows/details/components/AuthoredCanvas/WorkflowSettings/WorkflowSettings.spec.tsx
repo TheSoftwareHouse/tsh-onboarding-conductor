@@ -75,6 +75,64 @@ describe('WorkflowSettings', () => {
     expect('initial' in (onChange.mock.calls.at(-1)![0] as AuthoredDocument)).toBe(false);
   });
 
+  describe('customer', () => {
+    it('writes and clears a root requires-existing declaration', async () => {
+      const user = userEvent.setup();
+      const { onChange } = renderSettings();
+
+      await user.click(screen.getByRole('combobox', { name: 'Customer' }));
+      await user.click(
+        await screen.findByRole('option', { name: 'Requires an existing customer' }),
+      );
+      expect((onChange.mock.calls.at(-1)![0] as AuthoredDocument).customer).toEqual({
+        mode: 'requires-existing',
+      });
+    });
+
+    it('clears the declaration for "Set by the steps"', async () => {
+      const user = userEvent.setup();
+      const { onChange } = renderSettings({ ...DOC, customer: { mode: 'requires-existing' } });
+
+      expect(screen.getByRole('combobox', { name: 'Customer' })).toHaveTextContent(
+        'Requires an existing customer',
+      );
+      await user.click(screen.getByRole('combobox', { name: 'Customer' }));
+      await user.click(await screen.findByRole('option', { name: 'Set by the steps' }));
+      expect('customer' in (onChange.mock.calls.at(-1)![0] as AuthoredDocument)).toBe(false);
+    });
+
+    it('is disabled, naming the step, while a create-customer step exists', () => {
+      renderSettings({
+        ...DOC,
+        steps: [{ name: 'make-customer', type: 'create-customer', config: {} }, ...DOC.steps],
+      });
+
+      expect(screen.getByRole('combobox', { name: 'Customer' })).toBeDisabled();
+      expect(screen.getByText('Set by the step "make-customer".')).toBeInTheDocument();
+    });
+
+    it('stays live to clear a requires-existing root that conflicts with a create-customer step', async () => {
+      const user = userEvent.setup();
+      const { onChange } = renderSettings({
+        ...DOC,
+        customer: { mode: 'requires-existing' },
+        steps: [{ name: 'make-customer', type: 'create-customer', config: {} }, ...DOC.steps],
+      });
+
+      expect(screen.getByRole('combobox', { name: 'Customer' })).toBeEnabled();
+      expect(screen.getByText(/cannot also require an existing one/)).toBeInTheDocument();
+      await user.click(screen.getByRole('combobox', { name: 'Customer' }));
+      await user.click(await screen.findByRole('option', { name: 'Set by the steps' }));
+      expect('customer' in (onChange.mock.calls.at(-1)![0] as AuthoredDocument)).toBe(false);
+    });
+
+    it('is disabled when read-only', () => {
+      renderSettings(DOC, true);
+
+      expect(screen.getByRole('combobox', { name: 'Customer' })).toBeDisabled();
+    });
+  });
+
   it('closes from the × button', async () => {
     const { onClose } = renderSettings();
 

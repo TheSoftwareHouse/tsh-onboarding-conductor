@@ -166,6 +166,8 @@ export type StepPublication = {
   readonly questionnaireItems?: readonly PublishedQuestionnaireItem[];
   /** The step creates the onboarding's customer; the compiler turns it into the root `customer`. */
   readonly createsCustomer?: true;
+  /** With `createsCustomer`: the start may name an existing customer instead, so the mode is `either`. */
+  readonly acceptsExistingCustomer?: true;
 };
 
 /**

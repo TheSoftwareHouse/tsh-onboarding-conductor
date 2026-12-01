@@ -1428,6 +1428,80 @@ describe('create-customer', () => {
     ).toThrow('WORKFLOW_INVALID');
   });
 
+  it('publishes either when the step accepts an existing customer', () => {
+    const step: RawWorkflowStep = {
+      ...createCustomer('register'),
+      config: { acceptExisting: true },
+    };
+    const compiled = compileWorkflow(workflow([step]));
+
+    expect(compiled.customer).toEqual({ mode: 'either', step: 'register' });
+    expect(validateAndNormalizeWorkflow(workflow([step])).customer).toEqual({
+      mode: 'either',
+      step: 'register',
+    });
+  });
+
+  it('publishes creates when acceptExisting is false', () => {
+    const step: RawWorkflowStep = {
+      ...createCustomer('register'),
+      config: { acceptExisting: false },
+    };
+
+    expect(compileWorkflow(workflow([step])).customer).toEqual({
+      mode: 'creates',
+      step: 'register',
+    });
+  });
+
+  it('refuses a non-boolean acceptExisting', () => {
+    const step = { ...createCustomer('register'), config: { acceptExisting: 'yes' } };
+
+    expect(() => compileWorkflow(workflow([step]))).toThrow('WORKFLOW_INVALID');
+  });
+
+  it('refuses a hand-written root whose mode disagrees with the publication', () => {
+    const accepting: RawWorkflowStep = {
+      ...createCustomer('register'),
+      config: { acceptExisting: true },
+    };
+
+    expect(() =>
+      compileWorkflow(workflow([accepting], { mode: 'creates', step: 'register' })),
+    ).toThrow('WORKFLOW_INVALID');
+    expect(() =>
+      compileWorkflow(workflow([createCustomer('register')], { mode: 'either', step: 'register' })),
+    ).toThrow('WORKFLOW_INVALID');
+  });
+
+  it('refuses a root requires-existing beside a create-customer step', () => {
+    expect(() =>
+      compileWorkflow(workflow([createCustomer('register')], { mode: 'requires-existing' })),
+    ).toThrow('WORKFLOW_INVALID');
+  });
+
+  it('accepts a hand-written requires-existing alone', () => {
+    const collect: RawWorkflowStep = {
+      name: 'collect',
+      type: 'form',
+      config: { fields: { name: { type: 'text', required: true } } },
+      edges: { success: 'done' },
+    };
+    const document = workflow([collect], { mode: 'requires-existing' });
+
+    expect(compileWorkflow(document).customer).toEqual({ mode: 'requires-existing' });
+    expect(validateAndNormalizeWorkflow(document).customer).toEqual({
+      mode: 'requires-existing',
+    });
+  });
+
+  it('refuses requires-existing with a step and creates without one', () => {
+    expect(() =>
+      compileWorkflow(workflow([], { mode: 'requires-existing', step: 'done' })),
+    ).toThrow('WORKFLOW_INVALID');
+    expect(() => compileWorkflow(workflow([], { mode: 'creates' }))).toThrow('WORKFLOW_INVALID');
+  });
+
   it('refuses a hand-written root declaration naming an unknown step', () => {
     expect(() => compileWorkflow(workflow([], { mode: 'creates', step: 'nowhere' }))).toThrow(
       'WORKFLOW_INVALID',

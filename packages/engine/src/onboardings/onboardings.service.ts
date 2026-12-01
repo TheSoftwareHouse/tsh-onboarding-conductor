@@ -9,6 +9,8 @@ import { CustomerExternalIdTakenError } from '../customers/errors/customer-exter
 import { CustomerExternalIdNotAcceptedException } from './errors/customer-external-id-not-accepted.exception';
 import { CustomerExternalIdTakenException } from './errors/customer-external-id-taken.exception';
 import { CustomerIdNotAcceptedException } from './errors/customer-id-not-accepted.exception';
+import { CustomerIdRequiredException } from './errors/customer-id-required.exception';
+import { CustomerNotFoundException } from './errors/customer-not-found.exception';
 import { AdminOnboardingSummaryResponseDto } from './dto/admin-onboarding-summary.response.dto';
 import { CreateOnboardingDto } from './dto/create-onboarding.dto';
 import { CreateOnboardingResponseDto } from './dto/create-onboarding.response.dto';
@@ -23,7 +25,7 @@ import {
   toOnboardingAgreementsResponse,
 } from './dto/onboarding-agreements.response.dto';
 import { generateUuidV7 } from '../utils/uuid.util';
-import type { WorkflowManualTransitionStatus } from '@tsh/ddl-schema';
+import { CUSTOMER_MODE, type WorkflowManualTransitionStatus } from '@tsh/ddl-schema';
 import {
   ConnectorExecutionResult,
   type ConnectorExecutionStatus,
@@ -97,15 +99,27 @@ export class OnboardingsService {
     );
     const initialState = workflow.initialize();
 
-    // Refused before any lookup, so the key cannot be used to probe customers.
-    if (dto.customerId != null) {
-      throw new CustomerIdNotAcceptedException();
-    }
-
+    const declaration = workflow.findCustomerDeclaration();
     // A null key is an absent one.
+    const existingCustomerId = dto.customerId ?? null;
     const externalId = dto.customerExternalId ?? null;
 
-    if (externalId !== null && workflow.findCustomerDeclaration() === undefined) {
+    if (existingCustomerId !== null) {
+      // Refused before any lookup, so the key cannot be used to probe customers.
+      if (
+        declaration?.mode !== CUSTOMER_MODE.either &&
+        declaration?.mode !== CUSTOMER_MODE.requiresExisting
+      ) {
+        throw new CustomerIdNotAcceptedException();
+      }
+
+      // The linked customer's own external id is the one the onboarding carries.
+      if (externalId !== null) {
+        throw new CustomerExternalIdNotAcceptedException();
+      }
+    } else if (declaration?.mode === CUSTOMER_MODE.requiresExisting) {
+      throw new CustomerIdRequiredException();
+    } else if (externalId !== null && declaration === undefined) {
       throw new CustomerExternalIdNotAcceptedException();
     }
 
@@ -122,7 +136,24 @@ export class OnboardingsService {
 
       const organizationId = await this.organizationsRepository.getDefaultId(manager);
 
-      if (externalId !== null) {
+      let customerId: string | null = null;
+      let customerExternalId = externalId;
+
+      if (existingCustomerId !== null) {
+        // No advisory lock: linking claims no external id, the customer's own is only copied.
+        const customer = await this.customersRepository.findById(
+          manager,
+          organizationId,
+          existingCustomerId,
+        );
+
+        if (customer === null) {
+          throw new CustomerNotFoundException();
+        }
+
+        customerId = customer.id;
+        customerExternalId = customer.externalId;
+      } else if (externalId !== null) {
         // Before the checks, so a concurrent start with the same id waits for this one to commit
         // and then sees the onboarding that holds it.
         await this.customersRepository.lockExternalId(manager, organizationId, externalId);
@@ -151,7 +182,8 @@ export class OnboardingsService {
         rejectionReason: null,
         scores: initialState.scores,
         pendingConnector: null,
-        customerExternalId: externalId,
+        customerId,
+        customerExternalId,
       });
 
       // `createInitial` returns a freshly saved row, not a joined read, so the relation
@@ -825,6 +857,7 @@ export class OnboardingsService {
 
     if (
       declaration === undefined ||
+      declaration.mode === CUSTOMER_MODE.requiresExisting ||
       appliedStep !== declaration.step ||
       onboarding.customerId !== null
     ) {

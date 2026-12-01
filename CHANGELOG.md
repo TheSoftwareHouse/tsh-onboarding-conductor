@@ -61,13 +61,21 @@ One product version covers the whole monorepo. Every pull request adds its line 
   `execution` values are percent-encoded. Migration `0006` adds `customers` and two nullable
   `onboardings` columns. See
   [ADR 0057](docs/decisions/0057-customers-created-by-a-root-declaration.md).
+- Customers — A workflow can start for an existing customer. A `create-customer` step with
+  `acceptExisting: true` makes it accept either a new or an existing customer, and a root
+  `"customer": { "mode": "requires-existing" }` makes it require one. `POST /v1/onboardings` then
+  accepts a `customerId`, links that customer of the organization at start and copies its
+  `externalId` into `customerExternalId`. A missing id for a `requires-existing` workflow answers `400 CUSTOMER_ID_REQUIRED`
+  and an unknown one `404 CUSTOMER_NOT_FOUND`. The admin panel's Workflow settings has a Customer
+  select. See [ADR 0058](docs/decisions/0058-customer-modes-for-existing-customers.md).
 
 ### Changed
 
-- **Breaking:** Customers — `POST /v1/onboardings` now refuses a body with a `customerId`
-  (`400 CUSTOMER_ID_NOT_ACCEPTED`) and a `customerExternalId` sent to a workflow without a
-  `create-customer` step (`400 CUSTOMER_EXTERNAL_ID_NOT_ACCEPTED`). Both keys were stripped before.
-  Remove them from start requests that send them.
+- **Breaking:** Customers — `POST /v1/onboardings` now refuses a body with a `customerId` unless
+  the workflow accepts an existing customer (`400 CUSTOMER_ID_NOT_ACCEPTED`; see Added) and a
+  `customerExternalId` sent to a workflow without a `create-customer` step
+  (`400 CUSTOMER_EXTERNAL_ID_NOT_ACCEPTED`). Both keys were stripped before. Remove them from start
+  requests that send them.
 - **Breaking:** Organizations — No one can create an organization, a superadmin included
   (`POST /v1/auth/organization/create` answers `403`), and no one can delete one
   (`POST /v1/auth/organization/delete` answers `404`). The admin panel's create-organization form is

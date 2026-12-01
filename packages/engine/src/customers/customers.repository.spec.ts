@@ -110,4 +110,32 @@ describe('CustomersRepository', () => {
       await expect(sut.findByExternalId(manager, 'org-1', 'nope')).resolves.toBeNull();
     });
   });
+
+  describe('findById', () => {
+    it('looks the customer up within the organization', async () => {
+      const { sut, manager, findOne } = createHarness();
+      const customer = { id: 'c-1' };
+      findOne.mockResolvedValue(customer);
+
+      await expect(sut.findById(manager, 'org-1', 'c-1')).resolves.toBe(customer);
+      expect(findOne).toHaveBeenCalledWith({ where: { organizationId: 'org-1', id: 'c-1' } });
+    });
+
+    it.each([[null], [undefined], ['']])(
+      'returns null without a query for the id %p',
+      async (id) => {
+        const { sut, manager, findOne } = createHarness();
+
+        await expect(sut.findById(manager, 'org-1', id as unknown as string)).resolves.toBeNull();
+        expect(findOne).not.toHaveBeenCalled();
+      },
+    );
+
+    it('returns null when no customer of the organization has it', async () => {
+      const { sut, manager, findOne } = createHarness();
+      findOne.mockResolvedValue(null);
+
+      await expect(sut.findById(manager, 'org-1', 'c-1')).resolves.toBeNull();
+    });
+  });
 });
