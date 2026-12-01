@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { banUser, revokeUserSessions, setUserPassword, setUserRole, unbanUser } from './platform';
 import { platformMutations } from './platform-mutations';
 import { platformQueries } from './platform-queries';
+import { organizationQueries } from '@/api/organization/organization-queries';
 
 vi.mock('./platform', async (importOriginal) => ({
   ...(await importOriginal<typeof import('./platform')>()),
@@ -31,6 +32,14 @@ describe('platformMutations', () => {
     ]) {
       expect(keysOf(write.meta?.awaits)).toEqual([platformQueries.users()]);
     }
+  });
+
+  it('refreshes the organization after a role write, which the engine syncs into membership', () => {
+    expect(keysOf(platformMutations.setRole().meta?.invalidates)).toEqual([
+      organizationQueries.active().queryKey,
+    ]);
+    expect(platformMutations.ban().meta?.invalidates).toBeUndefined();
+    expect(platformMutations.unban().meta?.invalidates).toBeUndefined();
   });
 
   it('declares no meta on the session and password writes', () => {

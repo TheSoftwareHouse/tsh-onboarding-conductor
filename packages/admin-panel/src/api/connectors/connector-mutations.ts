@@ -12,11 +12,11 @@ export const connectorMutations = {
         connectorId: string;
         changes: Record<string, string | null>;
       }) => patchConnectorSettings(connectorId, changes),
-      meta: { invalidates: [connectorQueries.lists()] },
+      meta: { invalidates: [connectorQueries.all()] },
     }),
   clear: () =>
     mutationOptions({
       mutationFn: (connectorId: string) => deleteConnectorSettings(connectorId),
-      meta: { invalidates: [connectorQueries.lists()] },
+      meta: { invalidates: [connectorQueries.all()] },
     }),
 };

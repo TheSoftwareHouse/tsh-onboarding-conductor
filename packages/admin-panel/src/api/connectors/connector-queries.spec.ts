@@ -35,7 +35,6 @@ afterEach(() => {
 describe('connectorQueries', () => {
   it('builds the key hierarchy exactly as pinned', () => {
     expect(connectorQueries.all()).toEqual(['connectors']);
-    expect(connectorQueries.lists()).toEqual(['connectors', 'list']);
     expect(connectorQueries.list().queryKey).toEqual(['connectors', 'list']);
     expect(connectorQueries.options().queryKey).toEqual(['connectors', 'options']);
   });

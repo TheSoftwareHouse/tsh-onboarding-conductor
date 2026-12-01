@@ -31,9 +31,9 @@ describe('connectorMutations.save', () => {
     expect(mockedPatchConnectorSettings).toHaveBeenCalledWith('smtp', { 'smtp.username': 'ops' });
   });
 
-  it('invalidates the connector lists', () => {
+  it('invalidates every connector read, the picker options included', () => {
     expect(connectorMutations.save().meta).toEqual({
-      invalidates: [connectorQueries.lists()],
+      invalidates: [connectorQueries.all()],
     });
   });
 });
@@ -47,9 +47,9 @@ describe('connectorMutations.clear', () => {
     expect(mockedDeleteConnectorSettings).toHaveBeenCalledWith('smtp');
   });
 
-  it('invalidates the connector lists', () => {
+  it('invalidates every connector read, the picker options included', () => {
     expect(connectorMutations.clear().meta).toEqual({
-      invalidates: [connectorQueries.lists()],
+      invalidates: [connectorQueries.all()],
     });
   });
 });
