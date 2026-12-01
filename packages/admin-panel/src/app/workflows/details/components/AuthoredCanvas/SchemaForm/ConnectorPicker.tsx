@@ -36,7 +36,7 @@ export function ConnectorPicker({
   readOnly,
   label,
 }: ConnectorPickerProps): ReactElement {
-  const { data: connectors, isPending, error } = useQuery(connectorQueries.list());
+  const { data: connectors, isPending, error } = useQuery(connectorQueries.options());
   const current = typeof value === 'string' ? value : UNSET;
 
   // Without the list there is nothing to pick from, so the id stays typeable.

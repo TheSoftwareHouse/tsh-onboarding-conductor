@@ -2,13 +2,24 @@ import '@testing-library/jest-dom/vitest';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, cleanup, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { AdminSession } from '@/api/session/session';
+import { PermissionGate } from '@/components/ui/PermissionGate/PermissionGate';
 import { ApiError } from '@/services/api/api-error';
+import { createQueryClient } from '@/services/query-client/create-query-client';
+import { refreshAccess } from '../AccessProvider/refresh-access';
 import { AuthGate } from './AuthGate';
 
-const { mockedIsAuthEnabled, mockedUseSession, mockedSignInEmail } = vi.hoisted(() => ({
-  mockedIsAuthEnabled: vi.fn<() => boolean>(),
-  mockedUseSession: vi.fn(),
-  mockedSignInEmail: vi.fn(),
+const { mockedIsAuthEnabled, mockedUseSession, mockedSignInEmail, mockedFetchAdminSession } =
+  vi.hoisted(() => ({
+    mockedIsAuthEnabled: vi.fn<() => boolean>(),
+    mockedUseSession: vi.fn(),
+    mockedSignInEmail: vi.fn(),
+    mockedFetchAdminSession: vi.fn<() => Promise<AdminSession>>(),
+  }));
+
+vi.mock('@/api/session/session', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/api/session/session')>()),
+  fetchAdminSession: mockedFetchAdminSession,
 }));
 
 vi.mock('@/services/auth/auth-config', () => ({
@@ -24,6 +35,15 @@ vi.mock('@/services/auth/auth-client', () => ({
     resetPassword: vi.fn(),
   },
 }));
+
+const MEMBER_ACCESS: AdminSession = {
+  userId: 'user-1',
+  email: 'anna@tsh.io',
+  platformRole: null,
+  organizationId: 'org-1',
+  organizationRole: 'manager',
+  permissions: ['workflow:read'],
+};
 
 let queryClient: QueryClient;
 
@@ -55,8 +75,9 @@ async function failQueryWith(error: ApiError): Promise<void> {
 
 beforeEach(() => {
   vi.clearAllMocks();
-  queryClient = new QueryClient();
+  queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   mockedIsAuthEnabled.mockReturnValue(true);
+  mockedFetchAdminSession.mockResolvedValue(MEMBER_ACCESS);
   mockedUseSession.mockReturnValue({ data: { user: { email: 'anna@tsh.io' } }, isPending: false });
 });
 
@@ -73,12 +94,65 @@ describe('AuthGate', () => {
 
     expect(screen.getByText('admin table')).toBeInTheDocument();
     expect(mockedUseSession).not.toHaveBeenCalled();
+    expect(mockedFetchAdminSession).not.toHaveBeenCalled();
   });
 
-  it('renders the panel for a signed-in operator', () => {
+  it('renders the panel for a signed-in operator', async () => {
     renderGate();
 
+    expect(await screen.findByText('admin table')).toBeInTheDocument();
+  });
+
+  it('keeps the shell away until the access request has answered too', async () => {
+    let answer: (access: AdminSession) => void = () => undefined;
+    mockedFetchAdminSession.mockReturnValue(
+      new Promise((resolve) => {
+        answer = resolve;
+      }),
+    );
+
+    renderGate();
+
+    expect(screen.getByText(/Signing in/)).toBeInTheDocument();
+    expect(screen.queryByText('admin table')).not.toBeInTheDocument();
+
+    await act(async () => answer(MEMBER_ACCESS));
+
+    expect(await screen.findByText('admin table')).toBeInTheDocument();
+  });
+
+  it('asks for the access once per session, however often the gate renders', async () => {
+    const { rerender } = renderGate();
+    await screen.findByText('admin table');
+
+    rerender(gateElement());
+    rerender(gateElement());
+
+    expect(mockedFetchAdminSession).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps the shell mounted while the access is re-read after a role or organization change', async () => {
+    renderGate();
+    await screen.findByText('admin table');
+    mockedFetchAdminSession.mockReturnValue(new Promise(() => undefined));
+
+    // What SessionCacheGuard does when the session signal fires.
+    await act(async () => {
+      void queryClient.resetQueries();
+    });
+
+    await vi.waitFor(() => expect(mockedFetchAdminSession).toHaveBeenCalledTimes(2));
     expect(screen.getByText('admin table')).toBeInTheDocument();
+    expect(screen.queryByText(/Signing in/)).not.toBeInTheDocument();
+  });
+
+  it('offers a retry when the access cannot be read, instead of an empty shell', async () => {
+    mockedFetchAdminSession.mockRejectedValue(new ApiError('Engine down', { status: 500 }));
+
+    renderGate();
+
+    expect(await screen.findByRole('button', { name: 'Retry' })).toBeInTheDocument();
+    expect(screen.queryByText('admin table')).not.toBeInTheDocument();
   });
 
   it('shows progress while the session is loading', () => {
@@ -149,12 +223,71 @@ describe('AuthGate', () => {
 
   it('keeps the panel on a 403, which the page reports itself', async () => {
     renderGate();
+    await screen.findByText('admin table');
 
     await failQueryWith(
       new ApiError('Missing permission', { status: 403, code: 'ADMIN_PERMISSION_MISSING' }),
     );
 
     expect(screen.getByText('admin table')).toBeInTheDocument();
+  });
+
+  describe('after a missing permission', () => {
+    const missing = () =>
+      new ApiError('Missing permission', { status: 403, code: 'ADMIN_PERMISSION_MISSING' });
+
+    beforeEach(() => {
+      queryClient = createQueryClient({ onPermissionMissing: refreshAccess });
+    });
+
+    function renderGated() {
+      return render(
+        <QueryClientProvider client={queryClient}>
+          <AuthGate>
+            <p>admin table</p>
+            <PermissionGate requires="connector:read" fallback="hidden">
+              <p>connectors</p>
+            </PermissionGate>
+          </AuthGate>
+        </QueryClientProvider>,
+      );
+    }
+
+    it('re-reads the access and shows what the changed role now allows', async () => {
+      renderGated();
+      await screen.findByText('admin table');
+      expect(screen.queryByText('connectors')).not.toBeInTheDocument();
+      mockedFetchAdminSession.mockResolvedValue({
+        ...MEMBER_ACCESS,
+        organizationRole: 'admin',
+        permissions: ['workflow:read', 'connector:read'],
+      });
+
+      await failQueryWith(missing());
+
+      expect(await screen.findByText('connectors')).toBeInTheDocument();
+      expect(mockedFetchAdminSession).toHaveBeenCalledTimes(2);
+    });
+
+    it('reads once for a burst of refusals and stops when nothing changed', async () => {
+      renderGated();
+      await screen.findByText('admin table');
+
+      await act(async () => {
+        await Promise.all(
+          ['a', 'b', 'c'].map((key) =>
+            queryClient
+              .fetchQuery({ queryKey: [key], queryFn: () => Promise.reject(missing()) })
+              .catch(() => undefined),
+          ),
+        );
+      });
+      await vi.waitFor(() => expect(mockedFetchAdminSession).toHaveBeenCalledTimes(2));
+      await act(() => new Promise((resolve) => setTimeout(resolve, 50)));
+
+      expect(mockedFetchAdminSession).toHaveBeenCalledTimes(2);
+      expect(screen.getByText('admin table')).toBeInTheDocument();
+    });
   });
 
   it('keeps the TOTP challenge mounted while the session refetches after sign-in', async () => {

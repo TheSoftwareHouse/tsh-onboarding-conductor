@@ -261,6 +261,20 @@ describe('ConnectorSettingsAdminService', () => {
       ]);
     });
 
+    it('lists options as the same connectors, with identity and configured only', async () => {
+      const { service } = createService();
+
+      const options = await service.listOptions();
+      const views = await service.listSettings();
+
+      expect(options).toEqual(
+        views.map(({ id, name, type, configured }) => ({ id, name, type, configured })),
+      );
+      options.forEach((option) =>
+        expect(Object.keys(option).sort()).toEqual(['configured', 'id', 'name', 'type']),
+      );
+    });
+
     it("reports each connector's scope, falling back to users when unregistered", async () => {
       const { service } = createService();
 

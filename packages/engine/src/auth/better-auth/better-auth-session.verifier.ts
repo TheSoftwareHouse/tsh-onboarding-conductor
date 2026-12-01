@@ -4,7 +4,11 @@ import {
   type AdminSession,
   type AdminSessionVerifierPort,
 } from '../admin-session-verifier.port';
-import type { AdminPermission } from '../domain/admin-permissions';
+import {
+  isOrganizationRole,
+  type AdminPermission,
+  type OrganizationRole,
+} from '../domain/admin-permissions';
 import { loadBetterAuth, type BetterAuthInstance } from './load-better-auth';
 
 /** The slice of the instance's `api` this adapter calls; the plugin endpoints are not in the base type. */
@@ -17,6 +21,7 @@ type SessionApi = {
     headers: Headers;
     body: { permissions: Record<string, string[]> };
   }): Promise<{ success: boolean }>;
+  getActiveMemberRole(input: { headers: Headers }): Promise<{ role: string }>;
 };
 
 /** better-auth's `APIError` carries the HTTP status of a refusal; a store failure has none. */
@@ -71,6 +76,23 @@ export class BetterAuthSessionVerifier implements AdminSessionVerifierPort {
       // Not a member of the active organization, or no active one: a refusal, not an outage.
       if (isClientRefusal(error)) {
         return false;
+      }
+
+      throw toUnavailable(error);
+    }
+  }
+
+  async resolveOrganizationRole(headers: IncomingHttpHeaders): Promise<OrganizationRole | null> {
+    try {
+      const { fromNodeHeaders } = await loadBetterAuth();
+      const { role } = await this.api.getActiveMemberRole({ headers: fromNodeHeaders(headers) });
+
+      // better-auth stores several roles as one comma-separated string.
+      return role.split(',').find(isOrganizationRole) ?? null;
+    } catch (error) {
+      // No active organization, or not a member of it: no role, not an outage.
+      if (isClientRefusal(error)) {
+        return null;
       }
 
       throw toUnavailable(error);

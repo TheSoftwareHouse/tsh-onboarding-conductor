@@ -2410,6 +2410,43 @@ request supplied — `status`, `workflowId`, `workflowVersion`, `currentStep`, `
 (`audit/audit.types.ts`). Today, apart from the `api.*` rows for failed admin requests, it is the
 only trace of an admin read.
 
+A change made through better-auth's own endpoints writes one `auth.*` row, so the trail covers
+operators, invitations and organizations as well as the engine's data
+([0056](decisions/0056-admin-roles-permissions-endpoint-and-audited-user-changes.md)).
+The factory's `hooks.after` (`better-auth.factory.ts`) hands each successful call to the pure
+mapper `toAuthChangeEvent` (`src/auth/better-auth/auth-change-audit.hook.ts`), which returns an
+`AuthChangeEvent` or `null` for a path that changes nothing; the event goes through the
+`AUTH_CHANGE_AUDIT` port to `AuditService.logAuthChange`, which writes in its own transaction. The
+write is fire-and-forget: a failure is logged as `AUTH_CHANGE_AUDIT_FAILED` and never fails the call.
+The actions are `AUTH_CHANGE_ACTIONS`, all entry type `success`: `auth.invitation_created`,
+`_canceled`, `_accepted` and `_rejected`; `auth.member_role_changed`, `_removed` and `_left`;
+`auth.organization_updated` (no one creates or deletes one, ADR 0055); `auth.user_created` (a superadmin's
+`/admin/create-user`, or an invitee's own `/sign-up/email`, which names the new user as actor and
+target), `_role_changed`, `_banned`, `_unbanned`, `_removed`, `_password_set`, `_session_revoked`
+(one session, `/admin/revoke-user-session`) and `_sessions_revoked`; `auth.password_changed`,
+`auth.password_reset`, `auth.two_factor_enrollment_started` (`/two-factor/enable`, which only issues an
+unverified secret), `auth.two_factor_enabled` (a `/two-factor/verify-totp` that replaced the caller's
+session, which is how enrolment differs from a sign-in verification),
+`auth.two_factor_backup_codes_generated` and `_disabled`. The row's
+`actorId` is the session's user. better-auth 1.7.25 gives the after hook no session, so for a listed
+path only it reads one with a separate `auth.api.getSession` call (never `getSessionFromCtx`, which
+writes `Set-Cookie` headers into the response being sent), falling back to the session the call
+issued (the enrolment deletes the old one). `/admin/revoke-user-sessions` and
+`/admin/revoke-user-session` are the calls that can delete the caller's own session (better-auth
+refuses removing or banning oneself), so for them the `before` hook reads the session ahead of the
+call and `BeforeCallStore` hands it to the after hook, keyed by the request. `/admin/revoke-user-session`
+names only a session token, which the call deletes, so the `before` hook also reads whose session it
+is from `auth.session`; the token itself is never recorded. An admin call with no readable session records `ADMIN_ACCESS_UNKNOWN_ACTOR`. `auth.password_reset` is not written by the after hook: a reset by token
+has no session, so `emailAndPassword.onPasswordReset` records it, naming the reset user as both actor
+and target. The glue lives in
+`auditAuthChange`, which never rejects; metadata is `email`, `role` and `organizationId` and nothing else. A refused call
+(`403` from a better-auth handler or from the `hooks.before` guards) on an audited path writes one
+`auth.permission_missing` row naming the caller, the `/v1/auth/...` path and the error code as
+`requiredPermission`; origin-check `403`s, `400` and `401` write nothing, and the superadmin seed, which
+has no request, is not audited. The engine's own super admin membership changes, which have no request,
+are written by the membership service as `auth.superadmin_membership_granted` and `_revoked`, and a
+successful `/organization/remove-member` also writes `auth.user_sessions_revoked`.
+
 The agreement feature (§2, §9) adds three actions, allowlisted the same way
 (`AGREEMENT_RESOURCE_ALLOWLIST`, `filterAgreementMetadata`), and every one of them is written in the
 same transaction as the change it describes:
@@ -3073,7 +3110,8 @@ cannot disagree. The guard decides in this order:
 
 1. `ADMIN_AUTH_ENABLED=false`: record `unauthenticated` and let the request through.
 2. No valid session: `401 ADMIN_SESSION_REQUIRED`.
-3. Platform role `superadmin`: granted. Otherwise the member's role in the session's active
+3. A route marked `@AnyRoleAdminRoute()` (only `GET /v1/admin/session`): any valid session is granted.
+   Otherwise platform role `superadmin`: granted. Otherwise the member's role in the session's active
    organization must hold the route's permission; no active organization, or a role without the
    permission, is `403 ADMIN_PERMISSION_MISSING`.
 4. The `auth` schema unreachable at any step: `503 AUTH_UNAVAILABLE`, so an engine-side fault never
@@ -3102,14 +3140,29 @@ organization plugin's access control:
 | `audit`      | `read`                     |
 | `agreement`  | `read`, `write`            |
 
-| Role                          | Holds                                                                                           |
-| ----------------------------- | ----------------------------------------------------------------------------------------------- |
-| Organization `owner`, `admin` | Every permission above, plus the library's organization and member / invitation management      |
-| Organization `member`         | Every `read`, plus `onboarding:review`; no `write`, `publish` or `export`                       |
-| Platform `superadmin`         | Bypasses the organization check; user management without `impersonate`; creates no organization |
+| Role                   | Holds                                                                                                                                            |
+| ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Organization `admin`   | Every permission above, plus the library's `organization:update` and member / invitation management                                              |
+| Organization `manager` | `onboarding:{read,review,export}`, `workflow:{read,write,publish}` and `agreement:{read,write}`; nothing on `connector`, `encryption` or `audit` |
+| Platform `superadmin`  | Bypasses the organization check; user management without `impersonate`; creates no organization; an `admin` member of every organization         |
 
+There is no `owner`: one `admin` role carries better-auth's creator rules (`creatorRole: 'admin'`), so
+only an admin grants, changes or invites that role and every organization keeps at least one. No role
+holds `organization:delete`: deletion is off (ADR 0055). Migration
+`0005` rewrote every stored `owner` in `auth."member"` and `auth."invitation"` to `admin` and every
+stored `member` to `manager`, and `organizationHooks` (`beforeCreateInvitation`, `beforeUpdateMemberRole`, `beforeAddMember`) refuse any
+role outside `admin` and `manager`, because better-auth 1.7.25 accepts its built-in `owner` and
+`member` whatever `roles` says: `role: "owner"` or `role: "member"` answers `400 Role not found: <role>`.
+The stored value is `manager`, not a generic `member`, because narrower roles may come later
+([0056](decisions/0056-admin-roles-permissions-endpoint-and-audited-user-changes.md)).
+
+Giving `manager` its permissions replaced "every `read`, plus `onboarding:review`" before
+either reached a release ([0056](decisions/0056-admin-roles-permissions-endpoint-and-audited-user-changes.md)).
 `agreement:write` was added during the build: the first mapping left the two agreement writes
-behind `agreement:read`, which `member` holds. Route to permission, as the `@AdminRoute(` call sites
+behind `agreement:read`, which `manager` holds. A manager still names connectors when editing a workflow:
+`GET /v1/admin/connectors/options` (`workflow:read`, declared before `:connectorId`) returns each configurable
+connector's `id`, `name`, `type` and `configured` and nothing else, from the same views as the connector list, so
+the editor's picker needs no `connector:read`. Route to permission, as the `@AdminRoute(` call sites
 state it:
 
 | Permission          | Routes                                                                                                                                                                                 |
@@ -3137,6 +3190,17 @@ link already existing: a pair no start, submit, publish or operator link ever cr
 and anyone holding an onboarding id could attach any published version to it and make the next
 publish of that family notify the client's endpoint.
 
+**The operator's permissions.** `GET /v1/admin/session` (`src/auth/admin-session.controller.ts`,
+`@AnyRoleAdminRoute()`) returns `userId`, `email`, `platformRole`, `organizationId`,
+`organizationRole` and `permissions`, a list of `resource:action` for the active organization's role:
+the engine statements above plus better-auth's `organization`, `member` and `invitation` statements,
+without `team:*` and `ac:*`. It takes no user id from the request and applies no superadmin rule; a super admin lists `organizationRole: 'admin'` and the admin permissions of the active organization, because the engine keeps them an `admin` member of every one. With
+no active organization the list is empty; with `ADMIN_AUTH_ENABLED=false` it holds every engine
+statement. `buildOrganizationStatements` (`src/auth/domain/admin-permissions.ts`) builds the role
+maps for this endpoint and for the factory's organization plugin, so the two cannot disagree, and
+`AdminSessionVerifierPort.resolveOrganizationRole` reads the role through better-auth's
+`getActiveMemberRole`.
+
 **Invite-only.** `databaseHooks.user.create.before` (`src/auth/better-auth/invite-only.hook.ts`)
 refuses to create a user unless a pending, unexpired invitation exists for that email (matched
 case-insensitively) or the call is server-side — the seed has no HTTP request in the hook context.
@@ -3157,17 +3221,70 @@ password; the panel's `/accept-invitation/:id` page drives it and sends the id f
 without choosing one. The panel's organization switcher (`organization.setActive`) appears only for
 a user in two or more organizations.
 
+**No sign-in without an organization.** The same hook first runs `judgeSessionCreation`
+(`session-access.hook.ts`): a session is created only for a super admin, a user with an
+`auth."member"` row, or a user with a pending, unexpired invitation for their email (an invitee signs
+up or in before accepting; a removed person is restored by re-inviting). Otherwise it throws `403`
+`NO_ORGANIZATION_ACCESS`, "Your account has no access to any organization.". better-auth creates the
+session only after it verified the password (and, with two-factor, the code), so the refusal reveals
+nothing to someone without the credentials. On the Microsoft callback better-auth's source turns the
+same error into a redirect carrying `error=NO_ORGANIZATION_ACCESS` (read, not run against a tenant). A refusal is not audited: it changes nothing.
+
 **Endpoints outside the guard.** better-auth's own `/v1/auth/admin/*` and `/v1/auth/organization/*`
 endpoints never pass `AdminSessionGuard`. A `hooks.before`
 (`auth-endpoint-guards.hook.ts`) refuses `/admin/set-role`, `/admin/ban-user` and `/admin/remove-user` when the change would
 leave no non-banned superadmin: `403 LAST_SUPERADMIN`. Role changes, bans and invitations made
-through these endpoints are not written to the audit trail; they are visible only in the `auth`
-schema.
+through these endpoints are audited by the `hooks.after` described under the audit trail, and so is a
+refused call (below).
+
+**Super admins are members everywhere.** better-auth decides `member:*`, `invitation:*` and
+`organization:*` only from the caller's own member row and never reads the platform role, so the
+engine keeps every `superadmin` an `admin` member of every organization. Migration `0005` gives `auth."member"`
+`superadminGrant` (this row's `admin` role comes from the platform role) and `roleBeforeGrant` (the
+role held before promotion, `NULL` when the grant created the row), both `input: false` member
+`additionalFields`. A pure planner (`src/auth/domain/superadmin-membership.ts`) decides and
+`SuperadminMembershipService` applies the plan with parameterised SQL on `BETTER_AUTH_POOL`, one
+transaction per plan, because server-side `updateMemberRole` needs a request session and `addMember`
+cannot set `input: false` fields. Each transaction takes the advisory lock `auth.superadmin-membership`
+(`pg_advisory_xact_lock(hashtext(…))`) first and only then reads the users, organizations and member
+rows it plans from, so concurrent replicas cannot add a duplicate row or audit a grant twice. On
+`app.close()`, `AuthModule.onModuleDestroy` drains in-flight audit writes and syncs (`InFlightWork`)
+before ending the pool; the engine does not enable Nest's shutdown hooks, so `SIGTERM` does not run it:
+
+| Event                                                                                        | Effect                                                                                                                                                                     |
+| -------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| A user becomes a super admin (`/admin/set-role`, `/admin/create-user`, `/admin/update-user`) | In every organization: without a row, a granted `admin` row is added; a `manager` row is promoted with `roleBeforeGrant = 'manager'`; an `admin` row is marked granted     |
+| A user stops being a super admin                                                             | A granted row with `roleBeforeGrant` is restored to that role and cleared; one without is deleted                                                                          |
+| Engine start                                                                                 | `SuperadminSeedService` runs the promotion rule for every super admin after the seed and revokes grants held by anyone else; idempotent (`add` is guarded by `NOT EXISTS`) |
+
+`SuperadminMembershipService.syncUser` plans from the role stored in `auth."user"`, read inside the
+locked transaction, and writes one statement per change type. A failed sync restores the target's
+earlier role (read by `hooks.before`; `user` for `/admin/create-user`), audits
+`auth.user_role_change_reverted`, logs `SUPERADMIN_MEMBERSHIP_SYNC_FAILED` and answers
+`500 SUPERADMIN_MEMBERSHIP_SYNC_FAILED`; a failed restore logs `SUPERADMIN_ROLE_REVERT_FAILED` and still
+answers that error. The message says what stands (`describeMembershipSyncFailure`): nothing for a
+reverted `/admin/set-role`, the created user with role `user` for `/admin/create-user`, the other fields
+for `/admin/update-user`, and the new role, repaired at the next start, when no role was written back. The engine-start reconcile also revokes every granted row of a user who is not a super
+admin. An organization role is exactly one of `admin` / `manager`; `admin,manager` answers
+`400 Role not found`. `hooks.before` refuses `/organization/update-member-role`, `/organization/remove-member` and
+`/organization/leave` on a granted row with `403 SUPERADMIN_MEMBERSHIP`: only demotion in Platform →
+Users changes it. No last-admin guard is needed on demotion, because `LAST_SUPERADMIN` keeps one super
+admin and that one is an admin everywhere. The engine's own changes are audited as
+`auth.superadmin_membership_granted` and `auth.superadmin_membership_revoked`, written in one insert per sync, and an undone role change as `auth.user_role_change_reverted`.
+
+**Refusals on better-auth's endpoints.** A `403` from a better-auth handler, or from the `hooks.before`
+guards above (`SUPERADMIN_MEMBERSHIP`, `LAST_SUPERADMIN`), on an audited path writes one
+`auth.permission_missing` row through `ADMIN_ACCESS_AUDIT`, with the `/v1/auth/...` path and the error
+code as `requiredPermission`. An origin-check `403` is not audited, and `400` and `401` write nothing.
+
+**Removing a member signs them out.** After a successful `/organization/remove-member` the `hooks.after`
+deletes every `auth."session"` row of the removed user, awaited, and writes `auth.user_sessions_revoked`
+with the remover as actor; a user in other organizations signs in again.
 
 **Seed.** `SuperadminSeedService` (`src/auth/superadmin-seed.service.ts`) runs on application
 bootstrap. With `AUTH_SUPERADMIN_EMAIL` and `AUTH_SUPERADMIN_PASSWORD` set and no user holding the
 `superadmin` role, it creates one through the admin plugin's `createUser` and logs the email, never
-the password. A later boot creates no second superadmin, but still makes the seed email's superadmin owner of the default organization when it is not a member (under a Postgres advisory lock, so replicas booting together add one row; a better-auth refusal is logged as a warning). The seeded user is an ordinary
+the password. A later boot creates no second superadmin. After the seed it runs the membership reconcile above, which makes every super admin, the seeded one included, a granted `admin` of the default organization. The seeded user is an ordinary
 credential user, with two-factor off until it turns it on.
 
 **One organization.** Nobody creates or deletes an organization ([ADR 0055](decisions/0055-one-organization-in-the-mvp.md)).
@@ -3175,12 +3292,12 @@ The organization plugin runs with `allowUserToCreateOrganization: false`, so
 `POST /v1/auth/organization/create` answers `403` (`YOU_ARE_NOT_ALLOWED_TO_CREATE_A_NEW_ORGANIZATION`)
 for every user, superadmin included, and with `disableOrganizationDeletion: true`, so
 `POST /v1/auth/organization/delete` answers `404`. Calls with no session, which better-auth treats
-as system actions, are not blocked; the engine makes none. Because the default organization has no
-members otherwise, `SuperadminSeedService.ensureOwnerOfDefaultOrganization` runs wherever the seed
-runs, on every boot: the non-banned superadmin named by `AUTH_SUPERADMIN_EMAIL` becomes an `owner`
-member of the default organization through better-auth's server-side `addMember`, and nothing
-changes when they already are one. That owner invites the operators. A superadmin added later
-through user management is not a member until invited.
+as system actions, are not blocked; the engine makes none, and the e2e helpers use them for role
+fixtures. Migration `0004` creates the default organization with no members, and better-auth lets only
+a member invite, so the engine-start reconcile is what lets a super admin invite the first operators:
+it makes every super admin a granted `admin` of it. That replaces ADR 0055's `owner` membership for the
+env-seeded superadmin ([0056](decisions/0056-admin-roles-permissions-endpoint-and-audited-user-changes.md));
+a super admin added later joins on promotion, without an invitation.
 
 **Mail.** `AuthMailer` (`src/auth/auth-mailer.ts`) sends the invitation and the password-reset
 link through `nodemailer` on `AUTH_SMTP_URL` and `AUTH_MAIL_FROM`; locally that is MailHog. It is
@@ -3255,21 +3372,41 @@ two-factor state and turns it on (`TwoFactorSetup`: password, QR code plus the s
 first code, backup codes shown once) or off (`DisableTwoFactorForm`: password). An operator without a
 password account (Microsoft only) sees why the setting is not theirs to change.
 `/reset-password` takes the mailed link and `/accept-invitation/:id` (outside the gate) lets an
-invitee sign up with a name and password, accept, and continue to the panel. The `Admin` sidebar
+invitee sign up with a name and password, accept, and continue to the panel; with
+`VITE_AUTH_MICROSOFT_ENABLED` it also offers "Continue with Microsoft" (`signIn.social`, `callbackURL`
+the invitation page, whose signed-in branch accepts). The `Admin` sidebar
 group holds `/organization` (members, role changes, removal, pending invitations, invite form) for
 the active organization, and, for `platformRole === 'superadmin'` only, `/platform/users` (search,
 platform role, ban and unban, revoke sessions, temporary password) and `/platform/organizations`
-(a read-only list; the panel has no create form). The organizations page lists only the
-organizations the signed-in superadmin belongs to. The panel does not hide actions a role cannot perform: it
-reacts to the `403`. With `VITE_AUTH_ENABLED=false` the gate renders the panel directly.
+(a read-only list; the panel has no create form). The organizations page lists only the organizations
+the signed-in superadmin belongs to. With `VITE_AUTH_ENABLED=false` the gate renders the panel directly.
+
+`SignedInGate` also fetches `GET /v1/admin/session` once after better-auth's session
+(`src/api/session/`), shows "Signing in…" until both have loaded, and provides `AccessProvider`
+(`src/app/providers/AuthProvider/AccessProvider/`) with `can`, `canInOrganization`, `isSuperadmin`,
+`organizationRole` and `platformRole`, read through `useAccess()` (`src/lib/use-access.ts`). A refetch
+keeps the previous value on screen. It happens when `SessionCacheGuard` resets the cache (operator,
+platform role or active organization changed), and when any read or write answers `403
+ADMIN_PERMISSION_MISSING`: an organization role change is not in better-auth's session, so a refusal
+is the panel's only sign of it. `createQueryClient`'s `onPermissionMissing` calls `refreshAccess`,
+which invalidates the access query without cancelling a read in flight, so a burst of refusals costs
+one read; the session endpoint itself never answers that code, queries do not retry, and an unchanged
+answer keeps its reference, so nothing re-renders or loops. `can` copies the guard
+(a superadmin first, then the permission) and covers the engine statements; `canInOrganization`
+covers better-auth's `invitation:*` and `member:*` with no superadmin short-circuit, because
+better-auth enforces those on the role the operator actually holds, and a super admin holds `admin` in
+every organization; with sign-in off `can` allows everything and `canInOrganization` allows nothing. `PermissionGate` (`src/components/ui/PermissionGate/`) is the one wrapper for anything
+gated: it mounts its children only when `requires` (a permission or `'superadmin'`) is met, so a
+forbidden page never runs its queries, and renders either "No access to …" under the page's header
+(`fallback="denied"`) or nothing (`fallback="hidden"`). The gating is cosmetic; the engine's guard is
+the only enforcement.
 
 One write refreshes more than its own list. The client refreshes the session on its own after the
 two-factor, set-active and accept-invitation calls, but not after the admin plugin's
 `setRole`; `setUserRole` therefore emits `$sessionSignal` itself, so a superadmin who changes their
 own platform role sees the sidebar change without reloading.
 
-Out of scope, so not built: data tenancy, impersonation, passkeys, audit rows for writes through
-better-auth's own endpoints, permission-aware UI, per-request session caching, shared-storage rate
+Out of scope, so not built: data tenancy, impersonation, passkeys, per-request session caching, shared-storage rate
 limiting across replicas (better-auth's default is per process), `/v1/auth/*` in the OpenAPI
 document, machine-to-machine access to admin routes (a BFF that used Entra client credentials has no
 replacement yet), and a forced password change for the seeded superadmin.
@@ -3358,6 +3495,20 @@ filterable, read-only view of the audit trail (§8); and **Connectors**, which w
 settings. **Workflows** also writes, but only drafts (Workflows, below). An **Admin** group adds
 **Organization** for everyone and, for a superadmin only, **Users** and **Organizations**, and an **Account** group holds the signed-in operator's
 two-factor setting (see Authentication, §11).
+
+Each section carries `requires` in `ADMIN_SECTIONS`, a permission or `'superadmin'`: Onboardings
+`onboarding:read`, Logs `audit:read`, Workflows `workflow:read`, Connectors `connector:read`,
+Encryption `encryption:read`, Users and Organizations `'superadmin'`, Organization and Account
+nothing. The sidebar lists only the sections the operator meets and drops a group left empty; the
+router wraps every section and detail route in `PermissionGate fallback="denied"`, so a forbidden
+URL shows the section's `PageHeader` over "No access to …". Controls the operator may not use are
+hidden, not disabled: `workflow:write` and `workflow:publish` on the workflow actions,
+`onboarding:export` and `onboarding:review` on the onboarding actions, `audit:read` on the details
+page's Activity section, `connector:write` and `encryption:write` on their pages, and better-auth's
+`invitation:create`, `invitation:cancel`, `member:update` and `member:delete` on the Organization
+page. A gated area's queries live inside the gate's children. The sidebar footer shows the operator's
+name (email when there is none) with the role label under it: Super admin, Admin or Manager (`src/lib/role-labels.ts`, also used by the role pickers).
+`agreement:write` gates nothing yet, because the panel has no control that links an agreement.
 
 Every engine read and write fails with one class, `ApiError` (`src/services/api/api-error.ts`),
 registered as TanStack Query's `defaultError`

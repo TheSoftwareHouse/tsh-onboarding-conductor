@@ -67,13 +67,16 @@ test.describe('admin panel sign-in gate @auth-enabled', () => {
     await expect(page.getByRole('table')).toHaveCount(0);
   });
 
-  test('should show the onboarding table and the signed-in email after the code is accepted', async ({
+  test('should show the onboarding table, the signed-in name and the role after the code is accepted', async ({
     page,
   }) => {
     await signInWithTwoFactor(page, OPERATOR_EMAIL);
 
     await expect(page.getByRole('table')).toBeVisible();
-    await expect(page.getByText(OPERATOR_EMAIL)).toBeVisible();
+    const signedInName = page.getByText('operator', { exact: true });
+    await expect(signedInName).toBeVisible();
+    // The role label sits beside the name; the sidebar's "Admin" group title would match otherwise.
+    await expect(signedInName.locator('..').getByText('Admin', { exact: true })).toBeVisible();
     await expect(page.getByRole('button', { name: 'Sign out' })).toBeVisible();
   });
 

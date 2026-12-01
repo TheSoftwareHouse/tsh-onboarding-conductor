@@ -10,6 +10,7 @@ import {
 import { Button } from '@/components/ui/Button/Button';
 import { Chip } from '@/components/ui/Chip/Chip';
 import { Table, Td, Th } from '@/components/ui/DataTable/DataTable';
+import { PLATFORM_ROLE_LABELS, toRoleItems } from '@/lib/role-labels';
 import { Select } from '@/components/ui/Select/Select';
 import { showErrorToast, showSuccessToast } from '@/components/ui/Toast/toast-manager';
 
@@ -20,7 +21,7 @@ export interface UsersTableProps {
   onSetPassword: (user: PlatformUser) => void;
 }
 
-const ROLE_ITEMS = PLATFORM_ROLES.map((role) => ({ value: role, label: role }));
+const ROLE_ITEMS = toRoleItems(PLATFORM_ROLES, PLATFORM_ROLE_LABELS);
 
 /**
  * The platform's users, each with a role picker and ban, revoke and password actions. The engine
@@ -42,7 +43,7 @@ export function UsersTable({
     setRole.mutate(
       { userId: user.id, role },
       {
-        onSuccess: () => showSuccessToast(`${user.email} is now ${role}`),
+        onSuccess: () => showSuccessToast(`${user.email} is now ${PLATFORM_ROLE_LABELS[role]}`),
         onError: (error) => showErrorToast('Role not changed', error.message),
       },
     );

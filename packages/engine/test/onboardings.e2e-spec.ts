@@ -3823,6 +3823,7 @@ describe('OnboardingsController (e2e)', () => {
       { name: '0002_create_otp_challenges_2053382400000' },
       { name: '0003_better_auth_schema_2056060800000' },
       { name: '0004_organization_ownership_2056147200000' },
+      { name: '0005_single_admin_role_and_superadmin_membership_2056233600000' },
     ]);
 
     const tables = await dataSource.query(

@@ -5,6 +5,7 @@ import { Controller, useForm } from 'react-hook-form';
 import { z } from 'zod';
 import { organizationMutations } from '@/api/organization/organization-mutations';
 import { ORGANIZATION_ROLES } from '@/api/organization/organization';
+import { ORGANIZATION_ROLE_LABELS, toRoleItems } from '@/lib/role-labels';
 import { Button } from '@/components/ui/Button/Button';
 import { TextFormField } from '@/components/ui/form/TextFormField/TextFormField';
 import { Select } from '@/components/ui/Select/Select';
@@ -17,13 +18,13 @@ const inviteSchema = z.object({
 
 type InviteValues = z.infer<typeof inviteSchema>;
 
-const ROLE_ITEMS = ORGANIZATION_ROLES.map((role) => ({ value: role, label: role }));
+const ROLE_ITEMS = toRoleItems(ORGANIZATION_ROLES, ORGANIZATION_ROLE_LABELS);
 
 /** Invites an email address into the active organization with a role. */
 export function InviteForm(): ReactElement {
   const invite = useMutation(organizationMutations.invite());
   const { control, handleSubmit, reset } = useForm<InviteValues>({
-    defaultValues: { email: '', role: 'member' },
+    defaultValues: { email: '', role: 'manager' },
     resolver: zodResolver(inviteSchema),
   });
 

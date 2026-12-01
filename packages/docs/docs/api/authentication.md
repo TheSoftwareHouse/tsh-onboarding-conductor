@@ -29,7 +29,16 @@ Accounts are by invitation only: `POST /v1/auth/sign-up/email` for an address wi
 { "message": "Sign-up is by invitation only." }
 ```
 
-The first account, a superadmin, is created from `AUTH_SUPERADMIN_EMAIL` and `AUTH_SUPERADMIN_PASSWORD` on a fresh deployment. The deployment has one organization, and the superadmin is its owner, so the superadmin invites operators into it; the invitation mail carries a link to `/accept-invitation/{invitationId}` on the engine's own origin, where the invitee signs up with a name and a password, or signs in, and accepts. Microsoft sign-in, when the deployment enables it, follows the same invitation rule.
+The first account, a superadmin, is created from `AUTH_SUPERADMIN_EMAIL` and `AUTH_SUPERADMIN_PASSWORD` on a fresh deployment. The deployment has one organization, and every superadmin is an `admin` member of it, so the superadmin invites operators into it; the invitation mail carries a link to `/accept-invitation/{invitationId}` on the engine's own origin, where the invitee signs up with a name and a password, or signs in, and accepts. Microsoft sign-in, when the deployment enables it, follows the same invitation rule.
+
+A password is not enough on its own: an account that is no super admin, belongs to no organization and holds no pending invitation cannot sign in, which is how removing the last membership deactivates a person. `POST /v1/auth/sign-in/email` with the right password answers `403` and creates no session; an admin who invites the address again lets it sign in.
+
+```json
+{
+  "code": "NO_ORGANIZATION_ACCESS",
+  "message": "Your account has no access to any organization."
+}
+```
 
 ### Two-factor authentication
 
@@ -73,13 +82,13 @@ Send the code to `POST /v1/auth/two-factor/verify-totp` with that challenge cook
 
 ### Permissions
 
-Authorization is by organization. An operator belongs to organizations as an `owner`, `admin` or `member`, and the session has one active organization (the oldest one they belong to, until they switch). Each route names the permission it needs, and the operator's role in the active organization must hold it. A platform `superadmin` holds every permission and needs no organization.
+Authorization is by organization. An operator belongs to organizations as an `admin` or a `manager`, and the session has one active organization (the oldest one they belong to, until they switch). Each route names the permission it needs, and the operator's role in the active organization must hold it. A platform `superadmin` holds every permission and is also an `admin` member of every organization, kept so by the engine; their membership follows the platform role, so changing or removing it from the organization is refused with `403` `SUPERADMIN_MEMBERSHIP`. There is no `owner` and no `member` role: a request that sends `role: "owner"` or `role: "member"` is refused with `400` `Role not found: <role>`.
 
-| Role                          | Holds                                                                                                  |
-| ----------------------------- | ------------------------------------------------------------------------------------------------------ |
-| Organization `owner`, `admin` | Every permission below                                                                                 |
-| Organization `member`         | Every `read`, and `onboarding:review` (the manual review decision and the pending-connector reconcile) |
-| Platform `superadmin`         | Every permission below, in any organization or none                                                    |
+| Role                   | Holds                                                                                                                                                                                                          |
+| ---------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Organization `admin`   | Every permission below                                                                                                                                                                                         |
+| Organization `manager` | `onboarding:read`, `onboarding:review`, `onboarding:export`, `workflow:read`, `workflow:write`, `workflow:publish`, `agreement:read` and `agreement:write`; no `connector`, `encryption` or `audit` permission |
+| Platform `superadmin`  | Every permission below, in any organization or none; an `admin` member of every organization                                                                                                                   |
 
 | Permission          | Routes                                                                          |
 | ------------------- | ------------------------------------------------------------------------------- |
@@ -118,16 +127,50 @@ A refused request carries a `code` and a `message`:
 }
 ```
 
-The sign-in endpoints answer with their own bodies. A wrong password is `401` `{"message":"Invalid email or password","code":"INVALID_EMAIL_OR_PASSWORD"}`. An organization `member` calling `POST /v1/admin/workflows/{workflowId}/versions/{version}/publish` gets `403 ADMIN_PERMISSION_MISSING`, while `GET /v1/admin/connectors` answers `200`. Removing or banning the last active superadmin is refused with `403` `{"code":"LAST_SUPERADMIN","message":"At least one active superadmin must remain."}`.
+The sign-in endpoints answer with their own bodies. A wrong password is `401` `{"message":"Invalid email or password","code":"INVALID_EMAIL_OR_PASSWORD"}`. An organization `manager` calling `GET /v1/admin/connectors` gets `403 ADMIN_PERMISSION_MISSING`, while `POST /v1/admin/workflows/{workflowId}/versions/{version}/publish` passes the permission check (for an unknown workflow it answers `404 WORKFLOW_NOT_FOUND`). Removing or banning the last active superadmin is refused with `403` `{"code":"LAST_SUPERADMIN","message":"At least one active superadmin must remain."}`.
 
-Every decision, granted or refused, is written to the audit log with the operator's user id, email, platform role and active organization, and the permission a refusal lacked, so the trail answers who read admin data and not only who was turned away. Changes made through the sign-in endpoints themselves (roles, bans, invitations) are not in that trail yet.
+Every decision, granted or refused, is written to the audit log with the operator's user id, email, platform role and active organization, and the permission a refusal lacked, so the trail answers who read admin data and not only who was turned away. Changes made through the sign-in endpoints themselves (invitations, roles, removals, bans, password changes and resets, two-factor switches, organizations) each write one `auth.*` row naming the operator who made them, and a refusal from those endpoints writes an `auth.permission_missing` row naming the path and the error code. Removing a member from an organization also ends that user's sessions.
+
+### What the signed-in operator may do
+
+`GET /v1/admin/session` needs only a valid session and answers with the caller's own identity and the permissions their role in the active organization holds. The admin panel uses it to hide what would answer `403`. It applies no superadmin rule: a superadmin with no active organization gets `"permissions": []`, and the panel treats the platform role separately. In an active organization a superadmin is an `admin` member, so the answer lists `"organizationRole": "admin"` and the admin permissions. Organization management statements (`member:update`, `invitation:create` and so on) are listed beside the engine's.
+
+```bash
+$ curl -s -b cookies.txt http://localhost:3000/v1/admin/session
+{
+  "userId": "r7sDiNEVGwGpOlCQZxKGSSHbpbPIKslY",
+  "email": "21bab27e-e7d6-4dd9-a07e-972ba1eb434b@e2e-operator.test",
+  "platformRole": null,
+  "organizationId": "nHNCwkj3mhPH1asf2x450wcpNAcnQJHj",
+  "organizationRole": "manager",
+  "permissions": [
+    "onboarding:read",
+    "onboarding:review",
+    "onboarding:export",
+    "workflow:read",
+    "workflow:write",
+    "workflow:publish",
+    "agreement:read",
+    "agreement:write"
+  ]
+}
+```
+
+The same manager calling `GET /v1/admin/connectors` gets `403`. The workflow editor's connector picker reads `GET /v1/admin/connectors/options` instead, which needs `workflow:read` and returns only each connector's `id`, `name`, `type` and `configured`:
+
+```json
+{
+  "code": "ADMIN_PERMISSION_MISSING",
+  "message": "Your account does not have the permission this action needs."
+}
+```
 
 :::note Local runs
 `ADMIN_AUTH_ENABLED=false` switches the guard off so a fresh clone runs without a session. It is a local-only setting: the engine refuses it when `NODE_ENV=production`.
 :::
 
 :::note Examples
-The requests and responses above were captured from a local stack run on 2026-11-16 with `ADMIN_AUTH_ENABLED=true`. Secrets are replaced by placeholders in angle brackets.
+The `NO_ORGANIZATION_ACCESS` body was captured on 2026-11-30 from `admin-auth.e2e-spec.ts`. The sign-in requests and responses were captured from a local stack run on 2026-11-16 with `ADMIN_AUTH_ENABLED=true`. The `GET /v1/admin/session` and `GET /v1/admin/connectors` bodies were captured on 2026-11-27 from the engine's end-to-end spec `admin-auth.e2e-spec.ts` (a throwaway manager in a throwaway organization, formatted here). Secrets are replaced by placeholders in angle brackets.
 :::
 
 ## Provider callbacks are signed

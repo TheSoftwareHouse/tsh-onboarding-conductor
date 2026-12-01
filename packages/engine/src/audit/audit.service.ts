@@ -9,6 +9,8 @@ import {
   AGREEMENT_AUDIT_RESOURCE_TYPE,
   API_FAILURE_ACTIONS,
   API_FAILURE_RESOURCE_TYPE,
+  AUTH_CHANGE_ACTIONS,
+  AUTH_CHANGE_RESOURCE_TYPES,
   CONNECTOR_FAILURE_ACTIONS,
   CONNECTOR_FAILURE_RESOURCE_TYPE,
   CONNECTOR_OUTCOME_ACTIONS,
@@ -42,6 +44,9 @@ import {
   type ApiFailureAuditInput,
   type ApiFailureAuditMetadata,
   type AuditLifecycleMetadata,
+  type AuthChangeAction,
+  type AuthChangeAuditInput,
+  type AuthChangeAuditMetadata,
   type AuditOnboardingSnapshot,
   type ConnectorFailureAuditAction,
   type ConnectorFailureAuditInput,
@@ -380,6 +385,40 @@ export class AuditService {
         hashPrev: null,
         hashSelf: null,
       }),
+    );
+  }
+
+  /**
+   * Records one user change made through better-auth, or a list of them in one multi-row insert:
+   * an invitation, a membership, an account or an organization.
+   *
+   * Writes on its own, like `logAdminAccess`: better-auth has already committed the change by the
+   * time its after hook reports it. Metadata is limited to {@link AuthChangeAuditMetadata} and
+   * re-filtered on the way in.
+   */
+  async logAuthChange(
+    dataSource: DataSource,
+    input: AuthChangeAuditInput | AuthChangeAuditInput[],
+  ): Promise<void> {
+    const inputs = Array.isArray(input) ? input : [input];
+
+    inputs.forEach((one) => this.assertAuthChangeAllowed(one));
+
+    await this.repository.insertMany(
+      dataSource.manager,
+      inputs.map((one) => ({
+        actorType: 'operator',
+        actorId: one.actorId === '' ? ADMIN_ACCESS_UNKNOWN_ACTOR : one.actorId,
+        action: one.action,
+        entryType: getAuditEntryType(one.action),
+        resourceType: one.resourceType,
+        resourceId: one.resourceId,
+        metadata: this.filterAuthChangeMetadata(one.metadata),
+        before: null,
+        after: null,
+        hashPrev: null,
+        hashSelf: null,
+      })),
     );
   }
 
@@ -735,6 +774,10 @@ export class AuditService {
       return this.filterEncryptionMetadata(metadata as EncryptionAuditMetadata);
     }
 
+    if (action !== undefined && this.isAuthChangeAction(action)) {
+      return this.filterAuthChangeMetadata(metadata as AuthChangeAuditMetadata);
+    }
+
     return this.filterLifecycleMetadata(metadata as AuditLifecycleMetadata);
   }
 
@@ -908,6 +951,23 @@ export class AuditService {
     // being present at all rather than by being non-null.
     if (metadata.rotationInterval !== undefined) {
       safeMetadata.rotationInterval = metadata.rotationInterval;
+    }
+
+    return safeMetadata;
+  }
+
+  /** Allowlists auth change metadata on the way in and again on the way out; absent keys are dropped. */
+  private filterAuthChangeMetadata(metadata: AuthChangeAuditMetadata): AuthChangeAuditMetadata {
+    const safeMetadata: AuthChangeAuditMetadata = {};
+
+    if (metadata.email !== undefined) {
+      safeMetadata.email = metadata.email;
+    }
+    if (metadata.role !== undefined) {
+      safeMetadata.role = metadata.role;
+    }
+    if (metadata.organizationId !== undefined) {
+      safeMetadata.organizationId = metadata.organizationId;
     }
 
     return safeMetadata;
@@ -1126,6 +1186,16 @@ export class AuditService {
     }
   }
 
+  private assertAuthChangeAllowed(input: AuthChangeAuditInput): void {
+    if (!isAuditAction(AUTH_CHANGE_ACTIONS, input.action)) {
+      throw new Error(`Unsupported auth change audit action: ${input.action}`);
+    }
+
+    if (!(AUTH_CHANGE_RESOURCE_TYPES as readonly string[]).includes(input.resourceType)) {
+      throw new Error(`Unsupported auth change audit resource type: ${input.resourceType}`);
+    }
+  }
+
   private assertEncryptionAllowed(action: EncryptionAuditAction): void {
     if (!isAuditAction(ENCRYPTION_ACTIONS, action)) {
       throw new Error(`Unsupported encryption audit action: ${action}`);
@@ -1212,5 +1282,9 @@ export class AuditService {
 
   private isEncryptionAction(action: string): action is EncryptionAuditAction {
     return isAuditAction(ENCRYPTION_ACTIONS, action);
+  }
+
+  private isAuthChangeAction(action: string): action is AuthChangeAction {
+    return isAuditAction(AUTH_CHANGE_ACTIONS, action);
   }
 }

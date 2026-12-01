@@ -23,6 +23,10 @@ import { ApiErrorResponses, VALIDATION_ERROR } from '../openapi/api-error-respon
 import { API_TAGS } from '../openapi/openapi.constants';
 import { ConnectorSettingsAdminService } from './connector-settings-admin.service';
 import {
+  ConnectorOptionsListResponseDto,
+  toConnectorOptionResponse,
+} from './dto/connector-option.response.dto';
+import {
   ConnectorSettingsListResponseDto,
   ConnectorSettingsResponseDto,
   toConnectorSettingsResponse,
@@ -67,6 +71,25 @@ export class ConnectorsController {
     const views = await this.connectorSettingsAdminService.listSettings();
 
     return { connectors: views.map(toConnectorSettingsResponse) };
+  }
+
+  // Declared before `:connectorId`, or that route would take `options` for an id.
+  @Get('options')
+  @AdminRoute({ resource: 'workflow', action: 'read' })
+  @ApiOperation({
+    operationId: 'listConnectorOptions',
+    summary: 'List connectors a workflow may bind',
+    description:
+      'The id, name, type and whether it is configured for every configurable connector, so a workflow editor can pick one. Needs `workflow:read`, not `connector:read`: it never returns a setting, a value or who changed it.',
+  })
+  @ApiOkResponse({
+    type: ConnectorOptionsListResponseDto,
+    description: 'Every configurable connector, identity only.',
+  })
+  async listOptions(): Promise<ConnectorOptionsListResponseDto> {
+    const views = await this.connectorSettingsAdminService.listOptions();
+
+    return { connectors: views.map(toConnectorOptionResponse) };
   }
 
   @Get(':connectorId')

@@ -42,6 +42,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  window.history.replaceState(null, '', '/');
 });
 
 describe('SignInPage', () => {
@@ -122,6 +123,57 @@ describe('SignInPage', () => {
     await fillAndSubmit();
 
     expect(await screen.findByRole('alert')).toHaveTextContent('Invalid email or password');
+  });
+
+  it('tells a user with no organization to ask for an invitation', async () => {
+    mockedSignInEmail.mockResolvedValue({
+      data: null,
+      error: {
+        code: 'NO_ORGANIZATION_ACCESS',
+        message: 'Your account has no access to any organization.',
+      },
+    });
+
+    render(<SignInPage />);
+    await fillAndSubmit();
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Your account has no access to any organization. Ask an administrator to invite you.',
+    );
+  });
+
+  it('sends a refused Microsoft sign-in back to this page', async () => {
+    render(<SignInPage />);
+
+    await userEvent.click(screen.getByRole('button', { name: /Sign in with Microsoft/ }));
+
+    expect(mockedSocial).toHaveBeenCalledWith({
+      provider: 'microsoft',
+      callbackURL: window.location.href,
+      errorCallbackURL: window.location.href,
+    });
+  });
+
+  it('shows the no-organization text from the URL and clears the param', () => {
+    window.history.replaceState(null, '', '/?error=NO_ORGANIZATION_ACCESS&keep=1');
+
+    render(<SignInPage />);
+
+    expect(screen.getByRole('alert')).toHaveTextContent(
+      'Your account has no access to any organization. Ask an administrator to invite you.',
+    );
+    expect(window.location.search).toBe('?keep=1');
+  });
+
+  it('shows a generic Microsoft failure for any other error in the URL', () => {
+    window.history.replaceState(null, '', '/?error=access_denied&error_description=nope');
+
+    render(<SignInPage />);
+
+    expect(screen.getByRole('alert')).toHaveTextContent(
+      'Microsoft sign-in failed. Try again or ask an administrator.',
+    );
+    expect(window.location.search).toBe('');
   });
 
   it('requests a password reset link pointing at the reset route', async () => {

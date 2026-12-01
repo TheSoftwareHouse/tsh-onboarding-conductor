@@ -1,10 +1,11 @@
 import type { ReactElement } from 'react';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { useForm } from 'react-hook-form';
 import { z } from 'zod';
 import { authClient } from '@/services/auth/auth-client';
 import { isMicrosoftSignInEnabled } from '@/services/auth/auth-config';
+import { NO_ORGANIZATION_ACCESS_CODE, signInErrorMessage } from '@/services/auth/sign-in-error';
 import { Button } from '@/components/ui/Button/Button';
 import { SecretFormField } from '@/components/ui/form/SecretFormField/SecretFormField';
 import { TextFormField } from '@/components/ui/form/TextFormField/TextFormField';
@@ -52,7 +53,7 @@ function SignInForm({
     onFailure(null);
     const { data, error } = await authClient.signIn.email(values);
     if (error) {
-      onFailure(error.message ?? 'Sign-in failed.');
+      onFailure(signInErrorMessage(error, 'Sign-in failed.'));
       return;
     }
     if (data && 'twoFactorRedirect' in data && data.twoFactorRedirect) {
@@ -145,11 +146,33 @@ export function SignInPage({ error = null, onTwoFactorRequired }: SignInPageProp
   const [failure, setFailure] = useState<string | null>(null);
   const visibleError = failure ?? error;
 
+  // better-auth sends a refused Microsoft sign-in back with `?error=`; this page sits above the
+  // router, so the param is read and cleared directly rather than through nuqs.
+  useEffect(() => {
+    const url = new URL(window.location.href);
+    const code = url.searchParams.get('error');
+    if (!code) {
+      return;
+    }
+    setFailure(
+      code === NO_ORGANIZATION_ACCESS_CODE
+        ? signInErrorMessage({ code }, '')
+        : 'Microsoft sign-in failed. Try again or ask an administrator.',
+    );
+    url.searchParams.delete('error');
+    url.searchParams.delete('error_description');
+    window.history.replaceState(window.history.state, '', url);
+  }, []);
+
   const handleMicrosoftSignIn = (): void => {
     setFailure(null);
 
     authClient.signIn
-      .social({ provider: 'microsoft', callbackURL: window.location.href })
+      .social({
+        provider: 'microsoft',
+        callbackURL: window.location.href,
+        errorCallbackURL: window.location.href,
+      })
       .catch((cause: unknown) => {
         setFailure(cause instanceof Error ? cause.message : 'Sign-in could not be started.');
       });

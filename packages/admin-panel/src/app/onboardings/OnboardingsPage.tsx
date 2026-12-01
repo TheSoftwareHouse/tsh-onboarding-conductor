@@ -7,6 +7,7 @@ import { EmptyState } from '@/components/ui/EmptyState/EmptyState';
 import { Download } from '@/components/ui/icons';
 import { Loader } from '@/components/ui/Loader/Loader';
 import { PageHeader } from '@/components/ui/PageHeader/PageHeader';
+import { PermissionGate } from '@/components/ui/PermissionGate/PermissionGate';
 import { LoadFailure } from '@/components/ui/LoadFailure/LoadFailure';
 import {
   countActiveAdminOnboardingFilters,
@@ -168,16 +169,18 @@ export function OnboardingsPage({ eyebrow, title }: AdminPageProps): ReactElemen
       <PageHeader eyebrow={eyebrow} title={title}>
         {/* Hidden rather than disabled while there is no count to name: loading or a failed load. */}
         {exportCount === null ? undefined : (
-          <Button
-            variant="outline"
-            size="lg"
-            className="gap-2"
-            disabled={exporting || draftError !== null || exportCount === 0}
-            onClick={handleExport}
-          >
-            <Download aria-hidden="true" focusable="false" className="size-4.5" />
-            {exporting ? 'Exporting…' : `Export ${exportCount} as CSV`}
-          </Button>
+          <PermissionGate requires="onboarding:export" fallback="hidden">
+            <Button
+              variant="outline"
+              size="lg"
+              className="gap-2"
+              disabled={exporting || draftError !== null || exportCount === 0}
+              onClick={handleExport}
+            >
+              <Download aria-hidden="true" focusable="false" className="size-4.5" />
+              {exporting ? 'Exporting…' : `Export ${exportCount} as CSV`}
+            </Button>
+          </PermissionGate>
         )}
       </PageHeader>
       <OnboardingStatusTabs filters={appliedFilters} total={pagination?.total ?? 0} />

@@ -7,6 +7,7 @@ import { Button } from '@/components/ui/Button/Button';
 import { TextFormField } from '@/components/ui/form/TextFormField/TextFormField';
 import { Typography } from '@/components/ui/Typography/Typography';
 import { authClient } from '@/services/auth/auth-client';
+import { signInErrorMessage } from '@/services/auth/sign-in-error';
 import { AuthShell } from '../AuthShell/AuthShell';
 
 export interface TwoFactorChallengeProps {
@@ -48,7 +49,7 @@ export function TwoFactorChallenge({
       : authClient.twoFactor.verifyTotp;
     const { error } = await verify({ code, trustDevice });
     if (error) {
-      setFailure(error.message ?? 'The code was not accepted.');
+      setFailure(signInErrorMessage(error, 'The code was not accepted.'));
       return;
     }
     onVerified();

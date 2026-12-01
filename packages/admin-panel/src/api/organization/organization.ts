@@ -2,8 +2,8 @@ import { ApiError } from '@/services/api/api-error';
 import { authClient } from '@/services/auth/auth-client';
 import { unwrap } from '@/services/auth/unwrap-auth-result';
 
-/** The roles an organization member can hold, least to most privileged. */
-export const ORGANIZATION_ROLES = ['member', 'admin', 'owner'] as const;
+/** The roles an organization member can hold, most to least privileged. */
+export const ORGANIZATION_ROLES = ['admin', 'manager'] as const;
 export type OrganizationRole = (typeof ORGANIZATION_ROLES)[number];
 
 /** The active organization with its members and invitations; `null` while the session has none. */
@@ -19,12 +19,18 @@ export async function fetchActiveOrganization() {
 }
 
 export type ActiveOrganization = NonNullable<Awaited<ReturnType<typeof fetchActiveOrganization>>>;
-export type OrganizationMember = ActiveOrganization['members'][number];
+/** `superadminGrant` is missing from older responses, which read as not granted. */
+export type OrganizationMember = ActiveOrganization['members'][number] & {
+  superadminGrant?: boolean;
+};
 export type OrganizationInvitation = ActiveOrganization['invitations'][number];
+
+type InviteRole = Parameters<typeof authClient.organization.inviteMember>[0]['role'];
 
 export function inviteMember(email: string, role: OrganizationRole) {
   return unwrap(
-    authClient.organization.inviteMember({ email, role }),
+    // The client types only the library's built-in roles; the engine's own set is `OrganizationRole`.
+    authClient.organization.inviteMember({ email, role: role as InviteRole }),
     'Unable to send the invitation.',
   );
 }

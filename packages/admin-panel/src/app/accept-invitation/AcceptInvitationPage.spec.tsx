@@ -14,7 +14,16 @@ vi.mock('@/api/organization/organization', async (importOriginal) => ({
   signUpInvitee: vi.fn(),
 }));
 
-const { mockedUseSession, mockedSuccessToast, mockedErrorToast, mockedAssign } = vi.hoisted(() => ({
+const {
+  mockedUseSession,
+  mockedSuccessToast,
+  mockedErrorToast,
+  mockedAssign,
+  mockedSocial,
+  mockedMicrosoftEnabled,
+} = vi.hoisted(() => ({
+  mockedSocial: vi.fn(),
+  mockedMicrosoftEnabled: vi.fn(),
   mockedUseSession: vi.fn(),
   mockedSuccessToast: vi.fn(),
   mockedErrorToast: vi.fn(),
@@ -22,7 +31,11 @@ const { mockedUseSession, mockedSuccessToast, mockedErrorToast, mockedAssign } =
 }));
 
 vi.mock('@/services/auth/auth-client', () => ({
-  authClient: { useSession: mockedUseSession },
+  authClient: { useSession: mockedUseSession, signIn: { social: mockedSocial } },
+}));
+
+vi.mock('@/services/auth/auth-config', () => ({
+  isMicrosoftSignInEnabled: mockedMicrosoftEnabled,
 }));
 
 vi.mock('@/components/ui/Toast/toast-manager', () => ({
@@ -53,6 +66,8 @@ beforeEach(() => {
   vi.clearAllMocks();
   vi.stubGlobal('location', { ...window.location, assign: mockedAssign });
   mockedUseSession.mockReturnValue({ data: null, isPending: false });
+  mockedMicrosoftEnabled.mockReturnValue(false);
+  mockedSocial.mockResolvedValue({});
   vi.mocked(acceptInvitation).mockResolvedValue({} as never);
   vi.mocked(signUpInvitee).mockResolvedValue({} as never);
 });
@@ -140,5 +155,52 @@ describe('AcceptInvitationPage', () => {
 
     expect(await screen.findByText('Use at least 8 characters.')).toBeInTheDocument();
     expect(signUpInvitee).not.toHaveBeenCalled();
+  });
+
+  it('offers no Microsoft option when it is not enabled', () => {
+    renderPage();
+
+    expect(
+      screen.queryByRole('button', { name: /Continue with Microsoft/ }),
+    ).not.toBeInTheDocument();
+  });
+
+  it('continues with Microsoft and comes back to the invitation page', async () => {
+    mockedMicrosoftEnabled.mockReturnValue(true);
+    renderPage();
+
+    await userEvent.click(screen.getByRole('button', { name: /Continue with Microsoft/ }));
+
+    expect(mockedSocial).toHaveBeenCalledWith({
+      provider: 'microsoft',
+      callbackURL: window.location.href,
+      errorCallbackURL: window.location.href,
+    });
+  });
+
+  it('reports a Microsoft sign-in that could not start', async () => {
+    mockedMicrosoftEnabled.mockReturnValue(true);
+    mockedSocial.mockRejectedValue(new Error('Provider unavailable'));
+    renderPage();
+
+    await userEvent.click(screen.getByRole('button', { name: /Continue with Microsoft/ }));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('Provider unavailable');
+  });
+
+  it('shows the refusal better-auth sends back in ?error=', async () => {
+    vi.stubGlobal('location', {
+      ...window.location,
+      href: 'http://localhost/accept-invitation/inv-1?error=NO_ORGANIZATION_ACCESS',
+      assign: mockedAssign,
+    });
+    const replaceState = vi.spyOn(window.history, 'replaceState').mockImplementation(() => {});
+    renderPage();
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Your account has no access to any organization. Ask an administrator to invite you.',
+    );
+    expect(replaceState).toHaveBeenCalled();
+    replaceState.mockRestore();
   });
 });

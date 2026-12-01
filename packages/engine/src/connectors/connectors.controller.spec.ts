@@ -19,6 +19,7 @@ const createServiceStub = (): jest.Mocked<ConnectorSettingsAdminService> =>
   ({
     findSettings: jest.fn(),
     listSettings: jest.fn(),
+    listOptions: jest.fn(),
     replaceSettings: jest.fn(),
     mergeSettings: jest.fn(),
     removeSettings: jest.fn(),
@@ -41,6 +42,38 @@ const buildView = (overrides: Partial<ConnectorSettingsView> = {}): ConnectorSet
 });
 
 describe('ConnectorsController', () => {
+  it('guards listOptions with workflow:read, so a workflow editor needs no connector permission', () => {
+    const handler = ConnectorsController.prototype.listOptions;
+
+    expect(Reflect.getMetadata(GUARDS_METADATA, handler)).toContain(AdminSessionGuard);
+    expect(Reflect.getMetadata(ADMIN_PERMISSION_METADATA, handler)).toEqual({
+      resource: 'workflow',
+      action: 'read',
+    });
+  });
+
+  it('declares options before the :connectorId route, which would otherwise take it', () => {
+    const names = Object.getOwnPropertyNames(ConnectorsController.prototype);
+
+    expect(names.indexOf('listOptions')).toBeLessThan(names.indexOf('get'));
+  });
+
+  describe('listOptions', () => {
+    it('answers id, name, type and configured only', async () => {
+      const service = createServiceStub();
+      service.listOptions.mockResolvedValue([
+        { id: 'smtp', name: 'SMTP', type: 'email_delivery', configured: false },
+      ]);
+      const controller = new ConnectorsController(service);
+
+      const response = await controller.listOptions();
+
+      expect(response).toEqual({
+        connectors: [{ id: 'smtp', name: 'SMTP', type: 'email_delivery', configured: false }],
+      });
+    });
+  });
+
   it.each([
     ['list', 'read'],
     ['get', 'read'],

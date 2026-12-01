@@ -2,7 +2,9 @@ import type { ReactElement } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { organizationQueries } from '@/api/organization/organization-queries';
 import type { AdminPageProps } from '@/lib/admin-page';
+import { useAccess } from '@/lib/use-access';
 import { EmptyState } from '@/components/ui/EmptyState/EmptyState';
+import { PermissionGate } from '@/components/ui/PermissionGate/PermissionGate';
 import { Loader } from '@/components/ui/Loader/Loader';
 import { LoadFailure } from '@/components/ui/LoadFailure/LoadFailure';
 import { PageHeader } from '@/components/ui/PageHeader/PageHeader';
@@ -21,6 +23,7 @@ function countLabel(count: number, noun: string): string {
 /** Members and invitations of the organization the session is acting in, with invite, role change, removal and cancel. */
 export function OrganizationPage({ eyebrow, title }: AdminPageProps): ReactElement {
   const { data: organization, isPending, error, refetch } = useQuery(organizationQueries.active());
+  const { canInOrganization } = useAccess();
 
   let body: ReactElement;
 
@@ -43,17 +46,19 @@ export function OrganizationPage({ eyebrow, title }: AdminPageProps): ReactEleme
 
     body = (
       <div className="flex min-h-0 flex-1 flex-col gap-8 overflow-y-auto p-8">
-        <section aria-labelledby="organization-invite-heading" className="flex flex-col gap-3">
-          <Typography
-            variant="caps-tiny"
-            as="h2"
-            id="organization-invite-heading"
-            className="text-fg-3"
-          >
-            Invite
-          </Typography>
-          <InviteForm />
-        </section>
+        <PermissionGate requires="invitation:create" fallback="hidden">
+          <section aria-labelledby="organization-invite-heading" className="flex flex-col gap-3">
+            <Typography
+              variant="caps-tiny"
+              as="h2"
+              id="organization-invite-heading"
+              className="text-fg-3"
+            >
+              Invite
+            </Typography>
+            <InviteForm />
+          </section>
+        </PermissionGate>
         <section aria-labelledby="organization-members-heading" className="flex flex-col gap-3">
           <Typography
             variant="caps-tiny"
@@ -97,7 +102,11 @@ export function OrganizationPage({ eyebrow, title }: AdminPageProps): ReactEleme
                 <EmptyState
                   layout="section"
                   title="No pending invitations"
-                  body="Invite someone above; the invitation waits here until they accept it."
+                  body={
+                    canInOrganization('invitation:create')
+                      ? 'Invite someone above; the invitation waits here until they accept it.'
+                      : undefined
+                  }
                 />
               ) : undefined
             }

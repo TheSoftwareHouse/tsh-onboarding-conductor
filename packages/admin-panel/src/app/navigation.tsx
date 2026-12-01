@@ -1,5 +1,6 @@
 import type { ComponentType, ReactElement } from 'react';
 import type { AdminPageProps } from '@/lib/admin-page';
+import type { AccessRequirement } from '@/lib/use-access';
 import { ADMIN_ROUTES } from '@/constants/routes';
 import {
   AccountTree,
@@ -36,8 +37,8 @@ export interface AdminSection {
   icon: IconComponent;
   /** Page rendered inside the admin layout for this path, headed by its own `PageHeader`. */
   Component: ComponentType<AdminPageProps>;
-  /** Listed in the sidebar only for a signed-in `superadmin`; the engine refuses everyone else regardless. */
-  superadminOnly?: boolean;
+  /** What the operator needs to see the section; none means everyone signed in. The engine refuses the rest regardless. */
+  requires?: AccessRequirement;
 }
 
 /**
@@ -51,6 +52,7 @@ export const ADMIN_SECTIONS: readonly AdminSection[] = [
     group: 'Monitor',
     icon: AssignmentTurnedIn,
     Component: OnboardingsPage,
+    requires: 'onboarding:read',
   },
   {
     path: ADMIN_ROUTES.audit.root,
@@ -58,6 +60,7 @@ export const ADMIN_SECTIONS: readonly AdminSection[] = [
     group: 'Monitor',
     icon: ReceiptLong,
     Component: AuditPage,
+    requires: 'audit:read',
   },
   {
     path: ADMIN_ROUTES.workflows.root,
@@ -65,6 +68,7 @@ export const ADMIN_SECTIONS: readonly AdminSection[] = [
     group: 'Build',
     icon: AccountTree,
     Component: WorkflowsPage,
+    requires: 'workflow:read',
   },
   {
     path: ADMIN_ROUTES.connectors.root,
@@ -72,6 +76,7 @@ export const ADMIN_SECTIONS: readonly AdminSection[] = [
     group: 'Build',
     icon: Cable,
     Component: ConnectorsPage,
+    requires: 'connector:read',
   },
   {
     path: ADMIN_ROUTES.encryption.root,
@@ -79,6 +84,7 @@ export const ADMIN_SECTIONS: readonly AdminSection[] = [
     group: 'Build',
     icon: VpnKey,
     Component: EncryptionPage,
+    requires: 'encryption:read',
   },
   {
     path: ADMIN_ROUTES.organization.root,
@@ -93,7 +99,7 @@ export const ADMIN_SECTIONS: readonly AdminSection[] = [
     group: 'Admin',
     icon: ManageAccounts,
     Component: UsersPage,
-    superadminOnly: true,
+    requires: 'superadmin',
   },
   {
     path: ADMIN_ROUTES.platform.organizations,
@@ -101,7 +107,7 @@ export const ADMIN_SECTIONS: readonly AdminSection[] = [
     group: 'Admin',
     icon: CorporateFare,
     Component: OrganizationsPage,
-    superadminOnly: true,
+    requires: 'superadmin',
   },
   {
     path: ADMIN_ROUTES.account.root,

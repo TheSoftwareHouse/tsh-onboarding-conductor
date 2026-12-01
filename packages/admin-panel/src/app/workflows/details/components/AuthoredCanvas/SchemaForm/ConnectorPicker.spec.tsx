@@ -3,25 +3,22 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { cleanup, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { fetchConnectors, type Connector } from '@/api/connectors/connectors';
+import { fetchConnectorOptions, type ConnectorOption } from '@/api/connectors/connectors';
 import { ConnectorPicker, readConnectorTypes } from './ConnectorPicker';
 
 vi.mock('@/api/connectors/connectors', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/api/connectors/connectors')>()),
-  fetchConnectors: vi.fn(),
+  fetchConnectorOptions: vi.fn(),
 }));
 
-const mockedFetchConnectors = vi.mocked(fetchConnectors);
+const mockedFetchConnectors = vi.mocked(fetchConnectorOptions);
 
-function makeConnector(id: string, type: string, configured = true): Connector {
+function makeConnector(id: string, type: string, configured = true): ConnectorOption {
   return {
     id,
     type,
     name: id.toUpperCase(),
     configured,
-    settings: [],
-    updatedAt: null,
-    updatedBy: null,
   };
 }
 

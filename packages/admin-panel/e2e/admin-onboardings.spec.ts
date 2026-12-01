@@ -368,6 +368,10 @@ async function stubRecoveryResponses(page: Page) {
   let queryRequestCount = 0;
   let releaseInitial: (() => void) | null = null;
   let releaseReload: (() => void) | null = null;
+  let releaseUnfiltered: (() => void) | null = null;
+  const unfilteredReady = new Promise<void>((resolve) => {
+    releaseUnfiltered = resolve;
+  });
   const initialReady = new Promise<void>((resolve) => {
     releaseInitial = resolve;
   });
@@ -381,6 +385,7 @@ async function stubRecoveryResponses(page: Page) {
     // Every request now carries the page window, so the unfiltered load is the one with no
     // filter criteria beyond it rather than the one with no query string at all.
     if (!url.searchParams.has('workflowId')) {
+      await unfilteredReady;
       await route.continue();
       return;
     }
@@ -411,6 +416,9 @@ async function stubRecoveryResponses(page: Page) {
   });
 
   return {
+    releaseUnfiltered: () => {
+      releaseUnfiltered?.();
+    },
     releaseInitial: () => {
       releaseInitial?.();
     },
@@ -689,6 +697,7 @@ test.describe.serial('admin onboardings', () => {
 
     await app.goto();
     await expect(app.statusRegion).toHaveText('Loading onboardings…');
+    recovery.releaseUnfiltered();
     await waitForTraffic(traffic, 1);
 
     await expect(app.statusRegion).toHaveText(UNFILTERED_STATUS);

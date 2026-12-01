@@ -34,6 +34,17 @@ export const INVITE_ONLY_REFUSAL_MESSAGE = 'Sign-up is by invitation only.';
 const PENDING_INVITATION_STATUS = 'pending';
 const EMAIL_SIGN_UP_PATH = '/sign-up/email';
 
+/** The invitations that can still be accepted: pending and not yet expired. */
+export const filterPendingInvitations = (
+  invitations: readonly InvitationRecord[],
+  now: Date,
+): InvitationRecord[] =>
+  invitations.filter(
+    (invitation) =>
+      invitation.status === PENDING_INVITATION_STATUS &&
+      invitation.expiresAt.getTime() > now.getTime(),
+  );
+
 /**
  * Whether a user row may be created.
  *
@@ -52,11 +63,7 @@ export async function judgeUserCreation(
     return UserCreationVerdict.ALLOWED;
   }
 
-  const pending = (await lookups.findInvitations(attempt.email)).filter(
-    (invitation) =>
-      invitation.status === PENDING_INVITATION_STATUS &&
-      invitation.expiresAt.getTime() > now.getTime(),
-  );
+  const pending = filterPendingInvitations(await lookups.findInvitations(attempt.email), now);
 
   if (attempt.path !== EMAIL_SIGN_UP_PATH) {
     return pending.length > 0 ? UserCreationVerdict.ALLOWED : UserCreationVerdict.REFUSED;

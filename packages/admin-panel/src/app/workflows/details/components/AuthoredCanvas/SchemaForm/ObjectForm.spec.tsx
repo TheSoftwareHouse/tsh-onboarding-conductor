@@ -4,18 +4,18 @@ import { cleanup, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { findStepType, STEP_TYPE } from '@tsh/ddl-schema/step-types';
-import { fetchConnectors, type Connector } from '@/api/connectors/connectors';
+import { fetchConnectorOptions, type ConnectorOption } from '@/api/connectors/connectors';
 import type { Schema } from '../../../utils/config-schema';
 import { ConfigFormContext } from './config-form-context';
 import { SchemaForm } from './SchemaForm';
 
 vi.mock('@/api/connectors/connectors', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/api/connectors/connectors')>()),
-  fetchConnectors: vi.fn(),
+  fetchConnectorOptions: vi.fn(),
 }));
 
 beforeEach(() => {
-  vi.mocked(fetchConnectors).mockResolvedValue([]);
+  vi.mocked(fetchConnectorOptions).mockResolvedValue([]);
 });
 
 afterEach(cleanup);
@@ -73,13 +73,13 @@ describe('ObjectForm hints', () => {
   });
 });
 
-function makeConnector(id: string, type: string): Connector {
-  return { id, type, name: id, configured: true, settings: [], updatedAt: null, updatedBy: null };
+function makeConnector(id: string, type: string): ConnectorOption {
+  return { id, type, name: id, configured: true };
 }
 
 describe('ObjectForm connector bindings', () => {
   beforeEach(() => {
-    vi.mocked(fetchConnectors).mockResolvedValue([
+    vi.mocked(fetchConnectorOptions).mockResolvedValue([
       makeConnector('smtp', 'email_delivery'),
       makeConnector('twilio', 'sms_delivery'),
       makeConnector('vonage', 'sms_delivery'),

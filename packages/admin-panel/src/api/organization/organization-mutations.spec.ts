@@ -8,6 +8,7 @@ import {
   updateMemberRole,
 } from './organization';
 import { organizationMutations } from './organization-mutations';
+import { sessionQueries } from '@/api/session/session-queries';
 import { organizationQueries } from './organization-queries';
 
 vi.mock('./organization', async (importOriginal) => ({
@@ -42,6 +43,15 @@ describe('organizationMutations', () => {
     }
   });
 
+  it('refetches the operator access after a role change or a removal', () => {
+    for (const write of [
+      organizationMutations.updateRole(),
+      organizationMutations.removeMember(),
+    ]) {
+      expect(write.meta?.invalidates).toEqual([sessionQueries.current().queryKey]);
+    }
+  });
+
   it('declares no meta on the sign-up and accept writes', () => {
     expect(organizationMutations.acceptInvitation().meta).toBeUndefined();
     expect(organizationMutations.signUpInvitee().meta).toBeUndefined();
@@ -64,9 +74,9 @@ describe('organizationMutations', () => {
   it('changes a role across the module boundary', async () => {
     await organizationMutations
       .updateRole()
-      .mutationFn?.({ memberId: 'm-1', role: 'owner' }, CONTEXT);
+      .mutationFn?.({ memberId: 'm-1', role: 'admin' }, CONTEXT);
 
-    expect(updateMemberRole).toHaveBeenCalledWith('m-1', 'owner');
+    expect(updateMemberRole).toHaveBeenCalledWith('m-1', 'admin');
   });
 
   it('removes a member across the module boundary', async () => {

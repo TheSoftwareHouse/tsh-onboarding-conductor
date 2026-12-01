@@ -9,6 +9,7 @@ import { EmptyState } from '@/components/ui/EmptyState/EmptyState';
 import { Loader } from '@/components/ui/Loader/Loader';
 import { PageHeader } from '@/components/ui/PageHeader/PageHeader';
 import { LoadFailure } from '@/components/ui/LoadFailure/LoadFailure';
+import { PermissionGate } from '@/components/ui/PermissionGate/PermissionGate';
 import {
   countActiveAdminWorkflowFilters,
   DEFAULT_ADMIN_WORKFLOW_FILTERS,
@@ -96,7 +97,11 @@ export function WorkflowsPage({ eyebrow, title }: AdminPageProps): ReactElement 
         <EmptyState
           title="No workflows yet"
           body="Start one from a blank draft."
-          actions={<NewDraftDialog />}
+          actions={
+            <PermissionGate requires="workflow:write" fallback="hidden">
+              <NewDraftDialog />
+            </PermissionGate>
+          }
         />
       );
     }
@@ -110,7 +115,9 @@ export function WorkflowsPage({ eyebrow, title }: AdminPageProps): ReactElement 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <PageHeader eyebrow={eyebrow} title={title}>
-        <NewDraftDialog />
+        <PermissionGate requires="workflow:write" fallback="hidden">
+          <NewDraftDialog />
+        </PermissionGate>
       </PageHeader>
       <WorkflowFilters
         filters={draft}

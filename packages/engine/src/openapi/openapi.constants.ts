@@ -91,6 +91,12 @@ export const API_TAGS = {
       'the engine: the read side reports that a secret is set, not what it is. Requires an ' +
       'operator session.',
   },
+  adminSession: {
+    name: 'Admin: session',
+    description:
+      "The signed-in operator's own identity and permissions. Needs a valid operator session and " +
+      'no permission.',
+  },
   adminAudit: {
     name: 'Admin: audit',
     description: 'The paginated audit log with its filters. Requires an operator session.',

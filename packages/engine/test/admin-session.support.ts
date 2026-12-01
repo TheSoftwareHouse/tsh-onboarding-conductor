@@ -15,13 +15,13 @@ export interface OperatorOptions {
   /** Admin-plugin platform role; omit for a plain user. */
   platformRole?: 'superadmin';
   /** When set, the user is made a member of a fresh organization under this role. */
-  organizationRole?: 'owner' | 'admin' | 'member';
+  organizationRole?: 'admin' | 'manager';
   /** Marks TOTP as enrolled. Applied after sign-in: setting it earlier turns sign-in into a challenge. */
   twoFactor?: boolean;
 }
 
 export interface Operator {
-  /** Value for a `Cookie` request header. */
+  /** Value for a `Cookie` request header; empty for a user with no organization, who cannot sign in. */
   cookie: string;
   userId: string;
   email: string;
@@ -68,7 +68,7 @@ export async function createOperator(
   let organizationId: string | null = null;
 
   if (options.organizationRole) {
-    // The creator becomes `owner`; any other role is a straight update of that member row.
+    // The creator becomes `admin`; any other role is a straight update of that member row.
     const organization = await api.createOrganization({
       body: {
         name: 'E2E Organization',
@@ -78,7 +78,7 @@ export async function createOperator(
     });
     organizationId = organization.id;
 
-    if (options.organizationRole !== 'owner') {
+    if (options.organizationRole !== 'admin') {
       await pool.query('UPDATE auth."member" SET "role" = $1 WHERE "userId" = $2', [
         options.organizationRole,
         user.id,
@@ -86,7 +86,11 @@ export async function createOperator(
     }
   }
 
-  const cookie = await signIn(app, email, OPERATOR_PASSWORD);
+  // A user with no organization, invitation or superadmin role is refused a session.
+  const cookie =
+    options.organizationRole || options.platformRole
+      ? await signIn(app, email, OPERATOR_PASSWORD)
+      : '';
 
   if (options.twoFactor) {
     await pool.query('UPDATE auth."user" SET "twoFactorEnabled" = true WHERE "id" = $1', [user.id]);

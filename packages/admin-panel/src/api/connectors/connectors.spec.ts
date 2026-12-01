@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   ADMIN_CONNECTORS_ENDPOINT,
   deleteConnectorSettings,
+  fetchConnectorOptions,
   fetchConnectors,
   patchConnectorSettings,
   readConnectorSettingsIssues,
@@ -209,5 +210,24 @@ describe('deleteConnectorSettings', () => {
       name: 'ApiError',
       status: 404,
     });
+  });
+});
+
+describe('fetchConnectorOptions', () => {
+  it('requests the options path and returns identity only', async () => {
+    mockedGet.mockResolvedValueOnce(
+      listResponse([{ id: 'smtp', name: 'SMTP', type: 'email_delivery', configured: true }]),
+    );
+
+    await expect(fetchConnectorOptions()).resolves.toEqual([
+      { id: 'smtp', name: 'SMTP', type: 'email_delivery', configured: true },
+    ]);
+    expect(mockedGet).toHaveBeenCalledWith(`${ADMIN_CONNECTORS_ENDPOINT}/options`);
+  });
+
+  it('rejects a malformed option', async () => {
+    mockedGet.mockResolvedValueOnce(listResponse([{ id: 'smtp' }]));
+
+    await expect(fetchConnectorOptions()).rejects.toBeInstanceOf(ApiError);
   });
 });

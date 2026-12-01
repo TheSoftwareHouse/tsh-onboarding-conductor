@@ -2,6 +2,9 @@ import type { ReactElement } from 'react';
 import { Button } from '@/components/ui/Button/Button';
 import { Logout } from '@/components/ui/icons';
 import { Typography } from '@/components/ui/Typography/Typography';
+import { SUPERADMIN_ROLE } from '@/api/platform/platform';
+import { ORGANIZATION_ROLE_LABELS, PLATFORM_ROLE_LABELS } from '@/lib/role-labels';
+import { useAccess, type Access } from '@/lib/use-access';
 import { OrganizationSwitcher } from './OrganizationSwitcher/OrganizationSwitcher';
 import { authClient } from '@/services/auth/auth-client';
 import { isAuthEnabled } from '@/services/auth/auth-config';
@@ -16,8 +19,18 @@ function buildInitials(name: string): string {
     .join('');
 }
 
+/** The platform role outranks the organization one; nothing when the operator has neither. */
+function buildRoleLabel({ platformRole, organizationRole }: Access): string | null {
+  if (platformRole === SUPERADMIN_ROLE) {
+    return PLATFORM_ROLE_LABELS.superadmin;
+  }
+
+  return organizationRole ? ORGANIZATION_ROLE_LABELS[organizationRole] : null;
+}
+
 function SignedInSessionBar(): ReactElement | null {
   const { data: session } = authClient.useSession();
+  const roleLabel = buildRoleLabel(useAccess());
 
   if (!session) {
     return null;
@@ -35,9 +48,16 @@ function SignedInSessionBar(): ReactElement | null {
         >
           {buildInitials(name)}
         </span>
-        <Typography variant="body-sm" className="min-w-0 flex-1 truncate text-fg-1">
-          {session.user.email}
-        </Typography>
+        <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+          <Typography variant="body-sm" className="truncate text-fg-1">
+            {name}
+          </Typography>
+          {roleLabel ? (
+            <Typography variant="meta" className="truncate">
+              {roleLabel}
+            </Typography>
+          ) : null}
+        </div>
         <Button
           variant="quiet"
           size="md"

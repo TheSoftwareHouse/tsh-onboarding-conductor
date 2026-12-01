@@ -135,9 +135,11 @@ A domain is one or more fetch/write modules plus exactly one `<domain>Queries` f
 - This tier never imports from `src/app/` (ADR 0022).
 - The cache is scoped to the session: `SessionCacheGuard` clears it when the session ends and resets
   it when the operator, platform role or active organization changes; a 401 reaches
-  `handleUnauthorized` through `createQueryClient`'s `onUnauthorized`. Never invalidate or clear the
+  `handleUnauthorized` through `createQueryClient`'s `onUnauthorized`, and a `403 ADMIN_PERMISSION_MISSING`
+  reaches `refreshAccess` through `onPermissionMissing`, which re-reads the operator's access. Never invalidate or clear the
   whole cache on an auth change yourself — a new auth action that changes the session must signal
   better-auth's `$sessionSignal`, and the guard does the rest.
+- Gate by permission, never by role name: `useAccess().can(...)` / `canInOrganization(...)` or `PermissionGate` (ADR 0056). Hide a control the operator may not use, do not disable it, and keep a gated area's queries inside the gate's children so a forbidden area never fires them.
 - A read's loading, failure and empty states go through `Loader` / `EmptyState` / `ErrorState` / `LoadFailure` (ADR 0052), never a bare `StatusRegion`.
 
 ## Structure

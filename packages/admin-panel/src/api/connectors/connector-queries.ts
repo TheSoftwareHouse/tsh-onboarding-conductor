@@ -1,5 +1,5 @@
 import { queryOptions } from '@tanstack/react-query';
-import { fetchConnectors } from './connectors';
+import { fetchConnectorOptions, fetchConnectors } from './connectors';
 
 /** Sibling module to `connectors.ts` on purpose, so `vi.mock('@/api/connectors/connectors')` still intercepts `list`'s cross-module `queryFn` call. */
 export const connectorQueries = {
@@ -9,5 +9,10 @@ export const connectorQueries = {
     queryOptions({
       queryKey: connectorQueries.lists(),
       queryFn: () => fetchConnectors(),
+    }),
+  options: () =>
+    queryOptions({
+      queryKey: [...connectorQueries.all(), 'options'] as const,
+      queryFn: () => fetchConnectorOptions(),
     }),
 };

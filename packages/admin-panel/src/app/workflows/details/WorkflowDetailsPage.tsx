@@ -8,6 +8,7 @@ import { EmptyState } from '@/components/ui/EmptyState/EmptyState';
 import { ErrorState } from '@/components/ui/ErrorState/ErrorState';
 import { Loader } from '@/components/ui/Loader/Loader';
 import { LoadFailure } from '@/components/ui/LoadFailure/LoadFailure';
+import { PermissionGate } from '@/components/ui/PermissionGate/PermissionGate';
 import { workflowQueries } from '@/api/workflows/workflow-queries';
 import type { WorkflowDefinition } from '@/api/workflows/workflow-definitions';
 import type { ApiError } from '@/services/api/api-error';
@@ -188,7 +189,9 @@ export function WorkflowDetailsPage(): ReactElement {
     versionStatus === WORKFLOW_VERSION_STATUS.retired;
   const newVersionAction =
     isReadOnlyVersion && version !== null ? (
-      <NewDraftDialog initialFork={{ workflowId, version }} />
+      <PermissionGate requires="workflow:write" fallback="hidden">
+        <NewDraftDialog initialFork={{ workflowId, version }} />
+      </PermissionGate>
     ) : undefined;
 
   const renderHeader = (slots: DraftHeaderSlots = {}): ReactElement => (
