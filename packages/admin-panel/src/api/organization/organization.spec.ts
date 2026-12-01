@@ -29,8 +29,8 @@ describe('organization', () => {
   it('returns the data of a successful call', async () => {
     mockedInviteMember.mockResolvedValue({ data: { id: 'inv-1' }, error: null });
 
-    await expect(inviteMember('a@tsh.io', 'member')).resolves.toEqual({ id: 'inv-1' });
-    expect(mockedInviteMember).toHaveBeenCalledWith({ email: 'a@tsh.io', role: 'member' });
+    await expect(inviteMember('a@tsh.io', 'manager')).resolves.toEqual({ id: 'inv-1' });
+    expect(mockedInviteMember).toHaveBeenCalledWith({ email: 'a@tsh.io', role: 'manager' });
   });
 
   it('turns a refusal into an ApiError carrying its status and code', async () => {

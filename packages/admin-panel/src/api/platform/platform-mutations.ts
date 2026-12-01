@@ -7,6 +7,7 @@ import {
   unbanUser,
   type PlatformRole,
 } from './platform';
+import { organizationQueries } from '@/api/organization/organization-queries';
 import { platformQueries } from './platform-queries';
 
 const refreshUsers = () => [platformQueries.users()] as const;
@@ -17,7 +18,8 @@ export const platformMutations = {
     mutationOptions({
       mutationFn: (variables: { userId: string; role: PlatformRole }) =>
         setUserRole(variables.userId, variables.role),
-      meta: { awaits: refreshUsers },
+      // The engine syncs the platform role into organization membership; an operator's own change resets the cache through the session signal.
+      meta: { awaits: refreshUsers, invalidates: [organizationQueries.active().queryKey] },
     }),
   ban: () =>
     mutationOptions({

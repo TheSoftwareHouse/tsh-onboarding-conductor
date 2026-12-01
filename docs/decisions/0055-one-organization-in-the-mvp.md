@@ -4,7 +4,7 @@
 - **Date:** 2026-11-27
 - **Tags:** organizations, security, admin-panel, configuration
 - **Supersedes:** [0053](0053-better-auth-for-admin-authentication.md), its superadmin's ability to create organizations only
-- **Superseded by:** —
+- **Superseded by:** [0056](0056-admin-roles-permissions-endpoint-and-audited-user-changes.md), its point 3 (the seeded superadmin as `owner`) only
 
 ## Decision
 

@@ -1,4 +1,4 @@
-import { EntityManager } from 'typeorm';
+import { EntityManager, Repository } from 'typeorm';
 import { paginateQueryBuilder, resolvePaginationWindow, type PaginatedResult } from '../pagination';
 import {
   ONBOARDING_AUDIT_RESOURCE_TYPE,
@@ -39,8 +39,25 @@ export type AuditLogFindByFiltersResult = PaginatedResult<AuditLogEntity>;
 export class AuditRepository {
   async insert(manager: EntityManager, input: AuditLogInsertInput): Promise<AuditLogEntity> {
     const repository = manager.getRepository(AuditLogEntity);
+
+    return repository.save(this.toEntity(repository, input));
+  }
+
+  /** Writes every row in one multi-row `INSERT`. */
+  async insertMany(manager: EntityManager, inputs: AuditLogInsertInput[]): Promise<void> {
+    if (inputs.length === 0) {
+      return;
+    }
+
+    const repository = manager.getRepository(AuditLogEntity);
+
+    await repository.insert(inputs.map((input) => this.toEntity(repository, input)));
+  }
+
+  private toEntity(repository: Repository<AuditLogEntity>, input: AuditLogInsertInput) {
     const stamp = input.stamp ?? stampAuditEvent();
-    const auditLog = repository.create({
+
+    return repository.create({
       id: stamp.id,
       occurredAt: stamp.occurredAt,
       actorType: input.actorType,
@@ -55,8 +72,6 @@ export class AuditRepository {
       hashPrev: input.hashPrev ?? null,
       hashSelf: input.hashSelf ?? null,
     });
-
-    return repository.save(auditLog);
   }
 
   /**

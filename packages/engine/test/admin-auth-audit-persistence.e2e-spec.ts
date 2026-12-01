@@ -1,10 +1,20 @@
 import 'reflect-metadata';
+import { createHmac, randomUUID } from 'node:crypto';
 import { NestExpressApplication } from '@nestjs/platform-express';
 import { Test } from '@nestjs/testing';
 import request from 'supertest';
+import type { Pool } from 'pg';
 import { DataSource } from 'typeorm';
+import { BETTER_AUTH_POOL } from '../src/auth/better-auth/better-auth.tokens';
+import { SuperadminMembershipService } from '../src/auth/superadmin-membership.service';
 import { startE2eServer } from './e2e-server';
-import { createOperator, deleteOperators, type Operator } from './admin-session.support';
+import {
+  createOperator,
+  deleteOperators,
+  OPERATOR_PASSWORD,
+  signIn,
+  type Operator,
+} from './admin-session.support';
 
 const PANEL_ORIGIN = 'http://localhost:5173';
 
@@ -25,6 +35,41 @@ process.env.ADMIN_PANEL_ORIGIN = PANEL_ORIGIN;
 process.env.ADMIN_AUTH_ENABLED = 'true';
 
 import { AppModule } from '../src/app.module';
+import { AUTH_CHANGE_ACTIONS } from '../src/audit/audit.types';
+
+const AUTH_CHANGE_ACTIONS_UNDER_TEST: readonly string[] = AUTH_CHANGE_ACTIONS;
+/** Every organisation created here also grants the shared database's super admins, which these tests do not assert on. */
+const ASSERTED_AUTH_CHANGE_ACTIONS = AUTH_CHANGE_ACTIONS_UNDER_TEST.filter(
+  (action) => !action.startsWith('auth.superadmin_membership_'),
+);
+
+const BASE32_ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
+
+/** The current RFC 6238 code (SHA-1, 30 s, 6 digits) for the secret an `otpauth://` URI carries. */
+function totpCode(totpURI: string): string {
+  const secret = new URL(totpURI).searchParams.get('secret')!;
+  const bytes: number[] = [];
+  let bits = 0;
+  let value = 0;
+
+  for (const char of secret.replace(/=+$/, '')) {
+    value = (value << 5) | BASE32_ALPHABET.indexOf(char);
+    bits += 5;
+
+    if (bits >= 8) {
+      bits -= 8;
+      bytes.push((value >>> bits) & 0xff);
+    }
+  }
+
+  const counter = Buffer.alloc(8);
+  counter.writeBigUInt64BE(BigInt(Math.floor(Date.now() / 30000)));
+  const digest = createHmac('sha1', Buffer.from(bytes)).update(counter).digest();
+  const offset = digest[digest.length - 1] & 0xf;
+  const binary = digest.readUInt32BE(offset) & 0x7fffffff;
+
+  return String(binary % 1_000_000).padStart(6, '0');
+}
 
 type AuditRow = {
   action: string;
@@ -51,7 +96,7 @@ describe('Admin access audit persistence (e2e)', () => {
 
   /** A TOTP-enrolled organization member: may read, may not write encryption. */
   const memberOperator = (): Promise<Operator> =>
-    createOperator(app!, { organizationRole: 'member', twoFactor: true });
+    createOperator(app!, { organizationRole: 'manager', twoFactor: true });
 
   /**
    * The guard records without awaiting, so the row lands shortly after the response. Polling for
@@ -67,6 +112,30 @@ describe('Admin access audit persistence (e2e)', () => {
           WHERE resource_type = 'admin_endpoint' AND occurred_at >= $1
           ORDER BY occurred_at ASC, id ASC`,
         [startedAt],
+      );
+
+      if (rows.length >= expectedCount || Date.now() > deadline) {
+        return rows;
+      }
+
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+  }
+
+  /** The rows better-auth user changes leave, which are not filed under `admin_endpoint`. */
+  async function waitForAuthChangeRows(
+    expectedCount: number,
+    timeoutMs = 5000,
+  ): Promise<AuditRow[]> {
+    const deadline = Date.now() + timeoutMs;
+
+    for (;;) {
+      const rows: AuditRow[] = await dataSource.query(
+        `SELECT action, actor_type, actor_id, resource_type, resource_id, metadata, occurred_at
+           FROM audit_log
+          WHERE action = ANY($1) AND occurred_at >= $2
+          ORDER BY occurred_at ASC, id ASC`,
+        [ASSERTED_AUTH_CHANGE_ACTIONS, startedAt],
       );
 
       if (rows.length >= expectedCount || Date.now() > deadline) {
@@ -93,6 +162,10 @@ describe('Admin access audit persistence (e2e)', () => {
         `DELETE FROM audit_log WHERE resource_type = 'admin_endpoint' AND occurred_at >= $1`,
         [startedAt],
       );
+      await dataSource.query(`DELETE FROM audit_log WHERE action = ANY($1) AND occurred_at >= $2`, [
+        AUTH_CHANGE_ACTIONS_UNDER_TEST,
+        startedAt,
+      ]);
     }
 
     await app?.close();
@@ -187,7 +260,8 @@ describe('Admin access audit persistence (e2e)', () => {
   it('reads the trail back through the admin API with its metadata intact', async () => {
     // The read path filters metadata through its own allowlist, so a row can persist correctly and
     // still reach the operator stripped. This is the only assertion that covers both directions.
-    const operator = await memberOperator();
+    // An admin: a member may not read the audit log.
+    const operator = await createOperator(app!, { organizationRole: 'admin', twoFactor: true });
 
     await request(app!.getHttpServer())
       .get('/v1/onboardings')
@@ -241,5 +315,547 @@ describe('Admin access audit persistence (e2e)', () => {
     const rows = await waitForRows(3);
 
     expect(rows.filter((row) => row.action === 'auth.access_granted')).toHaveLength(3);
+  });
+  describe('user changes made through better-auth', () => {
+    const authPost = (path: string, operator: Operator, body: Record<string, unknown>) =>
+      request(app!.getHttpServer())
+        .post(`/v1/auth${path}`)
+        .set('Cookie', operator.cookie)
+        .set('Origin', PANEL_ORIGIN)
+        .send(body);
+
+    it('writes one row per invitation, role change, removal, ban and unban, naming the actor', async () => {
+      const admin = await createOperator(app!, { organizationRole: 'admin' });
+      const organizationId = admin.organizationId!;
+      const invitee = `${randomUUID()}@e2e-operator.test`;
+
+      const invitation = await authPost('/organization/invite-member', admin, {
+        email: invitee,
+        role: 'manager',
+        organizationId,
+      }).expect(200);
+
+      // A plain user joined to the organization directly: HTTP sign-up is invite-only.
+      const member = await createOperator(app!);
+      const memberId = randomUUID();
+      await app!
+        .get<Pool>(BETTER_AUTH_POOL)
+        .query(
+          'INSERT INTO auth."member" ("id", "organizationId", "userId", "role", "createdAt") VALUES ($1, $2, $3, $4, now())',
+          [memberId, organizationId, member.userId, 'manager'],
+        );
+
+      await authPost('/organization/update-member-role', admin, {
+        memberId,
+        role: 'admin',
+        organizationId,
+      }).expect(200);
+      await authPost('/organization/remove-member', admin, {
+        memberIdOrEmail: memberId,
+        organizationId,
+      }).expect(200);
+
+      const superadmin = await createOperator(app!, { platformRole: 'superadmin' });
+      const target = await createOperator(app!);
+      await authPost('/admin/ban-user', superadmin, { userId: target.userId }).expect(200);
+      await authPost('/admin/unban-user', superadmin, { userId: target.userId }).expect(200);
+
+      const rows = await waitForAuthChangeRows(6);
+
+      // The removal signs the member out before the response, so that row precedes `member_removed`.
+      expect(rows.map((row) => row.action)).toEqual([
+        'auth.invitation_created',
+        'auth.member_role_changed',
+        'auth.user_sessions_revoked',
+        'auth.member_removed',
+        'auth.user_banned',
+        'auth.user_unbanned',
+      ]);
+      expect(
+        rows.map((row) => [row.actor_type, row.actor_id, row.resource_type, row.resource_id]),
+      ).toEqual([
+        ['operator', admin.userId, 'invitation', invitation.body.id],
+        ['operator', admin.userId, 'operator', member.userId],
+        ['operator', admin.userId, 'operator', member.userId],
+        ['operator', admin.userId, 'operator', member.userId],
+        ['operator', superadmin.userId, 'operator', target.userId],
+        ['operator', superadmin.userId, 'operator', target.userId],
+      ]);
+      expect(rows[0].metadata).toEqual({ email: invitee, role: 'manager', organizationId });
+      expect(rows[1].metadata).toEqual({ role: 'admin', organizationId });
+    });
+
+    it('names the signed-in user for a password change that revokes their other sessions', async () => {
+      const operator = await createOperator(app!, { organizationRole: 'manager' });
+
+      await authPost('/change-password', operator, {
+        currentPassword: OPERATOR_PASSWORD,
+        newPassword: 'e2e-Changed-pass-456',
+        revokeOtherSessions: true,
+      }).expect(200);
+
+      const [row] = await waitForAuthChangeRows(1);
+
+      expect(row).toMatchObject({
+        action: 'auth.password_changed',
+        actor_id: operator.userId,
+        resource_type: 'operator',
+        resource_id: operator.userId,
+      });
+      expect(JSON.stringify(row.metadata)).not.toMatch(/Changed-pass|Operator-pass/);
+    });
+
+    it('writes the enabling once, when a TOTP code turns two-factor on, and not for a sign-in code', async () => {
+      const operator = await createOperator(app!, { organizationRole: 'manager' });
+
+      const enable = await authPost('/two-factor/enable', operator, {
+        password: OPERATOR_PASSWORD,
+      }).expect(200);
+      const started = await waitForAuthChangeRows(1);
+
+      // Enrolment has only started: no secret is verified yet, so two-factor is not on.
+      expect(started.map((row) => row.action)).toEqual(['auth.two_factor_enrollment_started']);
+
+      await authPost('/two-factor/verify-totp', operator, {
+        code: totpCode(enable.body.totpURI),
+      }).expect(200);
+
+      const enrolled = await waitForAuthChangeRows(2);
+
+      expect(enrolled.map((row) => [row.action, row.actor_id, row.resource_id])).toEqual([
+        ['auth.two_factor_enrollment_started', operator.userId, operator.userId],
+        ['auth.two_factor_enabled', operator.userId, operator.userId],
+      ]);
+      expect(JSON.stringify(enrolled)).not.toContain(
+        new URL(enable.body.totpURI).searchParams.get('secret'),
+      );
+
+      // A later sign-in is challenged, and its code check must not write another enabling row.
+      const challenge = await request(app!.getHttpServer())
+        .post('/v1/auth/sign-in/email')
+        .set('Origin', PANEL_ORIGIN)
+        .send({ email: operator.email, password: OPERATOR_PASSWORD })
+        .expect(200);
+      const challengeCookie = (challenge.headers['set-cookie'] as unknown as string[])
+        .map((cookie) => cookie.split(';')[0])
+        .join('; ');
+
+      await request(app!.getHttpServer())
+        .post('/v1/auth/two-factor/verify-totp')
+        .set('Cookie', challengeCookie)
+        .set('Origin', PANEL_ORIGIN)
+        .send({ code: totpCode(enable.body.totpURI) })
+        .expect(200);
+
+      expect((await waitForAuthChangeRows(3, 500)).map((row) => row.action)).toEqual([
+        'auth.two_factor_enrollment_started',
+        'auth.two_factor_enabled',
+      ]);
+
+      const [{ twoFactorEnabled }] = (
+        await app!
+          .get<Pool>(BETTER_AUTH_POOL)
+          .query('SELECT "twoFactorEnabled" FROM auth."user" WHERE "id" = $1', [operator.userId])
+      ).rows;
+
+      expect(twoFactorEnabled).toBe(true);
+    });
+
+    it('writes the disabling when two-factor is turned off', async () => {
+      const operator = await createOperator(app!, { organizationRole: 'manager' });
+      const enable = await authPost('/two-factor/enable', operator, {
+        password: OPERATOR_PASSWORD,
+      }).expect(200);
+      const verified = await authPost('/two-factor/verify-totp', operator, {
+        code: totpCode(enable.body.totpURI),
+      }).expect(200);
+      const enrolled: Operator = {
+        ...operator,
+        cookie: (verified.headers['set-cookie'] as unknown as string[])
+          .map((cookie) => cookie.split(';')[0])
+          .join('; '),
+      };
+
+      await authPost('/two-factor/disable', enrolled, { password: OPERATOR_PASSWORD }).expect(200);
+
+      const rows = await waitForAuthChangeRows(3);
+
+      expect(rows.map((row) => row.action)).toEqual([
+        'auth.two_factor_enrollment_started',
+        'auth.two_factor_enabled',
+        'auth.two_factor_disabled',
+      ]);
+      expect(rows[2]).toMatchObject({ actor_id: operator.userId });
+    });
+
+    it('writes the regeneration of backup codes, never the codes', async () => {
+      const operator = await createOperator(app!, { organizationRole: 'manager' });
+      const enable = await authPost('/two-factor/enable', operator, {
+        password: OPERATOR_PASSWORD,
+      }).expect(200);
+      const verified = await authPost('/two-factor/verify-totp', operator, {
+        code: totpCode(enable.body.totpURI),
+      }).expect(200);
+      const enrolled: Operator = {
+        ...operator,
+        cookie: (verified.headers['set-cookie'] as unknown as string[])
+          .map((cookie) => cookie.split(';')[0])
+          .join('; '),
+      };
+
+      const generated = await authPost('/two-factor/generate-backup-codes', enrolled, {
+        password: OPERATOR_PASSWORD,
+      }).expect(200);
+
+      const rows = await waitForAuthChangeRows(3);
+
+      expect(summarize([rows[2]])).toEqual([
+        ['auth.two_factor_backup_codes_generated', operator.userId, 'operator', operator.userId],
+      ]);
+      expect(JSON.stringify(rows)).not.toContain((generated.body.backupCodes as string[])[0]);
+    });
+
+    it('names the reset user for a password reset by token, which carries no session', async () => {
+      const operator = await createOperator(app!);
+      const token = randomUUID();
+      // The row `/request-password-reset` writes before mailing the link, so no mail is read.
+      await app!
+        .get<Pool>(BETTER_AUTH_POOL)
+        .query(
+          `INSERT INTO auth."verification" ("id", "identifier", "value", "expiresAt") VALUES ($1, $2, $3, now() + interval '1 hour')`,
+          [randomUUID(), `reset-password:${token}`, operator.userId],
+        );
+
+      await request(app!.getHttpServer())
+        .post('/v1/auth/reset-password')
+        .set('Origin', PANEL_ORIGIN)
+        .send({ token, newPassword: 'e2e-Reset-pass-789' })
+        .expect(200);
+
+      const [row] = await waitForAuthChangeRows(1);
+
+      expect(row).toMatchObject({
+        action: 'auth.password_reset',
+        actor_type: 'operator',
+        actor_id: operator.userId,
+        resource_type: 'operator',
+        resource_id: operator.userId,
+      });
+      expect(JSON.stringify(row.metadata)).not.toMatch(/Reset-pass|token/);
+    });
+
+    it('writes nothing for a call better-auth refused', async () => {
+      const admin = await createOperator(app!, { organizationRole: 'admin' });
+
+      await authPost('/organization/remove-member', admin, {
+        memberIdOrEmail: randomUUID(),
+        organizationId: admin.organizationId,
+      }).expect(400);
+
+      // Settle: an audit row would land within the poll window of a successful call.
+      expect(await waitForAuthChangeRows(1, 500)).toEqual([]);
+    });
+
+    it('audits a 403 on a better-auth path as permission_missing, and writes nothing for a 400', async () => {
+      const member = await createOperator(app!, { organizationRole: 'manager' });
+      const {
+        rows: [{ id: memberId }],
+      } = await app!
+        .get<Pool>(BETTER_AUTH_POOL)
+        .query('SELECT "id" FROM auth."member" WHERE "userId" = $1', [member.userId]);
+
+      await authPost('/organization/update-member-role', member, {
+        memberId,
+        role: 'admin',
+        organizationId: member.organizationId,
+      }).expect(403);
+
+      const [row] = await waitForRows(1);
+
+      expect(row).toMatchObject({
+        action: 'auth.permission_missing',
+        actor_type: 'operator',
+        actor_id: member.userId,
+        resource_id: '/v1/auth/organization/update-member-role',
+      });
+      expect(row.metadata).toMatchObject({
+        method: 'POST',
+        email: member.email,
+        requiredPermission: 'YOU_ARE_NOT_ALLOWED_TO_UPDATE_THIS_MEMBER',
+      });
+
+      await authPost('/organization/remove-member', member, {
+        memberIdOrEmail: randomUUID(),
+        organizationId: member.organizationId,
+      }).expect(400);
+
+      expect(await waitForRows(2, 500)).toHaveLength(1);
+    });
+
+    it('audits the refusal of a super admin membership change, which hooks.before throws', async () => {
+      const superadmin = await createOperator(app!, { platformRole: 'superadmin' });
+      const admin = await createOperator(app!, { organizationRole: 'admin' });
+      // No organization is created over HTTP (ADR 0055), so the reconcile grants the fixture's one.
+      await app!.get(SuperadminMembershipService).reconcile();
+      const {
+        rows: [{ id: memberId }],
+      } = await app!
+        .get<Pool>(BETTER_AUTH_POOL)
+        .query('SELECT "id" FROM auth."member" WHERE "userId" = $1 AND "organizationId" = $2', [
+          superadmin.userId,
+          admin.organizationId,
+        ]);
+
+      await authPost('/organization/remove-member', admin, {
+        memberIdOrEmail: memberId,
+        organizationId: admin.organizationId,
+      }).expect(403);
+
+      const [row] = await waitForRows(1);
+
+      expect(row).toMatchObject({
+        action: 'auth.permission_missing',
+        actor_id: admin.userId,
+        resource_id: '/v1/auth/organization/remove-member',
+      });
+      expect(row.metadata).toMatchObject({ requiredPermission: 'SUPERADMIN_MEMBERSHIP' });
+    });
+
+    it('signs out a removed member and audits it with the remover as actor', async () => {
+      const admin = await createOperator(app!, { organizationRole: 'admin' });
+      const member = await createOperator(app!);
+      const pool = app!.get<Pool>(BETTER_AUTH_POOL);
+      const memberId = randomUUID();
+      await pool.query(
+        'INSERT INTO auth."member" ("id", "organizationId", "userId", "role", "createdAt") VALUES ($1, $2, $3, $4, now())',
+        [memberId, admin.organizationId, member.userId, 'manager'],
+      );
+      member.cookie = await signIn(app!, member.email, OPERATOR_PASSWORD);
+
+      await authPost('/organization/remove-member', admin, {
+        memberIdOrEmail: memberId,
+        organizationId: admin.organizationId,
+      }).expect(200);
+
+      const { rows: sessions } = await pool.query(
+        'SELECT 1 FROM auth."session" WHERE "userId" = $1',
+        [member.userId],
+      );
+      expect(sessions).toEqual([]);
+      await request(app!.getHttpServer())
+        .get('/v1/admin/session')
+        .set('Cookie', member.cookie)
+        .expect(401);
+
+      const rows = await waitForAuthChangeRows(2);
+      const revoked = rows.filter((row) => row.action === 'auth.user_sessions_revoked');
+
+      expect(revoked).toHaveLength(1);
+      expect(revoked[0]).toMatchObject({
+        actor_id: admin.userId,
+        resource_type: 'operator',
+        resource_id: member.userId,
+      });
+    });
+
+    /** Each row as `[action, actor, resource type, resource id]`; the writes are not awaited, so order is not asserted. */
+    const summarize = (rows: AuditRow[]) =>
+      rows.map((row) => [row.action, row.actor_id, row.resource_type, row.resource_id]);
+
+    it('writes one row for an organization update, naming the actor', async () => {
+      // No one may create or delete an organization over HTTP (ADR 0055), so only an update is audited.
+      const operator = await createOperator(app!, { organizationRole: 'admin' });
+      const organizationId = operator.organizationId!;
+
+      await authPost('/organization/update', operator, {
+        organizationId,
+        data: { name: 'E2E Audited Organization (renamed)' },
+      }).expect(200);
+
+      const rows = await waitForAuthChangeRows(1);
+
+      expect(summarize(rows)).toEqual([
+        ['auth.organization_updated', operator.userId, 'organization', organizationId],
+      ]);
+      expect(rows[0].metadata.organizationId).toBe(organizationId);
+    });
+
+    it('names the inviter or the invitee for each step of an invitation, and the leaver', async () => {
+      const admin = await createOperator(app!, { organizationRole: 'admin' });
+      const organizationId = admin.organizationId!;
+      // Created server-side, so it has an account without the invitation it is about to receive.
+      const invitee = await createOperator(app!);
+      const invite = async (role: string) =>
+        (
+          await authPost('/organization/invite-member', admin, {
+            email: invitee.email,
+            role,
+            organizationId,
+          }).expect(200)
+        ).body.id as string;
+
+      const accepted = await invite('manager');
+      // The pending invitation lets the invitee sign in before accepting.
+      invitee.cookie = await signIn(app!, invitee.email, OPERATOR_PASSWORD);
+      await authPost('/organization/accept-invitation', invitee, {
+        invitationId: accepted,
+      }).expect(200);
+      await authPost('/organization/leave', invitee, { organizationId }).expect(200);
+
+      const canceled = await invite('manager');
+      await authPost('/organization/cancel-invitation', admin, { invitationId: canceled }).expect(
+        200,
+      );
+
+      const rejected = await invite('admin');
+      await authPost('/organization/reject-invitation', invitee, {
+        invitationId: rejected,
+      }).expect(200);
+
+      const rows = await waitForAuthChangeRows(7);
+
+      expect(summarize(rows)).toHaveLength(7);
+      expect(summarize(rows)).toEqual(
+        expect.arrayContaining([
+          ['auth.invitation_created', admin.userId, 'invitation', accepted],
+          ['auth.invitation_accepted', invitee.userId, 'invitation', accepted],
+          ['auth.member_left', invitee.userId, 'operator', invitee.userId],
+          ['auth.invitation_created', admin.userId, 'invitation', canceled],
+          ['auth.invitation_canceled', admin.userId, 'invitation', canceled],
+          ['auth.invitation_created', admin.userId, 'invitation', rejected],
+          ['auth.invitation_rejected', invitee.userId, 'invitation', rejected],
+        ]),
+      );
+      expect(rows.find((row) => row.action === 'auth.invitation_rejected')?.metadata).toEqual({
+        email: invitee.email,
+        role: 'admin',
+        organizationId,
+      });
+    });
+
+    it('writes one row per platform user change, naming the superadmin and never the password', async () => {
+      const superadmin = await createOperator(app!, { platformRole: 'superadmin' });
+      const admin = await createOperator(app!, { organizationRole: 'admin' });
+      const email = `${randomUUID()}@e2e-operator.test`;
+      const newPassword = 'e2e-Admin-set-pass-789';
+
+      // An HTTP create-user needs a pending invitation for the address: sign-up is invite-only.
+      await authPost('/organization/invite-member', admin, {
+        email,
+        role: 'manager',
+        organizationId: admin.organizationId,
+      }).expect(200);
+      const created = await authPost('/admin/create-user', superadmin, {
+        email,
+        password: OPERATOR_PASSWORD,
+        name: 'E2E Created User',
+        role: 'user',
+      }).expect(200);
+      const userId = created.body.user.id as string;
+
+      await authPost('/admin/set-role', superadmin, { userId, role: 'superadmin' }).expect(200);
+      await authPost('/admin/set-user-password', superadmin, { userId, newPassword }).expect(200);
+      await authPost('/admin/revoke-user-sessions', superadmin, { userId }).expect(200);
+      await authPost('/admin/remove-user', superadmin, { userId }).expect(200);
+
+      // The invitation row plus five user changes.
+      const rows = await waitForAuthChangeRows(6);
+      const userRows = rows.filter((row) => row.resource_id === userId);
+
+      expect(summarize(userRows)).toHaveLength(5);
+      expect(summarize(userRows)).toEqual(
+        expect.arrayContaining([
+          ['auth.user_created', superadmin.userId, 'operator', userId],
+          ['auth.user_role_changed', superadmin.userId, 'operator', userId],
+          ['auth.user_password_set', superadmin.userId, 'operator', userId],
+          ['auth.user_sessions_revoked', superadmin.userId, 'operator', userId],
+          ['auth.user_removed', superadmin.userId, 'operator', userId],
+        ]),
+      );
+      expect(userRows.find((row) => row.action === 'auth.user_role_changed')?.metadata).toEqual({
+        email,
+        role: 'superadmin',
+      });
+      expect(JSON.stringify(userRows.map((row) => row.metadata))).not.toMatch(
+        /Admin-set-pass|Operator-pass/,
+      );
+    });
+
+    it('writes the account an invitee creates by signing up, naming them as actor and target', async () => {
+      const admin = await createOperator(app!, { organizationRole: 'admin' });
+      const email = `${randomUUID()}@e2e-operator.test`;
+      const invitation = await authPost('/organization/invite-member', admin, {
+        email,
+        role: 'manager',
+        organizationId: admin.organizationId,
+      }).expect(200);
+
+      const signedUp = await request(app!.getHttpServer())
+        .post('/v1/auth/sign-up/email')
+        .set('Origin', PANEL_ORIGIN)
+        .send({
+          email,
+          password: OPERATOR_PASSWORD,
+          name: 'Invitee',
+          invitationId: invitation.body.id,
+        })
+        .expect(200);
+      const userId = signedUp.body.user.id as string;
+
+      const rows = await waitForAuthChangeRows(2);
+      const created = rows.find((row) => row.action === 'auth.user_created');
+
+      expect(summarize([created!])).toEqual([['auth.user_created', userId, 'operator', userId]]);
+      expect(created!.metadata).toEqual({ email });
+      expect(JSON.stringify(created)).not.toContain(OPERATOR_PASSWORD);
+    });
+
+    it('names the owner of a single revoked session, never its token', async () => {
+      const superadmin = await createOperator(app!, { platformRole: 'superadmin' });
+      const target = await createOperator(app!, { organizationRole: 'manager' });
+      const {
+        rows: [{ token }],
+      } = await app!
+        .get<Pool>(BETTER_AUTH_POOL)
+        .query('SELECT "token" FROM auth."session" WHERE "userId" = $1 LIMIT 1', [target.userId]);
+
+      await authPost('/admin/revoke-user-session', superadmin, { sessionToken: token }).expect(200);
+
+      await request(app!.getHttpServer())
+        .get('/v1/admin/session')
+        .set('Cookie', target.cookie)
+        .expect(401);
+
+      const [row] = await waitForAuthChangeRows(1);
+
+      expect(summarize([row])).toEqual([
+        ['auth.user_session_revoked', superadmin.userId, 'operator', target.userId],
+      ]);
+      expect(JSON.stringify(row)).not.toContain(token);
+    });
+
+    it('names the caller who revoked their own sessions, though the call deleted the session', async () => {
+      const superadmin = await createOperator(app!, { platformRole: 'superadmin' });
+
+      await authPost('/admin/revoke-user-sessions', superadmin, {
+        userId: superadmin.userId,
+      }).expect(200);
+
+      // The cookie no longer signs anyone in: the session the after hook would read is gone.
+      await request(app!.getHttpServer())
+        .get('/v1/admin/session')
+        .set('Cookie', superadmin.cookie)
+        .expect(401);
+
+      const [row] = await waitForAuthChangeRows(1);
+
+      expect(row).toMatchObject({
+        action: 'auth.user_sessions_revoked',
+        actor_type: 'operator',
+        actor_id: superadmin.userId,
+        resource_type: 'operator',
+        resource_id: superadmin.userId,
+      });
+    });
   });
 });

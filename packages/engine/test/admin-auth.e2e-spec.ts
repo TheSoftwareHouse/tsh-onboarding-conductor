@@ -136,8 +136,9 @@ describe('Admin endpoint authentication (e2e)', () => {
       await request(app.getHttpServer()).get(route).set('Cookie', operator.cookie).expect(200);
     });
 
-    it('answers 403 ADMIN_PERMISSION_MISSING for a user with no organization', async () => {
-      const operator = await createOperator(app, { twoFactor: true });
+    it('answers 403 ADMIN_PERMISSION_MISSING for a user whose membership is gone', async () => {
+      const operator = await createOperator(app, { organizationRole: 'manager', twoFactor: true });
+      await pool.query('DELETE FROM auth."member" WHERE "userId" = $1', [operator.userId]);
 
       const response = await request(app.getHttpServer())
         .get(route)
@@ -155,7 +156,7 @@ describe('Admin endpoint authentication (e2e)', () => {
   });
 
   it('gives a single-organization member that organization as active in a fresh session and lets them read', async () => {
-    const operator = await createOperator(app, { organizationRole: 'member', twoFactor: true });
+    const operator = await createOperator(app, { organizationRole: 'manager', twoFactor: true });
 
     const { rows } = await pool.query(
       `SELECT s."activeOrganizationId" FROM auth."session" s
@@ -172,7 +173,7 @@ describe('Admin endpoint authentication (e2e)', () => {
   });
 
   it('answers 403 ADMIN_PERMISSION_MISSING when a member lacks the route permission', async () => {
-    const operator = await createOperator(app, { organizationRole: 'member', twoFactor: true });
+    const operator = await createOperator(app, { organizationRole: 'manager', twoFactor: true });
 
     const response = await request(app.getHttpServer())
       .post(WRITE_ROUTE)
@@ -182,10 +183,104 @@ describe('Admin endpoint authentication (e2e)', () => {
     expect(response.body.code).toBe('ADMIN_PERMISSION_MISSING');
   });
 
+  describe('GET /v1/admin/session', () => {
+    it('answers 401 without a session', async () => {
+      await request(app.getHttpServer()).get('/v1/admin/session').expect(401);
+    });
+
+    it('tells a manager their role and the manager permissions, and the routes agree', async () => {
+      const operator = await createOperator(app, { organizationRole: 'manager', twoFactor: true });
+
+      const response = await request(app.getHttpServer())
+        .get('/v1/admin/session')
+        .set('Cookie', operator.cookie)
+        .expect(200);
+
+      expect(response.body).toEqual({
+        userId: operator.userId,
+        email: operator.email,
+        platformRole: null,
+        organizationId: operator.organizationId,
+        organizationRole: 'manager',
+        permissions: [
+          'onboarding:read',
+          'onboarding:review',
+          'onboarding:export',
+          'workflow:read',
+          'workflow:write',
+          'workflow:publish',
+          'agreement:read',
+          'agreement:write',
+        ],
+      });
+
+      const connectors = await request(app.getHttpServer())
+        .get('/v1/admin/connectors')
+        .set('Cookie', operator.cookie)
+        .expect(403);
+      expect(connectors.body.code).toBe('ADMIN_PERMISSION_MISSING');
+
+      // The workflow editor's picker: identity only, under workflow:read.
+      const options = await request(app.getHttpServer())
+        .get('/v1/admin/connectors/options')
+        .set('Cookie', operator.cookie)
+        .expect(200);
+      expect(options.body.connectors.length).toBeGreaterThan(0);
+      options.body.connectors.forEach((connector: Record<string, unknown>) =>
+        expect(Object.keys(connector).sort()).toEqual(['configured', 'id', 'name', 'type']),
+      );
+
+      // Past the guard: a member may publish, so the unknown workflow is a 404, not a 403.
+      const publish = await request(app.getHttpServer())
+        .post('/v1/admin/workflows/no-such-workflow/versions/1/publish')
+        .set('Cookie', operator.cookie);
+      expect(publish.status).not.toBe(403);
+    });
+
+    it('tells an admin the engine and organization management permissions, never team or ac', async () => {
+      const operator = await createOperator(app, { organizationRole: 'admin', twoFactor: true });
+
+      const response = await request(app.getHttpServer())
+        .get('/v1/admin/session')
+        .set('Cookie', operator.cookie)
+        .expect(200);
+
+      expect(response.body.organizationRole).toBe('admin');
+      expect(response.body.permissions).toEqual(
+        expect.arrayContaining([
+          'connector:write',
+          'audit:read',
+          'member:update',
+          'invitation:create',
+          'organization:update',
+        ]),
+      );
+      expect(response.body.permissions).not.toContain('organization:delete');
+      expect(response.body.permissions.filter((p: string) => /^(team|ac):/.test(p))).toEqual([]);
+    });
+
+    it('lists the admin permissions of an organisation for a superadmin, who is an admin of every one', async () => {
+      await createOperator(app, { organizationRole: 'admin' });
+      const operator = await createOperator(app, { platformRole: 'superadmin' });
+
+      const response = await request(app.getHttpServer())
+        .get('/v1/admin/session')
+        .set('Cookie', operator.cookie)
+        .expect(200);
+
+      expect(response.body).toMatchObject({
+        platformRole: 'superadmin',
+        organizationRole: 'admin',
+      });
+      expect(response.body.organizationId).not.toBeNull();
+      expect(response.body.permissions).toContain('invitation:create');
+    });
+  });
+
   describe('cross-site writes', () => {
     it('refuses a write carrying a valid session cookie from another origin with 403 ADMIN_ORIGIN_REFUSED', async () => {
       // What a forged form post from a sibling subdomain looks like: the Lax cookie rides along.
-      const operator = await createOperator(app, { organizationRole: 'owner', twoFactor: true });
+      const operator = await createOperator(app, { organizationRole: 'admin', twoFactor: true });
 
       const response = await request(app.getHttpServer())
         .post(WRITE_ROUTE)
@@ -197,7 +292,7 @@ describe('Admin endpoint authentication (e2e)', () => {
     });
 
     it('judges a write from the admin panel by its session as before', async () => {
-      const operator = await createOperator(app, { organizationRole: 'member', twoFactor: true });
+      const operator = await createOperator(app, { organizationRole: 'manager', twoFactor: true });
 
       const response = await request(app.getHttpServer())
         .post(WRITE_ROUTE)
@@ -210,13 +305,173 @@ describe('Admin endpoint authentication (e2e)', () => {
     });
 
     it('does not judge the origin of a read', async () => {
-      const operator = await createOperator(app, { organizationRole: 'member', twoFactor: true });
+      const operator = await createOperator(app, { organizationRole: 'manager', twoFactor: true });
 
       await request(app.getHttpServer())
         .get('/v1/onboardings')
         .set('Cookie', operator.cookie)
         .set('Origin', 'https://evil.example.com')
         .expect(200);
+    });
+  });
+
+  describe('organization roles', () => {
+    const authPost = (path: string, operator: { cookie: string }, body: Record<string, unknown>) =>
+      request(app.getHttpServer())
+        .post(`/v1/auth${path}`)
+        .set('Cookie', operator.cookie)
+        .set('Origin', PANEL_ORIGIN)
+        .send(body);
+
+    async function joinAs(organizationId: string, role: 'admin' | 'manager') {
+      const user = await createOperator(app);
+      const memberId = randomUUID();
+      await pool.query(
+        'INSERT INTO auth."member" ("id", "organizationId", "userId", "role", "createdAt") VALUES ($1, $2, $3, $4, now())',
+        [memberId, organizationId, user.userId, role],
+      );
+      const cookie = await signIn(app, user.email, OPERATOR_PASSWORD);
+
+      return { ...user, cookie, memberId };
+    }
+
+    it('makes the creator of a new organization an admin', async () => {
+      const operator = await createOperator(app, { organizationRole: 'admin' });
+
+      const { rows } = await pool.query('SELECT "role" FROM auth."member" WHERE "userId" = $1', [
+        operator.userId,
+      ]);
+
+      expect(rows).toEqual([{ role: 'admin' }]);
+    });
+
+    it('lets an admin make another member an admin', async () => {
+      const admin = await createOperator(app, { organizationRole: 'admin' });
+      const member = await joinAs(admin.organizationId!, 'manager');
+
+      await authPost('/organization/update-member-role', admin, {
+        memberId: member.memberId,
+        role: 'admin',
+        organizationId: admin.organizationId,
+      }).expect(200);
+    });
+
+    it('refuses a member who tries to make themselves an admin', async () => {
+      const admin = await createOperator(app, { organizationRole: 'admin' });
+      const member = await joinAs(admin.organizationId!, 'manager');
+
+      const response = await authPost('/organization/update-member-role', member, {
+        memberId: member.memberId,
+        role: 'admin',
+        organizationId: admin.organizationId,
+      });
+
+      expect(response.status).toBe(403);
+    });
+
+    it('refuses an invitation to the owner role, which no longer exists', async () => {
+      const admin = await createOperator(app, { organizationRole: 'admin' });
+
+      const response = await authPost('/organization/invite-member', admin, {
+        email: `${randomUUID()}@${OPERATOR_EMAIL_DOMAIN}`,
+        role: 'owner',
+        organizationId: admin.organizationId,
+      });
+
+      expect(response.status).toBeGreaterThanOrEqual(400);
+      expect(response.status).toBeLessThan(500);
+    });
+
+    it('refuses an invitation to the built-in member role, which is not an engine role', async () => {
+      const admin = await createOperator(app, { organizationRole: 'admin' });
+
+      const response = await authPost('/organization/invite-member', admin, {
+        email: `${randomUUID()}@${OPERATOR_EMAIL_DOMAIN}`,
+        role: 'member',
+        organizationId: admin.organizationId,
+      });
+
+      expect(response.status).toBe(400);
+      expect(response.body.message).toBe('Role not found: member');
+    });
+
+    it('stores an accepted manager invitation as manager, and the session reports it', async () => {
+      const admin = await createOperator(app, { organizationRole: 'admin' });
+      const invitee = await createOperator(app);
+
+      const invited = await authPost('/organization/invite-member', admin, {
+        email: invitee.email,
+        role: 'manager',
+        organizationId: admin.organizationId,
+      }).expect(200);
+      // Signing in before accepting is allowed by the pending invitation.
+      invitee.cookie = await signIn(app, invitee.email, OPERATOR_PASSWORD);
+      await authPost('/organization/accept-invitation', invitee, {
+        invitationId: invited.body.id,
+      }).expect(200);
+      await authPost('/organization/set-active', invitee, {
+        organizationId: admin.organizationId,
+      }).expect(200);
+
+      const { rows } = await pool.query(
+        'SELECT "role" FROM auth."member" WHERE "userId" = $1 AND "organizationId" = $2',
+        [invitee.userId, admin.organizationId],
+      );
+      expect(rows).toEqual([{ role: 'manager' }]);
+
+      const session = await request(app.getHttpServer())
+        .get('/v1/admin/session')
+        .set('Cookie', invitee.cookie)
+        .expect(200);
+      expect(session.body.organizationRole).toBe('manager');
+    });
+  });
+
+  describe('sign-in without an organization', () => {
+    const authPost = (path: string, operator: { cookie: string }, body: Record<string, unknown>) =>
+      request(app.getHttpServer())
+        .post(`/v1/auth${path}`)
+        .set('Cookie', operator.cookie)
+        .set('Origin', PANEL_ORIGIN)
+        .send(body);
+    const signInRequest = (email: string) =>
+      request(app.getHttpServer())
+        .post('/v1/auth/sign-in/email')
+        .send({ email, password: OPERATOR_PASSWORD });
+    const countSessions = async (userId: string) =>
+      (await pool.query('SELECT 1 FROM auth."session" WHERE "userId" = $1', [userId])).rowCount;
+
+    it('refuses a removed manager with 403 NO_ORGANIZATION_ACCESS until they are invited again', async () => {
+      const admin = await createOperator(app, { organizationRole: 'admin' });
+      const manager = await createOperator(app, { organizationRole: 'manager' });
+      await pool.query('UPDATE auth."member" SET "organizationId" = $1 WHERE "userId" = $2', [
+        admin.organizationId,
+        manager.userId,
+      ]);
+
+      await authPost('/organization/remove-member', admin, {
+        memberIdOrEmail: manager.email,
+        organizationId: admin.organizationId,
+      }).expect(200);
+      expect(await countSessions(manager.userId)).toBe(0);
+
+      const refused = await signInRequest(manager.email).expect(403);
+
+      expect(refused.body).toEqual({
+        code: 'NO_ORGANIZATION_ACCESS',
+        message: 'Your account has no access to any organization.',
+      });
+      expect(refused.headers['set-cookie']).toBeUndefined();
+      expect(await countSessions(manager.userId)).toBe(0);
+
+      await authPost('/organization/invite-member', admin, {
+        email: manager.email,
+        role: 'manager',
+        organizationId: admin.organizationId,
+      }).expect(200);
+
+      await signInRequest(manager.email).expect(200);
+      expect(await countSessions(manager.userId)).toBe(1);
     });
   });
 
@@ -277,7 +532,7 @@ describe('Admin endpoint authentication (e2e)', () => {
     });
 
     it('answers 404 to deleting an organization and leaves it in place', async () => {
-      const operator = await createOperator(app, { organizationRole: 'owner', twoFactor: true });
+      const operator = await createOperator(app, { organizationRole: 'admin', twoFactor: true });
 
       await request(app.getHttpServer())
         .post('/v1/auth/organization/delete')
@@ -322,12 +577,12 @@ describe('Admin endpoint authentication (e2e)', () => {
     });
 
     async function inviteNewAddress(): Promise<{ email: string; invitationId: string }> {
-      const inviter = await createOperator(app, { organizationRole: 'owner' });
+      const inviter = await createOperator(app, { organizationRole: 'admin' });
       const email = `${randomUUID()}@${OPERATOR_EMAIL_DOMAIN}`;
       const invitationId = randomUUID();
       await pool.query(
         `INSERT INTO auth."invitation" ("id", "organizationId", "email", "role", "status", "expiresAt", "inviterId")
-         VALUES ($1, $2, $3, 'member', 'pending', now() + interval '1 day', $4)`,
+         VALUES ($1, $2, $3, 'manager', 'pending', now() + interval '1 day', $4)`,
         [invitationId, inviter.organizationId, email, inviter.userId],
       );
 
@@ -408,7 +663,7 @@ describe('Admin endpoint authentication (e2e)', () => {
       await seeded.close();
     };
 
-    const findOwnerRoles = async (): Promise<unknown[]> => {
+    const findDefaultOrganizationRoles = async (): Promise<unknown[]> => {
       const { rows } = await pool.query(
         `SELECT m."role" FROM auth."member" m
            JOIN auth."user" u ON u."id" = m."userId"
@@ -431,6 +686,7 @@ describe('Admin endpoint authentication (e2e)', () => {
         `SELECT "email" FROM auth."user" WHERE 'superadmin' = ANY(string_to_array("role", ','))`,
       );
       expect(rows).toEqual([{ email: seedEmail }]);
+      await expect(signIn(app, seedEmail, OPERATOR_PASSWORD)).resolves.toEqual(expect.any(String));
     }, 90000);
 
     describe('with the seeded superadmin', () => {
@@ -448,24 +704,24 @@ describe('Admin endpoint authentication (e2e)', () => {
         await bootSeed();
       }, 90000);
 
-      it('makes the seeded superadmin the one owner of the default organization across boots', async () => {
+      it('makes the seeded superadmin one admin member of the default organization across boots', async () => {
         await bootSeed();
 
-        expect(await findOwnerRoles()).toEqual([{ role: 'owner' }]);
+        expect(await findDefaultOrganizationRoles()).toEqual([{ role: 'admin' }]);
       }, 90000);
 
-      it('restores a deleted owner membership with exactly one row on the next boot', async () => {
+      it('restores a deleted admin membership with exactly one row on the next boot', async () => {
         await pool.query(
           `DELETE FROM auth."member"
             WHERE "organizationId" = ${defaultOrganizationId}
               AND "userId" = (SELECT "id" FROM auth."user" WHERE "email" = $1)`,
           [seedEmail],
         );
-        expect(await findOwnerRoles()).toEqual([]);
+        expect(await findDefaultOrganizationRoles()).toEqual([]);
 
         await bootSeed();
 
-        expect(await findOwnerRoles()).toEqual([{ role: 'owner' }]);
+        expect(await findDefaultOrganizationRoles()).toEqual([{ role: 'admin' }]);
       }, 90000);
 
       it('lets the seeded superadmin invite an operator into the default organization', async () => {
@@ -479,7 +735,7 @@ describe('Admin endpoint authentication (e2e)', () => {
           .set('Cookie', cookie)
           .send({
             email: `${randomUUID()}@${OPERATOR_EMAIL_DOMAIN}`,
-            role: 'member',
+            role: 'manager',
             organizationId: rows[0].id,
           })
           .expect(200);

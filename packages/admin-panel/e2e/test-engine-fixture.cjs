@@ -11,6 +11,7 @@ const WORKFLOWS_PATH = '/v1/admin/workflows';
 const WORKFLOW_VERSIONS_PATTERN = /^\/v1\/admin\/workflows\/([^/]+)\/versions$/;
 const WORKFLOW_LIST_KEYS = new Set(['page', 'limit', 'search', 'scope', 'hasDraft']);
 const AUTH_PREFIX = '/v1/auth/';
+const ADMIN_SESSION_PATH = '/v1/admin/session';
 const PANEL_ORIGIN = process.env.PANEL_ORIGIN || process.env.BASE_URL || 'http://localhost:5174';
 const RESPONSE_DELAY_MS = 250;
 const ALLOWED_KEYS = new Set([
@@ -574,7 +575,10 @@ function recordRequest(request) {
 
 function isKnownPath(pathname) {
   return (
-    pathname === PATH || pathname === WORKFLOWS_PATH || WORKFLOW_VERSIONS_PATTERN.test(pathname)
+    pathname === PATH ||
+    pathname === WORKFLOWS_PATH ||
+    pathname === ADMIN_SESSION_PATH ||
+    WORKFLOW_VERSIONS_PATTERN.test(pathname)
   );
 }
 
@@ -618,6 +622,53 @@ function respondToWorkflowsList(requestUrl, response) {
 function respondToWorkflowVersions(workflowId, response) {
   sendCorsHeaders(response);
   sendJson(response, 200, { items: versionsFor(workflowId) });
+}
+
+/** Every permission the engine grants an admin; the refusals the specs cover come from the guarded routes. */
+const ADMIN_PERMISSIONS = [
+  'onboarding:read',
+  'onboarding:review',
+  'onboarding:export',
+  'workflow:read',
+  'workflow:write',
+  'workflow:publish',
+  'connector:read',
+  'connector:write',
+  'encryption:read',
+  'encryption:write',
+  'audit:read',
+  'agreement:read',
+  'agreement:write',
+  'organization:update',
+  'member:create',
+  'member:update',
+  'member:delete',
+  'invitation:create',
+  'invitation:cancel',
+];
+
+function respondToAdminSession(request, response) {
+  const session = findSession(request);
+
+  sendCorsHeaders(response);
+
+  if (!session) {
+    sendJson(response, 401, {
+      statusCode: 401,
+      code: 'ADMIN_SESSION_REQUIRED',
+      message: 'An admin session is required.',
+    });
+    return;
+  }
+
+  sendJson(response, 200, {
+    userId: ACCOUNTS[session.email].id,
+    email: session.email,
+    platformRole: null,
+    organizationId: session.activeOrganizationId,
+    organizationRole: 'admin',
+    permissions: ADMIN_PERMISSIONS,
+  });
 }
 
 async function respondToGet(request, response) {
@@ -796,6 +847,12 @@ const server = http.createServer(async (request, response) => {
         throw new Error(`Fixture does not emulate ${record.method} ${record.pathname}`);
       }
 
+      return;
+    }
+
+    // The session read is answered before the admin guard: it is how the panel learns the permissions.
+    if (record.pathname === ADMIN_SESSION_PATH) {
+      respondToAdminSession(request, response);
       return;
     }
 

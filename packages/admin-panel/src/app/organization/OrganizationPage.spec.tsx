@@ -3,6 +3,8 @@ import { QueryClientProvider } from '@tanstack/react-query';
 import { cleanup, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fetchActiveOrganization } from '@/api/organization/organization';
+import type { OrganizationPermission } from '@/api/session/session';
+import { AccessContext, type Access } from '@/lib/use-access';
 import { createQueryClient } from '@/services/query-client/create-query-client';
 import { OrganizationPage } from './OrganizationPage';
 
@@ -23,12 +25,24 @@ vi.mock('./components/InviteForm/InviteForm', () => ({
   InviteForm: () => <p>invite form</p>,
 }));
 
-function renderPage() {
+function renderPage(access: Access = accessWith('invitation:create')) {
   return render(
-    <QueryClientProvider client={createQueryClient()}>
-      <OrganizationPage eyebrow="Admin" title="Organization" />
-    </QueryClientProvider>,
+    <AccessContext.Provider value={access}>
+      <QueryClientProvider client={createQueryClient()}>
+        <OrganizationPage eyebrow="Admin" title="Organization" />
+      </QueryClientProvider>
+    </AccessContext.Provider>,
   );
+}
+
+function accessWith(...held: OrganizationPermission[]): Access {
+  return {
+    can: () => false,
+    canInOrganization: (permission) => held.includes(permission),
+    isSuperadmin: false,
+    organizationRole: 'manager',
+    platformRole: null,
+  };
 }
 
 beforeEach(() => {
@@ -94,5 +108,22 @@ describe('OrganizationPage', () => {
     expect(screen.getByText('members: 0')).toBeInTheDocument();
     expect(screen.getByText('No pending invitations')).toBeInTheDocument();
     expect(screen.getByText('invitations: 0')).toBeInTheDocument();
+  });
+
+  it('hides the invite form and its hint from an operator without invitation:create', async () => {
+    vi.mocked(fetchActiveOrganization).mockResolvedValue({
+      id: 'org-1',
+      name: 'Acme',
+      members: [{ id: 'm-1' }],
+      invitations: [],
+    } as never);
+
+    renderPage(accessWith());
+
+    expect(await screen.findByText('members: 1')).toBeInTheDocument();
+    expect(screen.queryByText('invite form')).not.toBeInTheDocument();
+    expect(screen.queryByText('Invite')).not.toBeInTheDocument();
+    expect(screen.getByText('No pending invitations')).toBeInTheDocument();
+    expect(screen.queryByText(/Invite someone above/)).not.toBeInTheDocument();
   });
 });

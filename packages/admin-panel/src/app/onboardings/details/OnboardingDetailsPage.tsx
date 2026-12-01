@@ -9,6 +9,7 @@ import { Button } from '@/components/ui/Button/Button';
 import { ErrorState } from '@/components/ui/ErrorState/ErrorState';
 import { FilterTab, FilterTabs } from '@/components/ui/FilterTabs/FilterTabs';
 import { Loader } from '@/components/ui/Loader/Loader';
+import { PermissionGate } from '@/components/ui/PermissionGate/PermissionGate';
 import { ADMIN_ROUTES } from '@/constants/routes';
 import { OnboardingActivityLog } from './components/OnboardingActivityLog/OnboardingActivityLog';
 import { OnboardingDetailsHeader } from './components/OnboardingDetailsHeader/OnboardingDetailsHeader';
@@ -65,7 +66,9 @@ export function OnboardingDetailsPage(): ReactElement {
         return (
           <>
             <OnboardingPathStrip transitions={transitions} truncated={transitionsTruncated} />
-            <OnboardingActivityLog onboardingId={onboardingId} />
+            <PermissionGate requires="audit:read" fallback="hidden">
+              <OnboardingActivityLog onboardingId={onboardingId} />
+            </PermissionGate>
           </>
         );
       case 'scores':

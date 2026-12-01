@@ -5,6 +5,7 @@ import type { ManualReviewAction } from '@/api/onboardings/onboarding-review';
 import type { WorkflowDefinition } from '@/api/workflows/workflow-definitions';
 import { Button } from '@/components/ui/Button/Button';
 import { Refresh } from '@/components/ui/icons';
+import { PermissionGate } from '@/components/ui/PermissionGate/PermissionGate';
 import { TextLink } from '@/components/ui/TextLink/TextLink';
 import { Typography } from '@/components/ui/Typography/Typography';
 import { ADMIN_ROUTES } from '@/constants/routes';
@@ -91,17 +92,19 @@ export function OnboardingDetailsHeader({
         <div className="flex flex-none items-center gap-2">
           {summary !== null && (
             <>
-              <OnboardingReconcileAction
-                pendingConnector={summary.pendingConnector}
-                disabled={actionPending}
-                onReconcile={onReconcile}
-              />
-              <OnboardingReviewActions
-                definition={definition}
-                currentStep={summary.currentStep}
-                disabled={actionPending}
-                onSubmit={onReviewSubmit}
-              />
+              <PermissionGate requires="onboarding:review" fallback="hidden">
+                <OnboardingReconcileAction
+                  pendingConnector={summary.pendingConnector}
+                  disabled={actionPending}
+                  onReconcile={onReconcile}
+                />
+                <OnboardingReviewActions
+                  definition={definition}
+                  currentStep={summary.currentStep}
+                  disabled={actionPending}
+                  onSubmit={onReviewSubmit}
+                />
+              </PermissionGate>
             </>
           )}
           <Button

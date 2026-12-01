@@ -9,6 +9,7 @@ import {
   type AdminSessionVerifierPort,
 } from './admin-session-verifier.port';
 import {
+  ADMIN_ANY_ROLE_METADATA,
   AdminSessionGuard,
   resolveOperatorId,
   type AdminAuthenticatedRequest,
@@ -44,6 +45,7 @@ function createSut({
   permitted = true,
   resolveError,
   permission = PERMISSION as AdminPermission | null,
+  anyRole = false,
   method = 'POST',
   origin,
 }: {
@@ -52,6 +54,7 @@ function createSut({
   permitted?: boolean;
   resolveError?: Error;
   permission?: AdminPermission | null;
+  anyRole?: boolean;
   method?: string;
   origin?: string;
 } = {}) {
@@ -60,6 +63,7 @@ function createSut({
       ? jest.fn().mockRejectedValue(resolveError)
       : jest.fn().mockResolvedValue(session),
     hasPermission: jest.fn().mockResolvedValue(permitted),
+    resolveOrganizationRole: jest.fn().mockResolvedValue(null),
   } satisfies AdminSessionVerifierPort;
   const audit = { record: jest.fn().mockResolvedValue(undefined) } satisfies AdminAccessAuditPort;
   const configService = {
@@ -73,7 +77,9 @@ function createSut({
     ),
   } as unknown as ConfigService;
   const reflector = {
-    get: jest.fn().mockReturnValue(permission ?? undefined),
+    get: jest.fn((key: string) =>
+      key === ADMIN_ANY_ROLE_METADATA ? anyRole : (permission ?? undefined),
+    ),
   } as unknown as Reflector;
   const request = {
     headers: { cookie: 'session=abc', ...(origin === undefined ? {} : { origin }) },
@@ -132,6 +138,29 @@ describe('AdminSessionGuard', () => {
       endpoint: ENDPOINT,
       operator: MEMBER_IDENTITY,
     });
+  });
+
+  it('grants a valid session with no organization on a any-role route and audits it', async () => {
+    const { sut, verifier, audit, context } = createSut({
+      session: { ...MEMBER, activeOrganizationId: null },
+      permission: null,
+      anyRole: true,
+    });
+
+    await expect(sut.canActivate(context)).resolves.toBe(true);
+
+    expect(verifier.hasPermission).not.toHaveBeenCalled();
+    expect(recorded(audit)).toEqual({
+      outcome: 'granted',
+      endpoint: ENDPOINT,
+      operator: { ...MEMBER_IDENTITY, organizationId: null },
+    });
+  });
+
+  it('answers 401 on a any-role route without a session', async () => {
+    const { sut, context } = createSut({ session: null, permission: null, anyRole: true });
+
+    await expect(sut.canActivate(context)).rejects.toBeInstanceOf(AdminSessionRequiredException);
   });
 
   it('answers 401 and audits session_missing when there is no session', async () => {

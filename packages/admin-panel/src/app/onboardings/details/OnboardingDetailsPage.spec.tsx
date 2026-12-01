@@ -23,6 +23,7 @@ import {
   fetchWorkflowDefinition,
   type WorkflowDefinition,
 } from '@/api/workflows/workflow-definitions';
+import { AccessContext, type Access } from '@/lib/use-access';
 import { Toaster } from '@/components/ui/Toast/Toaster';
 import { OnboardingDetailsPage } from './OnboardingDetailsPage';
 
@@ -215,7 +216,21 @@ function createTestQueryClient(): QueryClient {
  * `BrowserRouter` reads and writes the same `window.history` the nuqs react-router adapter does,
  * so seeding the path (the id, the list's filters and `tab`) is a single write before render.
  */
-function renderPage(search = ''): void {
+/** An access holding exactly `permissions`, for specs; everything by default. */
+function accessWith(permissions?: string[]): Access {
+  const allowed = (permission: string): boolean =>
+    permissions === undefined || permissions.includes(permission);
+
+  return {
+    can: allowed,
+    canInOrganization: allowed,
+    isSuperadmin: false,
+    organizationRole: null,
+    platformRole: null,
+  };
+}
+
+function renderPage(search = '', permissions?: string[]): void {
   window.history.replaceState(
     {},
     '',
@@ -223,20 +238,22 @@ function renderPage(search = ''): void {
   );
 
   render(
-    <BrowserRouter>
-      <NuqsAdapter>
-        <QueryClientProvider client={createTestQueryClient()}>
-          <Toaster>
-            <Routes>
-              <Route
-                path={ADMIN_ROUTES.onboardings.detailsPattern}
-                element={<OnboardingDetailsPage />}
-              />
-            </Routes>
-          </Toaster>
-        </QueryClientProvider>
-      </NuqsAdapter>
-    </BrowserRouter>,
+    <AccessContext.Provider value={accessWith(permissions)}>
+      <BrowserRouter>
+        <NuqsAdapter>
+          <QueryClientProvider client={createTestQueryClient()}>
+            <Toaster>
+              <Routes>
+                <Route
+                  path={ADMIN_ROUTES.onboardings.detailsPattern}
+                  element={<OnboardingDetailsPage />}
+                />
+              </Routes>
+            </Toaster>
+          </QueryClientProvider>
+        </NuqsAdapter>
+      </BrowserRouter>
+    </AccessContext.Provider>,
   );
 }
 
@@ -629,6 +646,27 @@ describe('OnboardingDetailsPage', () => {
 
     expect(await screen.findByRole('button', { name: 'Check provider' })).toBeEnabled();
     expect(screen.getByText('Parked on Veriff')).toBeInTheDocument();
+  });
+
+  it('hides the activity log and never reads the audit trail without audit:read', async () => {
+    mockedFetchOnboarding.mockResolvedValue(SUMMARY);
+    mockedFetchTransitions.mockResolvedValue(trail(TRAIL));
+
+    renderPage('', ['onboarding:read']);
+
+    await screen.findByRole('heading', { name: 'Path taken' });
+    expect(screen.queryByRole('heading', { name: 'Activity log' })).not.toBeInTheDocument();
+    expect(mockedFetchActivity).not.toHaveBeenCalled();
+  });
+
+  it('shows the activity log and reads the audit trail with audit:read', async () => {
+    mockedFetchOnboarding.mockResolvedValue(SUMMARY);
+    mockedFetchTransitions.mockResolvedValue(trail(TRAIL));
+
+    renderPage('', ['onboarding:read', 'audit:read']);
+
+    expect(await screen.findByRole('heading', { name: 'Activity log' })).toBeInTheDocument();
+    await waitFor(() => expect(mockedFetchActivity).toHaveBeenCalledTimes(1));
   });
 
   it('offers no provider check for an onboarding that is not parked', async () => {

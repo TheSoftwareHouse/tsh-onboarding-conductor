@@ -5,6 +5,7 @@ import { createQueryClient } from '@/services/query-client/create-query-client';
 import { cleanup, render, screen } from '@testing-library/react';
 import { MemoryRouter } from 'react-router';
 import { afterEach, describe, expect, it } from 'vitest';
+import { AccessContext, type Access } from '@/lib/use-access';
 import { OnboardingDetailsHeader } from './OnboardingDetailsHeader';
 import { ADMIN_ROUTES } from '@/constants/routes';
 import type {
@@ -67,12 +68,27 @@ function definition(steps: WorkflowStepDefinition[]): WorkflowDefinition {
   };
 }
 
-function renderHeader(ui: ReactElement): ReturnType<typeof render> {
+/** An access holding exactly `permissions`, for specs; everything by default. */
+function accessWith(permissions?: string[]): Access {
+  const allowed = (permission: string): boolean =>
+    permissions === undefined || permissions.includes(permission);
+
+  return {
+    can: allowed,
+    canInOrganization: allowed,
+    isSuperadmin: false,
+    organizationRole: null,
+    platformRole: null,
+  };
+}
+function renderHeader(ui: ReactElement, permissions?: string[]): ReturnType<typeof render> {
   const client = createQueryClient();
   const Wrapper = ({ children }: { children: ReactNode }): ReactElement => (
-    <MemoryRouter>
-      <QueryClientProvider client={client}>{children}</QueryClientProvider>
-    </MemoryRouter>
+    <AccessContext.Provider value={accessWith(permissions)}>
+      <MemoryRouter>
+        <QueryClientProvider client={client}>{children}</QueryClientProvider>
+      </MemoryRouter>
+    </AccessContext.Provider>
   );
 
   return render(ui, { wrapper: Wrapper });
@@ -140,6 +156,34 @@ describe('OnboardingDetailsHeader', () => {
     );
 
     expect(screen.getByRole('button', { name: 'Check provider' })).toBeEnabled();
+  });
+
+  it('hides the review decision and the provider check without onboarding:review', () => {
+    const ui = (
+      <OnboardingDetailsHeader
+        onboardingId={ONBOARDING_ID}
+        summary={summary({ pendingConnector: PENDING_CONNECTOR })}
+        definition={definition([step()])}
+        backSearch=""
+        onRefresh={() => {}}
+        pendingAction={null}
+        onReviewSubmit={() => {}}
+        isReconciling={false}
+        onReconcile={() => {}}
+        isRefreshing={false}
+      />
+    );
+    const { unmount } = renderHeader(ui, ['onboarding:read']);
+
+    expect(screen.queryByRole('button', { name: 'Approve' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Check provider' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Reload' })).toBeInTheDocument();
+
+    unmount();
+    renderHeader(ui, ['onboarding:review']);
+
+    expect(screen.getByRole('button', { name: 'Approve' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Check provider' })).toBeInTheDocument();
   });
 
   it('holds every action and the refresh control while the provider is being asked', () => {

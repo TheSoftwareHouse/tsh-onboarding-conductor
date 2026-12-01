@@ -28,6 +28,17 @@ const connectorSchema = z.object({
   updatedBy: z.string().nullable(),
 });
 
+const connectorOptionSchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  type: z.string(),
+  configured: z.boolean(),
+});
+
+const listConnectorOptionsResponseSchema = z.object({
+  connectors: z.array(connectorOptionSchema),
+});
+
 const listConnectorsResponseSchema = z.object({
   connectors: z.array(connectorSchema),
 });
@@ -144,6 +155,26 @@ export async function fetchConnectors(): Promise<Connector[]> {
   }
 
   return parsedPayload.data.connectors.map(projectConnector);
+}
+
+/** A connector as a workflow editor names it: identity and whether it can run, no settings. */
+export type ConnectorOption = z.infer<typeof connectorOptionSchema>;
+
+/** Fetches the connectors a workflow may bind; needs `workflow:read`, not `connector:read`. */
+export async function fetchConnectorOptions(): Promise<ConnectorOption[]> {
+  let response;
+  try {
+    response = await httpClient.get<unknown>(`${ADMIN_CONNECTORS_ENDPOINT}/options`);
+  } catch (cause) {
+    throw toApiError(cause, 'connectors');
+  }
+
+  const parsedPayload = listConnectorOptionsResponseSchema.safeParse(response.data);
+  if (!parsedPayload.success) {
+    throw invalidPayloadError('Response contains a malformed connector.');
+  }
+
+  return parsedPayload.data.connectors;
 }
 
 /**

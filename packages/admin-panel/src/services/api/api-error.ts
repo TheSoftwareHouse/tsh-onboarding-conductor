@@ -1,6 +1,9 @@
 import { isAxiosError } from 'axios';
 import { describeRequestFailure } from './describe-request-failure';
 
+/** The engine's 403 code for a valid session whose role lacks the route's permission. */
+export const PERMISSION_MISSING_CODE = 'ADMIN_PERMISSION_MISSING';
+
 export type ApiErrorKind = 'request-failed' | 'invalid-payload';
 
 export interface ApiErrorOptions {

@@ -7,6 +7,8 @@ import {
 const lookups = (overrides: Partial<EndpointGuardLookups> = {}): EndpointGuardLookups => ({
   findUser: jest.fn().mockResolvedValue({ role: 'superadmin', banned: false }),
   countActiveSuperadminsExcept: jest.fn().mockResolvedValue(0),
+  isGrantedMember: jest.fn().mockResolvedValue(false),
+  findCaller: jest.fn().mockResolvedValue({ userId: 'caller', activeOrganizationId: 'org-1' }),
   ...overrides,
 });
 
@@ -78,6 +80,100 @@ describe('findEndpointGuardRefusal', () => {
           lookups({ findUser: jest.fn().mockResolvedValue(user) }),
         ),
       ).resolves.toBeNull();
+    });
+  });
+
+  describe('super admin membership', () => {
+    const granted = (isGrantedMember = jest.fn().mockResolvedValue(true)) =>
+      lookups({ isGrantedMember });
+
+    it('refuses a role change on a granted row', async () => {
+      const sut = granted();
+
+      await expect(
+        findEndpointGuardRefusal(
+          '/organization/update-member-role',
+          { memberId: 'm1', role: 'manager' },
+          sut,
+        ),
+      ).resolves.toBe(EndpointGuardRefusal.SUPERADMIN_MEMBERSHIP);
+      expect(sut.isGrantedMember).toHaveBeenCalledWith({ memberId: 'm1' });
+    });
+
+    it('refuses a removal by member id on a granted row', async () => {
+      const sut = granted();
+
+      await expect(
+        findEndpointGuardRefusal('/organization/remove-member', { memberIdOrEmail: 'm1' }, sut),
+      ).resolves.toBe(EndpointGuardRefusal.SUPERADMIN_MEMBERSHIP);
+      expect(sut.isGrantedMember).toHaveBeenCalledWith({ memberId: 'm1' });
+    });
+
+    it("resolves a removal by email in the named organisation, else the caller's active one", async () => {
+      const sut = granted();
+
+      await findEndpointGuardRefusal(
+        '/organization/remove-member',
+        { memberIdOrEmail: 'a@example.com', organizationId: 'org-9' },
+        sut,
+      );
+      await findEndpointGuardRefusal(
+        '/organization/remove-member',
+        { memberIdOrEmail: 'a@example.com' },
+        sut,
+      );
+
+      expect(sut.isGrantedMember).toHaveBeenNthCalledWith(1, {
+        organizationId: 'org-9',
+        email: 'a@example.com',
+      });
+      expect(sut.isGrantedMember).toHaveBeenNthCalledWith(2, {
+        organizationId: 'org-1',
+        email: 'a@example.com',
+      });
+    });
+
+    it.each([
+      ['an empty', ''],
+      ['a missing', undefined],
+    ])(
+      'falls back to the active organisation for %s organizationId, as better-auth does',
+      async (_label, organizationId) => {
+        const sut = granted();
+
+        await expect(
+          findEndpointGuardRefusal(
+            '/organization/remove-member',
+            { memberIdOrEmail: 'a@example.com', organizationId },
+            sut,
+          ),
+        ).resolves.toBe(EndpointGuardRefusal.SUPERADMIN_MEMBERSHIP);
+        expect(sut.isGrantedMember).toHaveBeenCalledWith({
+          organizationId: 'org-1',
+          email: 'a@example.com',
+        });
+      },
+    );
+
+    it('refuses leaving when the caller holds a granted row', async () => {
+      const sut = granted();
+
+      await expect(
+        findEndpointGuardRefusal('/organization/leave', { organizationId: 'org-1' }, sut),
+      ).resolves.toBe(EndpointGuardRefusal.SUPERADMIN_MEMBERSHIP);
+      expect(sut.isGrantedMember).toHaveBeenCalledWith({
+        organizationId: 'org-1',
+        userId: 'caller',
+      });
+    });
+
+    it.each([
+      ['/organization/update-member-role', { memberId: 'm1', role: 'manager' }],
+      ['/organization/remove-member', { memberIdOrEmail: 'm1' }],
+      ['/organization/remove-member', { memberIdOrEmail: 'a@example.com' }],
+      ['/organization/leave', { organizationId: 'org-1' }],
+    ])('lets %s through on an ordinary member', async (path, body) => {
+      await expect(findEndpointGuardRefusal(path, body, lookups())).resolves.toBeNull();
     });
   });
 });

@@ -17,6 +17,8 @@ export interface DraftCanvasProps {
   onRedo: () => void;
   canUndo: boolean;
   canRedo: boolean;
+  /** True without `workflow:write`: the canvas shows the draft but cannot change it. */
+  readOnly: boolean;
 }
 
 /** The draft's canvas over the editor's text; text that is not a document leaves a prompt to fix it. */
@@ -28,6 +30,7 @@ export function DraftCanvas({
   onRedo,
   canUndo,
   canRedo,
+  readOnly,
 }: DraftCanvasProps): ReactElement {
   const doc = useMemo(() => parseDocument(text), [text]);
 
@@ -38,7 +41,7 @@ export function DraftCanvas({
   return (
     <AuthoredCanvas
       doc={doc}
-      readOnly={false}
+      readOnly={readOnly}
       failure={failure}
       onChange={(next) => onChange(JSON.stringify(next, null, JSON_INDENT))}
       onUndo={onUndo}

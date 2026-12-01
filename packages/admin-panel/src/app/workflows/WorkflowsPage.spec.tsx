@@ -6,8 +6,10 @@ import { createQueryClient } from '@/services/query-client/create-query-client';
 import { NuqsAdapter } from 'nuqs/adapters/react-router/v8';
 import { BrowserRouter } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { EnginePermission } from '@/api/session/session';
 import { ApiError } from '@/services/api/api-error';
 import { WorkflowsPage } from './WorkflowsPage';
+import { WithAccess } from './utils/access-fixture';
 import { WORKFLOWS_PAGE_SIZE } from './utils/filter-admin-workflows';
 import {
   fetchAdminWorkflows,
@@ -99,6 +101,7 @@ function createTestQueryClient(): QueryClient {
 function renderPage(
   queryClient?: QueryClient,
   initialPath = '/workflows',
+  permissions?: EnginePermission[],
 ): ReturnType<typeof render> {
   const client = queryClient ?? createTestQueryClient();
 
@@ -110,7 +113,9 @@ function renderPage(
     <BrowserRouter>
       <NuqsAdapter>
         <QueryClientProvider client={client}>
-          <WorkflowsPage eyebrow="Build" title="Workflows" />
+          <WithAccess permissions={permissions}>
+            <WorkflowsPage eyebrow="Build" title="Workflows" />
+          </WithAccess>
         </QueryClientProvider>
       </NuqsAdapter>
     </BrowserRouter>,
@@ -264,6 +269,15 @@ describe('WorkflowsPage', () => {
     expect(within(results).getByRole('status')).toHaveTextContent('No workflows yet');
     expect(within(results).getByRole('button', { name: 'New draft' })).toBeInTheDocument();
     expect(screen.getAllByRole('columnheader')).toHaveLength(7);
+  });
+
+  it('hides New draft, in the header and the empty state, without workflow:write', async () => {
+    mockedFetchAdminWorkflows.mockResolvedValueOnce(page([]));
+    renderPage(undefined, '/workflows', ['workflow:read', 'workflow:publish']);
+
+    const results = screen.getByRole('region', { name: 'Workflows results' });
+    expect(await within(results).findByText('No workflows yet')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'New draft' })).not.toBeInTheDocument();
   });
 
   it('shows the no-match state, without an action, past the last page', async () => {

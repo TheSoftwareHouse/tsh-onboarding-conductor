@@ -16,6 +16,15 @@ One product version covers the whole monorepo. Every pull request adds its line 
   Migration `0004` creates a `Default organisation` when none exists, or adopts the oldest, and
   assigns every existing row to it. New rows go to the oldest organization; no query filters by
   organization yet. `auth."organization"` gains an unused nullable `"parentId"`.
+- Admin API — A platform super admin is an `admin` member of every organization, kept by the engine when a user becomes or stops being a super admin and at engine start. Their membership cannot be changed or left from the organization (`403 SUPERADMIN_MEMBERSHIP`), and `GET /v1/admin/session` lists `admin` and its permissions for them. A role change whose membership sync fails is undone and answers `500 SUPERADMIN_MEMBERSHIP_SYNC_FAILED`, and an engine start also removes grants left on a user who is no longer a super admin. An organization role must be exactly one of `admin` or `manager`. The audit log gains `auth.superadmin_membership_granted`, `auth.superadmin_membership_revoked` and `auth.user_role_change_reverted`.
+- Audit log — A `403` from better-auth's own endpoints, such as a manager changing a member's role, writes an `auth.permission_missing` row naming the path and the error code.
+- Admin API — Removing a member from an organization also ends that user's sessions and writes `auth.user_sessions_revoked`.
+- Admin API — A user who belongs to no organization, has no pending invitation and is not a super admin can no longer sign in: `403 NO_ORGANIZATION_ACCESS`, "Your account has no access to any organization." Removing a member from their last organization therefore also blocks their sign-in; inviting them again restores it. The admin panel's sign-in page shows the message.
+- Admin panel — The invitation page offers "Continue with Microsoft" beside the password sign-up when Microsoft sign-in is enabled.
+- Admin API — `GET /v1/admin/connectors/options` lists each connector's `id`, `name`, `type` and whether it is configured under `workflow:read`, so organization members see connector identities, never settings, when editing workflows; the editor's connector picker uses it.
+- Admin API — `GET /v1/admin/session` returns the signed-in operator's identity, active organization, role and `resource:action` permissions, from the engine's own role table. Any valid session may call it.
+- Admin panel — Each operator sees only the pages and actions their permissions allow: the sidebar drops sections they cannot open, a forbidden URL shows "No access to …", and write controls they cannot use (workflow edit and publish, export, review, connector and encryption changes, organization invitations and roles) are hidden. The sidebar footer shows the operator's role. A refusal for a missing permission re-reads the operator's access, so a role changed meanwhile shows without a reload. Changing a user's platform role on the Users page also refreshes the Organization page's members, since the engine syncs that role into organization membership, and saving or clearing connector settings also refreshes the workflow editor's connector picker.
+- Audit log — Every invitation, membership change, organization update, platform user change (a single revoked session included), invitee sign-up, password change or reset, two-factor switch and backup-code regeneration made through the sign-in endpoints writes one `auth.*` row naming the operator who made it.
 - Graph workflow editor — The admin panel's draft editor has an Authored graph tab: add steps from a
   palette, wire ports, edit each step's config in a generated form, drag steps (saved as
   `meta.position`) and undo or redo, saving the same document the JSON tab edits. A stored version
@@ -45,13 +54,12 @@ One product version covers the whole monorepo. Every pull request adds its line 
 - **Breaking:** Organizations — No one can create an organization, a superadmin included
   (`POST /v1/auth/organization/create` answers `403`), and no one can delete one
   (`POST /v1/auth/organization/delete` answers `404`). The admin panel's create-organization form is
-  gone. Every start where `AUTH_SUPERADMIN_EMAIL` and `AUTH_SUPERADMIN_PASSWORD` are set makes that
-  superadmin `owner` of the default organization, so they can invite operators. After upgrading,
-  operators who had removed the pair must set both again for one start; otherwise nobody can invite
-  operators. See [ADR 0055](docs/decisions/0055-one-organization-in-the-mvp.md).
+  gone. Every engine start makes each superadmin an `admin` of the default organization, so they can
+  invite operators; `AUTH_SUPERADMIN_EMAIL` and `AUTH_SUPERADMIN_PASSWORD` seed the first one. See [ADR 0055](docs/decisions/0055-one-organization-in-the-mvp.md).
 - **Breaking:** Organization ownership — A direct `INSERT` into `agreements`, `workflows` or
   `onboardings` now needs `organization_id`. Stop every replica of the previous version before
   upgrading: once migration `0004` runs, its inserts fail on the `NOT NULL` constraint.
+- **Breaking:** Admin API — The organization role `owner` is removed and `admin` takes its place. Migration `0005` rewrites every stored `owner` (members and pending invitations) to `admin`; a request that sends `role: "owner"` now gets `400 Role not found: owner`. The organization role `member` is renamed `manager`, so room is left for narrower roles later: migration `0005` rewrites every stored `member` to `manager`, and a request that sends `role: "member"` now gets `400 Role not found: member`. `GET /v1/admin/session` returns `organizationRole: "manager"`. The admin panel labels the roles Admin, Manager, Super admin and User.
 - Admin panel — The Onboardings Workflow and Workflow version filters are pickers fed by the engine's workflow lists instead of text fields; the version is cleared when the workflow changes.
 - Admin panel — Filter selects (Onboardings, Workflows, Logs) use the panel's own `Select` instead of the browser's native select.
 - **Breaking:** Admin authentication — Operators now sign in through better-auth, built into the
@@ -61,7 +69,9 @@ One product version covers the whole monorepo. Every pull request adds its line 
   and a caller that sends only a token gets `401 ADMIN_SESSION_REQUIRED`. Each route also needs a
   permission (`onboarding:read`, `workflow:publish`, `connector:write` and so on) held by the
   operator's role in their active organization, or the platform `superadmin` role; a role without
-  it gets `403 ADMIN_PERMISSION_MISSING`. Two-factor authentication (TOTP) is optional: each
+  it gets `403 ADMIN_PERMISSION_MISSING`. `admin` holds every permission; a `manager` holds
+  `onboarding:{read,review,export}`, `workflow:{read,write,publish}` and `agreement:{read,write}`, and
+  no connector, encryption or audit permission. Two-factor authentication (TOTP) is optional: each
   operator turns it on or off on the panel's new Account page, and an operator who has it is asked
   for a code at sign-in. Accounts are by invitation only, and the first
   superadmin is seeded from `AUTH_SUPERADMIN_EMAIL` and `AUTH_SUPERADMIN_PASSWORD`. A BFF or script

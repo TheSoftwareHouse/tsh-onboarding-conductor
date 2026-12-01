@@ -32,6 +32,8 @@ import { showErrorToast, showSuccessToast } from '@/components/ui/Toast/toast-ma
 import { ADMIN_ROUTES } from '@/constants/routes';
 import { DRAFT_ERROR_MESSAGES } from '../../../constants/draft-messages';
 import { DraftEditor } from './DraftEditor';
+import type { EnginePermission } from '@/api/session/session';
+import { WithAccess } from '../../../utils/access-fixture';
 
 vi.mock('@/api/workflows/workflow-definitions', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/api/workflows/workflow-definitions')>();
@@ -59,12 +61,21 @@ vi.mock('../JsonEditor', () => ({
   JsonEditor: ({
     value,
     onChange,
+    readOnly,
     label,
   }: {
     value: string;
     onChange: (value: string) => void;
+    readOnly?: boolean;
     label: string;
-  }) => <textarea aria-label={label} value={value} onChange={(e) => onChange(e.target.value)} />,
+  }) => (
+    <textarea
+      aria-label={label}
+      value={value}
+      readOnly={readOnly}
+      onChange={(e) => onChange(e.target.value)}
+    />
+  ),
 }));
 
 const mockedFetch = vi.mocked(fetchWorkflowDocument);
@@ -154,7 +165,14 @@ function renderEditor({
   search = '',
   strict = false,
   view = 'json',
-}: { staysMounted?: boolean; search?: string; strict?: boolean; view?: string | null } = {}): void {
+  permissions,
+}: {
+  staysMounted?: boolean;
+  search?: string;
+  strict?: boolean;
+  view?: string | null;
+  permissions?: EnginePermission[];
+} = {}): void {
   const viewParam = view === null || search.includes('view=') ? '' : `&view=${view}`;
   startingUrl = `${STARTING_URL}${search}${viewParam}`;
   window.history.replaceState({}, '', startingUrl);
@@ -193,7 +211,9 @@ function renderEditor({
   render(
     <Root>
       <QueryClientProvider client={client}>
-        <RouterProvider router={router} />
+        <WithAccess permissions={permissions}>
+          <RouterProvider router={router} />
+        </WithAccess>
       </QueryClientProvider>
     </Root>,
   );
@@ -242,6 +262,37 @@ describe('DraftEditor', () => {
 
     expect(screen.queryByText(/Unsaved changes/)).not.toBeInTheDocument();
     expect(screen.getByText(/Editing · draft saved/)).toBeInTheDocument();
+  });
+
+  describe('Permissions', () => {
+    it('keeps only Validate and a read-only editor without workflow:write or workflow:publish', async () => {
+      renderEditor({ permissions: ['workflow:read'] });
+
+      expect((await editorText()).readOnly).toBe(true);
+      expect(screen.getByRole('button', { name: 'Validate' })).toBeInTheDocument();
+      for (const name of ['Discard', 'Save draft', 'Publish', 'Delete draft']) {
+        expect(screen.queryByRole('button', { name: name })).not.toBeInTheDocument();
+      }
+    });
+
+    it('hides Publish without workflow:publish and keeps the write actions', async () => {
+      renderEditor({ permissions: ['workflow:read', 'workflow:write'] });
+
+      expect((await editorText()).readOnly).toBe(false);
+      expect(screen.queryByRole('button', { name: 'Publish' })).not.toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Save draft' })).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Delete draft' })).toBeInTheDocument();
+    });
+
+    it('hides the write actions without workflow:write and keeps Publish', async () => {
+      renderEditor({ permissions: ['workflow:read', 'workflow:publish'] });
+
+      await editorText();
+      expect(screen.getByRole('button', { name: 'Publish' })).toBeInTheDocument();
+      for (const name of ['Discard', 'Save draft', 'Delete draft']) {
+        expect(screen.queryByRole('button', { name: name })).not.toBeInTheDocument();
+      }
+    });
   });
 
   describe('Authored graph tab', () => {

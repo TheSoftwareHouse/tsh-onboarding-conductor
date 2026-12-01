@@ -843,6 +843,109 @@
         ]
       }
     },
+    "/v1/admin/session": {
+      "get": {
+        "description": "The caller's own identity, active organization and the permissions that organization's role holds, so a client can hide what would answer 403. It takes no user id and applies no superadmin rule.",
+        "operationId": "getAdminSession",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "The operator's identity and permissions.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminSessionDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`ADMIN_SESSION_REQUIRED`: There is no valid admin session; sign in again.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ApiError"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "ADMIN_SESSION_REQUIRED"
+                          ]
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`ADMIN_ORIGIN_REFUSED`: A write sent from a page on another origin. The session cookie travels with any same-site request, so the origin is what tells the panel's own write from a forged one.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ApiError"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "ADMIN_ORIGIN_REFUSED"
+                          ]
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`AUTH_UNAVAILABLE`: The auth store could not be reached, so the session was never judged. Retry.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ApiError"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "AUTH_UNAVAILABLE"
+                          ]
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "adminSession": []
+          }
+        ],
+        "summary": "Read the signed-in operator's permissions",
+        "tags": [
+          "Admin: session"
+        ]
+      }
+    },
     "/v1/health/live": {
       "get": {
         "description": "Answers as soon as the process serves HTTP. It does not touch the database, Redis or object storage, so it says the engine is up, not that it is ready.",
@@ -3711,6 +3814,110 @@
           }
         ],
         "summary": "List connector settings",
+        "tags": [
+          "Admin: connectors"
+        ]
+      }
+    },
+    "/v1/admin/connectors/options": {
+      "get": {
+        "description": "The id, name, type and whether it is configured for every configurable connector, so a workflow editor can pick one. Needs `workflow:read`, not `connector:read`: it never returns a setting, a value or who changed it.",
+        "operationId": "listConnectorOptions",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Every configurable connector, identity only.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConnectorOptionsListResponseDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`ADMIN_SESSION_REQUIRED`: There is no valid admin session; sign in again.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ApiError"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "ADMIN_SESSION_REQUIRED"
+                          ]
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`ADMIN_ORIGIN_REFUSED`: A write sent from a page on another origin. The session cookie travels with any same-site request, so the origin is what tells the panel's own write from a forged one.\n\n`ADMIN_PERMISSION_MISSING`: The session is valid but neither the platform role nor the active organization grants the permission this route needs; signing in again cannot fix this.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ApiError"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "ADMIN_ORIGIN_REFUSED",
+                            "ADMIN_PERMISSION_MISSING"
+                          ]
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`AUTH_UNAVAILABLE`: The auth store could not be reached, so the session was never judged. Retry.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ApiError"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "AUTH_UNAVAILABLE"
+                          ]
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "adminSession": []
+          }
+        ],
+        "summary": "List connectors a workflow may bind",
         "tags": [
           "Admin: connectors"
         ]
@@ -6907,6 +7114,10 @@
       "description": "Operator-provided connector settings, including credentials. A secret value never leaves the engine: the read side reports that a secret is set, not what it is. Requires an operator session."
     },
     {
+      "name": "Admin: session",
+      "description": "The signed-in operator's own identity and permissions. Needs a valid operator session and no permission."
+    },
+    {
       "name": "Admin: audit",
       "description": "The paginated audit log with its filters. Requires an operator session."
     },
@@ -7233,6 +7444,72 @@
         "required": [
           "items",
           "meta"
+        ]
+      },
+      "AdminSessionDto": {
+        "type": "object",
+        "properties": {
+          "userId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The signed-in operator. `null` only when `ADMIN_AUTH_ENABLED=false`."
+          },
+          "email": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The operator's email address."
+          },
+          "platformRole": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "example": "superadmin",
+            "description": "The operator's platform role, `superadmin` or `null`."
+          },
+          "organizationId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The session's active organization, or `null` when it has none."
+          },
+          "organizationRole": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "admin",
+              "manager",
+              null
+            ],
+            "description": "The operator's role in the active organization, or `null` without one."
+          },
+          "permissions": {
+            "example": [
+              "workflow:read",
+              "workflow:publish",
+              "member:update"
+            ],
+            "description": "`resource:action` statements the active organization's role holds, engine and organization management alike. Empty without an active organization. No superadmin rule is applied: a superadmin holds only what their own organization role grants; with `ADMIN_AUTH_ENABLED=false` every engine statement is listed.",
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "userId",
+          "email",
+          "platformRole",
+          "organizationId",
+          "organizationRole",
+          "permissions"
         ]
       },
       "HealthResponseDto": {
@@ -8528,6 +8805,52 @@
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/ConnectorSettingsResponseDto"
+            }
+          }
+        },
+        "required": [
+          "connectors"
+        ]
+      },
+      "ConnectorOptionResponseDto": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "The connector's own identifier.",
+            "example": "twilio_sms_otp"
+          },
+          "name": {
+            "type": "string",
+            "example": "Twilio Verify"
+          },
+          "type": {
+            "description": "The capability class, drawn from the same set a workflow's connector `type` is.",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/ConnectorType"
+              }
+            ]
+          },
+          "configured": {
+            "type": "boolean",
+            "description": "True when every required key resolves to a value."
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "type",
+          "configured"
+        ]
+      },
+      "ConnectorOptionsListResponseDto": {
+        "type": "object",
+        "properties": {
+          "connectors": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ConnectorOptionResponseDto"
             }
           }
         },

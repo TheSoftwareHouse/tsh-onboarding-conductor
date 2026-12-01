@@ -2,7 +2,11 @@ import { applyDecorators, SetMetadata, UseGuards } from '@nestjs/common';
 import { ApiCookieAuth } from '@nestjs/swagger';
 import { ApiErrorResponses } from '../openapi/api-error-responses.decorator';
 import { ADMIN_SESSION_AUTH } from '../openapi/openapi.constants';
-import { ADMIN_PERMISSION_METADATA, AdminSessionGuard } from './admin-session.guard';
+import {
+  ADMIN_PERMISSION_METADATA,
+  ADMIN_ANY_ROLE_METADATA,
+  AdminSessionGuard,
+} from './admin-session.guard';
 import type { AdminPermission } from './domain/admin-permissions';
 import { AdminOriginRefusedException } from './errors/admin-origin-refused.exception';
 import { AdminPermissionMissingException } from './errors/admin-permission-missing.exception';
@@ -25,6 +29,20 @@ export function AdminRoute(permission: AdminPermission): MethodDecorator {
       AdminSessionRequiredException,
       AdminOriginRefusedException,
       AdminPermissionMissingException,
+      AuthUnavailableException,
+    ),
+  );
+}
+
+/** Marks a handler that needs only a valid operator session, whatever the operator's role. */
+export function AnyRoleAdminRoute(): MethodDecorator {
+  return applyDecorators(
+    SetMetadata(ADMIN_ANY_ROLE_METADATA, true),
+    UseGuards(AdminSessionGuard),
+    ApiCookieAuth(ADMIN_SESSION_AUTH),
+    ApiErrorResponses(
+      AdminSessionRequiredException,
+      AdminOriginRefusedException,
       AuthUnavailableException,
     ),
   );

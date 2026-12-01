@@ -32,6 +32,9 @@ import { AuthUnavailableException } from './errors/auth-unavailable.exception';
 /** Metadata key `AdminRoute(permission)` writes on a handler and this guard reads. */
 export const ADMIN_PERMISSION_METADATA = 'admin:permission';
 
+/** Metadata key `AnyRoleAdminRoute()` writes: any valid session is granted, whatever its role. */
+export const ADMIN_ANY_ROLE_METADATA = 'admin:any-role';
+
 /** Methods that change nothing, so a forged one can do no harm. */
 const SAFE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
 
@@ -101,7 +104,7 @@ function toOperator(session: AdminSession): AdminOperatorIdentity {
  *    a page on another subdomain of the same site could otherwise post a form that carries it.
  *    A request without `Origin` comes from no browser and passes on to the session check.
  * 3. No valid session: 401 `ADMIN_SESSION_REQUIRED`.
- * 4. A `superadmin` platform role is granted; otherwise the member's role in the active
+ * 4. A route marked `AnyRoleAdminRoute()` grants any valid session. Otherwise a `superadmin` platform role is granted; otherwise the member's role in the active
  *    organization must hold the route's permission, else 403 `ADMIN_PERMISSION_MISSING`
  *    (also when there is no active organization, or the route declares no permission).
  * 5. The auth store unreachable at any step: 503 `AUTH_UNAVAILABLE`.
@@ -169,8 +172,12 @@ export class AdminSessionGuard implements CanActivate, OnModuleDestroy {
       context.getHandler(),
     );
 
+    const anyRole =
+      this.reflector.get<boolean | undefined>(ADMIN_ANY_ROLE_METADATA, context.getHandler()) ===
+      true;
+
     try {
-      return await this.decide(request, endpoint, this.verifier, permission);
+      return await this.decide(request, endpoint, this.verifier, permission, anyRole);
     } catch (error) {
       if (!(error instanceof AdminSessionVerifierUnavailableError)) {
         throw error;
@@ -194,6 +201,7 @@ export class AdminSessionGuard implements CanActivate, OnModuleDestroy {
     endpoint: AdminAccessEndpoint,
     verifier: AdminSessionVerifierPort,
     permission: AdminPermission | undefined,
+    anyRole: boolean,
   ): Promise<boolean> {
     const session = await verifier.resolve(request.headers);
 
@@ -215,6 +223,7 @@ export class AdminSessionGuard implements CanActivate, OnModuleDestroy {
     const operator = toOperator(session);
 
     const permitted =
+      anyRole ||
       hasSuperadminRole(session.platformRole) ||
       (session.activeOrganizationId !== null &&
         permission !== undefined &&

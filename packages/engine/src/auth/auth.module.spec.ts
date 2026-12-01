@@ -1,18 +1,18 @@
 import 'reflect-metadata';
 import { Global, Module } from '@nestjs/common';
-import { ConfigModule } from '@nestjs/config';
+import { ConfigModule, ConfigService } from '@nestjs/config';
 import { Test } from '@nestjs/testing';
 import { Pool } from 'pg';
 import { getRepositoryToken } from '@nestjs/typeorm';
 import { DataSource } from 'typeorm';
 import { AuditModule } from '../audit/audit.module';
 import { AuditLogEntity } from '../audit/entity/audit-log.entity';
-import { OrganizationEntity } from '../organizations/entity/organization.entity';
 import { ADMIN_SESSION_VERIFIER } from './admin-session-verifier.port';
 import { AuthModule } from './auth.module';
 import { BetterAuthSessionVerifier } from './better-auth/better-auth-session.verifier';
 import { BetterAuthMiddleware } from './better-auth/better-auth.middleware';
 import { BETTER_AUTH, BETTER_AUTH_POOL } from './better-auth/better-auth.tokens';
+import { InFlightWork } from './better-auth/in-flight-work';
 
 /** What `ADMIN_AUTH_ENABLED=true` additionally requires; `new Pool` and the instance connect lazily. */
 const BETTER_AUTH_CONFIG = {
@@ -47,8 +47,6 @@ describe('AuthModule session verifier wiring', () => {
       ],
     })
       .overrideProvider(getRepositoryToken(AuditLogEntity))
-      .useValue({})
-      .overrideProvider(getRepositoryToken(OrganizationEntity))
       .useValue({})
       .compile();
   }
@@ -104,5 +102,39 @@ describe('AuthModule session verifier wiring', () => {
 
       await moduleRef.close();
     });
+  });
+});
+
+describe('AuthModule shutdown', () => {
+  it('lets in-flight audit work finish before it ends the auth pool', async () => {
+    const order: string[] = [];
+    let finishAudit!: () => void;
+    const inFlight = new InFlightWork();
+    inFlight.track(
+      new Promise<void>((resolve) => {
+        finishAudit = () => {
+          order.push('audit written');
+          resolve();
+        };
+      }),
+    );
+    const pool = {
+      end: jest.fn(async () => {
+        order.push('pool ended');
+      }),
+    };
+    const destroying = new AuthModule(
+      new ConfigService({}),
+      pool as never,
+      inFlight,
+    ).onModuleDestroy();
+
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(pool.end).not.toHaveBeenCalled();
+
+    finishAudit();
+    await destroying;
+
+    expect(order).toEqual(['audit written', 'pool ended']);
   });
 });

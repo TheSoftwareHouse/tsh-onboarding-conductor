@@ -9,6 +9,8 @@ import {
   deleteWorkflowConnectorSelection,
   putWorkflowConnectorSelection,
 } from '@/api/workflows/workflow-connector-selection';
+import type { EnginePermission } from '@/api/session/session';
+import { WithAccess, WORKFLOW_WRITE_PERMISSIONS } from '../../../utils/access-fixture';
 import { ApiError } from '@/services/api/api-error';
 import type { WorkflowStepConnectorWithFallbacks } from '@/api/workflows/workflow-definitions';
 import { showErrorToast, showSuccessToast } from '@/components/ui/Toast/toast-manager';
@@ -60,18 +62,21 @@ function connector(
 function renderConnectors(
   connectors: WorkflowStepConnectorWithFallbacks[],
   readOnly = false,
+  permissions?: EnginePermission[],
 ): ReactElement {
   const view = (
     <QueryClientProvider client={new QueryClient()}>
-      <MemoryRouter>
-        <StepConnectors
-          workflowId="kyc"
-          stepName="verify"
-          version={2}
-          connectors={connectors}
-          readOnly={readOnly}
-        />
-      </MemoryRouter>
+      <WithAccess permissions={permissions}>
+        <MemoryRouter>
+          <StepConnectors
+            workflowId="kyc"
+            stepName="verify"
+            version={2}
+            connectors={connectors}
+            readOnly={readOnly}
+          />
+        </MemoryRouter>
+      </WithAccess>
     </QueryClientProvider>
   );
   render(view);
@@ -103,8 +108,19 @@ describe('StepConnectors', () => {
     expect(screen.getByText('sumsub_kyc')).toBeInTheDocument();
   });
 
+  it('hides the connector choice without workflow:write', () => {
+    renderConnectors([connector({ selected: true })], false, ['workflow:read']);
+
+    expect(screen.queryByRole('combobox')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Save for|Restore/ })).not.toBeInTheDocument();
+    expect(screen.getByText('sumsub_kyc')).toBeInTheDocument();
+  });
+
   it('lists the selectable adapters, marks the authored one and shows the helper text', () => {
-    renderConnectors([connector({ id: 'veriff_kyc', selected: true })]);
+    renderConnectors([connector({ id: 'veriff_kyc', selected: true })], false, [
+      ...WORKFLOW_WRITE_PERMISSIONS,
+      'connector:read',
+    ]);
 
     const select = screen.getByRole('combobox', { name: 'Connector for verify' });
     expect(select).toHaveValue('veriff_kyc');
@@ -116,6 +132,12 @@ describe('StepConnectors', () => {
     expect(
       screen.getByRole('link', { name: '→ Global settings for veriff_kyc' }),
     ).toBeInTheDocument();
+  });
+
+  it('hides the global settings link without connector:read', () => {
+    renderConnectors([connector()], false, ['workflow:read']);
+
+    expect(screen.queryByRole('link', { name: /Global settings/ })).not.toBeInTheDocument();
   });
 
   it('saves nothing when the select changes, and enables Save only for another id', async () => {
@@ -133,14 +155,16 @@ describe('StepConnectors', () => {
     const user = userEvent.setup();
     const renderStep = (stepName: string): ReactElement => (
       <QueryClientProvider client={new QueryClient()}>
-        <MemoryRouter>
-          <StepConnectors
-            workflowId="kyc"
-            stepName={stepName}
-            version={2}
-            connectors={[connector()]}
-          />
-        </MemoryRouter>
+        <WithAccess>
+          <MemoryRouter>
+            <StepConnectors
+              workflowId="kyc"
+              stepName={stepName}
+              version={2}
+              connectors={[connector()]}
+            />
+          </MemoryRouter>
+        </WithAccess>
       </QueryClientProvider>
     );
     const { rerender } = render(renderStep('send_code'));

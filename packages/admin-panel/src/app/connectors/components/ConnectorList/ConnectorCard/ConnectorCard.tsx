@@ -4,8 +4,10 @@ import { readConnectorSettingsIssues, type Connector } from '@/api/connectors/co
 import { Button } from '@/components/ui/Button/Button';
 import { Chip, type ChipTone } from '@/components/ui/Chip/Chip';
 import { Info } from '@/components/ui/icons';
+import { PermissionGate } from '@/components/ui/PermissionGate/PermissionGate';
 import { Typography } from '@/components/ui/Typography/Typography';
 import { formatDateTime, formatNullableText } from '@/lib/format-date-time';
+import { useAccess } from '@/lib/use-access';
 import type { ConnectorWriteOutcome } from '../../../hooks/useConnectors';
 import {
   buildConnectorSettingsChanges,
@@ -44,6 +46,7 @@ export function ConnectorCard({ connector, onSave, onClear }: ConnectorCardProps
   const [clearing, setClearing] = useState(false);
   const idPrefix = `connector-${connector.id}`;
   const hasSettings = connector.settings.length > 0;
+  const canWrite = useAccess().can('connector:write');
 
   const { control, handleSubmit, reset, setError, clearErrors, formState } =
     useForm<ConnectorSettingsFormValues>({
@@ -168,35 +171,37 @@ export function ConnectorCard({ connector, onSave, onClear }: ConnectorCardProps
                 idPrefix={idPrefix}
                 setting={setting}
                 control={control}
-                disabled={pending}
+                disabled={pending || !canWrite}
               />
             ))}
           </div>
-          <footer className="flex items-center gap-3 border-t border-border-hair px-6 py-5">
-            <Button type="submit" variant="primary" size="lg" disabled={!canSubmit || pending}>
-              Save
-            </Button>
-            <div className="ml-auto flex items-center gap-3">
-              {confirmingClear && (
-                <Typography variant="body-sm" as="span">
-                  Clear this connector&apos;s settings?
-                </Typography>
-              )}
-              {confirmingClear && (
-                <Button
-                  variant="quiet"
-                  size="lg"
-                  disabled={pending}
-                  onClick={() => setConfirmingClear(false)}
-                >
-                  Cancel
-                </Button>
-              )}
-              <Button variant="danger" size="lg" disabled={pending} onClick={handleClearClick}>
-                {confirmingClear ? 'Confirm clear' : 'Clear settings'}
+          <PermissionGate requires="connector:write" fallback="hidden">
+            <footer className="flex items-center gap-3 border-t border-border-hair px-6 py-5">
+              <Button type="submit" variant="primary" size="lg" disabled={!canSubmit || pending}>
+                Save
               </Button>
-            </div>
-          </footer>
+              <div className="ml-auto flex items-center gap-3">
+                {confirmingClear && (
+                  <Typography variant="body-sm" as="span">
+                    Clear this connector&apos;s settings?
+                  </Typography>
+                )}
+                {confirmingClear && (
+                  <Button
+                    variant="quiet"
+                    size="lg"
+                    disabled={pending}
+                    onClick={() => setConfirmingClear(false)}
+                  >
+                    Cancel
+                  </Button>
+                )}
+                <Button variant="danger" size="lg" disabled={pending} onClick={handleClearClick}>
+                  {confirmingClear ? 'Confirm clear' : 'Clear settings'}
+                </Button>
+              </div>
+            </footer>
+          </PermissionGate>
         </>
       ) : (
         <div className="flex items-center gap-3 px-6 py-5">

@@ -2,6 +2,8 @@ import '@testing-library/jest-dom/vitest';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { QueryClientProvider, type QueryClient } from '@tanstack/react-query';
+import type { EnginePermission } from '@/api/session/session';
+import { WORKFLOW_WRITE_PERMISSIONS, WithAccess } from '../utils/access-fixture';
 import { ApiError } from '@/services/api/api-error';
 import { createQueryClient } from '@/services/query-client/create-query-client';
 import { NuqsAdapter } from 'nuqs/adapters/react-router/v8';
@@ -151,7 +153,11 @@ function versions(...entries: Array<[number, WorkflowVersion['status']]>): Workf
 
 let router: DataRouter | null = null;
 
-function renderPage(search = '', client: QueryClient = createQueryClient()): void {
+function renderPage(
+  search = '',
+  client: QueryClient = createQueryClient(),
+  permissions?: EnginePermission[],
+): void {
   window.history.replaceState({}, '', `${ADMIN_ROUTES.workflows.details(WORKFLOW_ID)}${search}`);
 
   router = createBrowserRouter([
@@ -166,7 +172,9 @@ function renderPage(search = '', client: QueryClient = createQueryClient()): voi
   ]);
   render(
     <QueryClientProvider client={client}>
-      <RouterProvider router={router} />
+      <WithAccess permissions={permissions}>
+        <RouterProvider router={router} />
+      </WithAccess>
     </QueryClientProvider>,
   );
 }
@@ -460,7 +468,10 @@ describe('WorkflowDetailsPage', () => {
 
   it('shows a connector step with its mapping and no config', async () => {
     mockedFetchVersions.mockResolvedValue(versions([2, 'published']));
-    renderPage('?step=verify');
+    renderPage('?step=verify', createQueryClient(), [
+      ...WORKFLOW_WRITE_PERMISSIONS,
+      'connector:read',
+    ]);
 
     await findInspectorHeading('verify');
     const inspector = within(screen.getByRole('complementary'));
@@ -763,6 +774,14 @@ describe('WorkflowDetailsPage', () => {
       renderPage('?version=2');
 
       expect(await screen.findByRole('button', { name: 'New draft' })).toBeInTheDocument();
+    });
+
+    it('is hidden on a published version without workflow:write', async () => {
+      mockedFetchVersions.mockResolvedValue(versions([2, 'published'], [1, 'retired']));
+      renderPage('?version=2', undefined, ['workflow:read', 'workflow:publish']);
+
+      await screen.findByRole('heading', { level: 1 });
+      expect(screen.queryByRole('button', { name: 'New draft' })).not.toBeInTheDocument();
     });
 
     it('is shown on a retired version', async () => {

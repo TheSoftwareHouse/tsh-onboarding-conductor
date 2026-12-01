@@ -8,7 +8,9 @@ import { LoadFailure } from '@/components/ui/LoadFailure/LoadFailure';
 import { Button } from '@/components/ui/Button/Button';
 import { ErrorState } from '@/components/ui/ErrorState/ErrorState';
 import { Loader } from '@/components/ui/Loader/Loader';
+import { PermissionGate } from '@/components/ui/PermissionGate/PermissionGate';
 import { formatDateTime } from '@/lib/format-date-time';
+import { useAccess } from '@/lib/use-access';
 import { useEditHistory } from '../../hooks/useEditHistory';
 import { useDeleteDraft } from '../../hooks/useDeleteDraft';
 import { usePublishDraft } from '../../hooks/usePublishDraft';
@@ -51,6 +53,7 @@ export function DraftEditor({ workflowId, version, renderHeader }: DraftEditorPr
     isError,
     refetch,
   } = useQuery(workflowQueries.document(workflowId, version));
+  const canWrite = useAccess().can('workflow:write');
   const [isPublishModalOpen, setIsPublishModalOpen] = useState(false);
   const { data: pinnedDefinition } = useQuery({
     ...workflowQueries.detail(workflowId, version),
@@ -236,19 +239,27 @@ export function DraftEditor({ workflowId, version, renderHeader }: DraftEditorPr
 
   const actions = (
     <>
-      <Button variant="quiet" disabled={!dirty || busy} onClick={handleDiscard}>
-        Discard
-      </Button>
+      <PermissionGate requires="workflow:write" fallback="hidden">
+        <Button variant="quiet" disabled={!dirty || busy} onClick={handleDiscard}>
+          Discard
+        </Button>
+      </PermissionGate>
       <Button variant="outline" disabled={busy} onClick={() => compileText()}>
         {validateMutation.isPending ? 'Validating…' : 'Validate'}
       </Button>
-      <Button variant="outline" disabled={!dirty || busy} onClick={handleSave}>
-        {saveMutation.isPending ? 'Saving…' : 'Save draft'}
-      </Button>
-      <Button variant="primary" disabled={busy || dirty} onClick={handlePublish}>
-        Publish
-      </Button>
-      <DeleteDraftAction disabled={busy} onConfirm={() => deleteMutation.mutate()} />
+      <PermissionGate requires="workflow:write" fallback="hidden">
+        <Button variant="outline" disabled={!dirty || busy} onClick={handleSave}>
+          {saveMutation.isPending ? 'Saving…' : 'Save draft'}
+        </Button>
+      </PermissionGate>
+      <PermissionGate requires="workflow:publish" fallback="hidden">
+        <Button variant="primary" disabled={busy || dirty} onClick={handlePublish}>
+          Publish
+        </Button>
+      </PermissionGate>
+      <PermissionGate requires="workflow:write" fallback="hidden">
+        <DeleteDraftAction disabled={busy} onConfirm={() => deleteMutation.mutate()} />
+      </PermissionGate>
     </>
   );
 
@@ -277,9 +288,17 @@ export function DraftEditor({ workflowId, version, renderHeader }: DraftEditorPr
             onRedo={handleRedo}
             canUndo={editHistory.canUndo}
             canRedo={editHistory.canRedo}
+            readOnly={!canWrite}
           />
         }
-        json={<JsonEditor value={text} onChange={handleChange} label="Workflow document (JSON)" />}
+        json={
+          <JsonEditor
+            value={text}
+            onChange={handleChange}
+            readOnly={!canWrite}
+            label="Workflow document (JSON)"
+          />
+        }
         graph={
           <DraftGraph
             workflowId={workflowId}

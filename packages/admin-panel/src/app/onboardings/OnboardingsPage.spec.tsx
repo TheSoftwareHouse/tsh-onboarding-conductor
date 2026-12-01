@@ -7,6 +7,7 @@ import { StrictMode } from 'react';
 import { BrowserRouter } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { DEFAULT_PAGE_SIZE } from '@/lib/pagination';
+import { AccessContext, type Access } from '@/lib/use-access';
 import { OnboardingsPage } from './OnboardingsPage';
 import { PENDING_CONNECTOR_ERROR_MESSAGE } from './utils/filter-admin-onboardings';
 import { ApiError } from '@/services/api/api-error';
@@ -221,9 +222,24 @@ function createTestQueryClient(): QueryClient {
   });
 }
 
+/** An access holding exactly `permissions`, for specs; everything by default. */
+function accessWith(permissions?: string[]): Access {
+  const allowed = (permission: string): boolean =>
+    permissions === undefined || permissions.includes(permission);
+
+  return {
+    can: allowed,
+    canInOrganization: allowed,
+    isSuperadmin: false,
+    organizationRole: null,
+    platformRole: null,
+  };
+}
+
 function renderPage(
   queryClient?: QueryClient,
   initialPath = '/onboardings',
+  permissions?: string[],
 ): ReturnType<typeof render> {
   const client = queryClient ?? createTestQueryClient();
 
@@ -235,13 +251,15 @@ function renderPage(
   // Rows link to the details page, and the committed criteria live in the URL, so the page needs
   // a router context.
   return render(
-    <BrowserRouter>
-      <NuqsAdapter>
-        <QueryClientProvider client={client}>
-          <OnboardingsPage eyebrow="Monitor" title="Onboardings" />
-        </QueryClientProvider>
-      </NuqsAdapter>
-    </BrowserRouter>,
+    <AccessContext.Provider value={accessWith(permissions)}>
+      <BrowserRouter>
+        <NuqsAdapter>
+          <QueryClientProvider client={client}>
+            <OnboardingsPage eyebrow="Monitor" title="Onboardings" />
+          </QueryClientProvider>
+        </NuqsAdapter>
+      </BrowserRouter>
+    </AccessContext.Provider>,
   );
 }
 
@@ -296,13 +314,15 @@ describe('OnboardingsPage', () => {
 
     render(
       <StrictMode>
-        <BrowserRouter>
-          <NuqsAdapter>
-            <QueryClientProvider client={createTestQueryClient()}>
-              <OnboardingsPage eyebrow="Monitor" title="Onboardings" />
-            </QueryClientProvider>
-          </NuqsAdapter>
-        </BrowserRouter>
+        <AccessContext.Provider value={accessWith()}>
+          <BrowserRouter>
+            <NuqsAdapter>
+              <QueryClientProvider client={createTestQueryClient()}>
+                <OnboardingsPage eyebrow="Monitor" title="Onboardings" />
+              </QueryClientProvider>
+            </NuqsAdapter>
+          </BrowserRouter>
+        </AccessContext.Provider>
       </StrictMode>,
     );
 
@@ -1064,6 +1084,20 @@ describe('OnboardingsPage', () => {
       renderPage();
 
       expect(screen.queryByRole('button', { name: /^Export/ })).not.toBeInTheDocument();
+    });
+
+    it('is hidden without onboarding:export, and shown with it', async () => {
+      mockedFetchAdminOnboardings.mockResolvedValueOnce(page([RECORD_ONE], { total: 41 }));
+      renderPage(undefined, '/onboardings', ['onboarding:read']);
+
+      await screen.findByRole('table');
+      expect(screen.queryByRole('button', { name: /^Export/ })).not.toBeInTheDocument();
+
+      cleanup();
+      mockedFetchAdminOnboardings.mockResolvedValueOnce(page([RECORD_ONE], { total: 41 }));
+      renderPage(undefined, '/onboardings', ['onboarding:read', 'onboarding:export']);
+
+      expect(await screen.findByRole('button', { name: 'Export 41 as CSV' })).toBeInTheDocument();
     });
 
     it('names the row count the list reports for the committed criteria', async () => {

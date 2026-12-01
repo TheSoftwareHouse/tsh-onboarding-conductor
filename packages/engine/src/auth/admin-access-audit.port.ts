@@ -45,7 +45,8 @@ export type AdminAccessAuditEvent =
       outcome: 'permission_missing';
       endpoint: AdminAccessEndpoint;
       operator: AdminOperatorIdentity;
-      requiredPermission: AdminPermission | undefined;
+      /** A `resource:action`, or the better-auth error code when better-auth's own endpoint refused. */
+      requiredPermission: AdminPermission | string | undefined;
     }
   | {
       outcome: 'verification_unavailable';

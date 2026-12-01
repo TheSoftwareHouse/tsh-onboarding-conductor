@@ -12,6 +12,7 @@ import {
   patchConnectorSettings,
   type Connector,
 } from '@/api/connectors/connectors';
+import { AccessContext, type Access } from '@/lib/use-access';
 import { ApiError } from '@/services/api/api-error';
 import { Toaster } from '@/components/ui/Toast/Toaster';
 import { ConnectorsPage } from './ConnectorsPage';
@@ -69,7 +70,9 @@ function renderPage(initialPath = '/connectors'): ReturnType<typeof render> {
       <NuqsAdapter>
         <QueryClientProvider client={client}>
           <Toaster>
-            <ConnectorsPage eyebrow="Build" title="Connectors" />
+            <AccessContext.Provider value={ALL_ACCESS}>
+              <ConnectorsPage eyebrow="Build" title="Connectors" />
+            </AccessContext.Provider>
           </Toaster>
         </QueryClientProvider>
       </NuqsAdapter>
@@ -102,6 +105,14 @@ async function renderReady(connectors: Connector[], initialPath?: string): Promi
   });
   await screen.findByRole('status');
 }
+
+const ALL_ACCESS: Access = {
+  can: () => true,
+  canInOrganization: () => true,
+  isSuperadmin: false,
+  organizationRole: 'admin',
+  platformRole: null,
+};
 
 beforeEach(() => {
   mockedFetchConnectors.mockReset();

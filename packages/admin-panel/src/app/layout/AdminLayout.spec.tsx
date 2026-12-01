@@ -3,6 +3,8 @@ import { cleanup, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { Link, MemoryRouter, Route, Routes } from 'react-router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { ENGINE_PERMISSIONS } from '@/api/session/session';
+import { AccessProvider } from '../providers/AuthProvider/AccessProvider/AccessProvider';
 import { AdminLayout } from './AdminLayout';
 import { ADMIN_SECTIONS } from '../navigation';
 
@@ -13,13 +15,31 @@ const { mockedSession } = vi.hoisted(() => ({
 vi.mock('@/services/auth/auth-client', () => ({
   authClient: { useSession: () => ({ data: { user: { role: mockedSession.role } } }) },
 }));
+vi.mock('@/services/auth/auth-config', () => ({ isAuthEnabled: () => true }));
 vi.mock('./SessionBar/SessionBar', () => ({ SessionBar: () => null }));
+
+function LayoutWithAccess() {
+  return (
+    <AccessProvider
+      access={{
+        userId: 'user-1',
+        email: 'anna@tsh.io',
+        platformRole: null,
+        organizationId: 'org-1',
+        organizationRole: 'admin',
+        permissions: [...ENGINE_PERMISSIONS],
+      }}
+    >
+      <AdminLayout />
+    </AccessProvider>
+  );
+}
 
 function renderLayout(initialPath: string): void {
   render(
     <MemoryRouter initialEntries={[initialPath]}>
       <Routes>
-        <Route element={<AdminLayout />}>
+        <Route element={<LayoutWithAccess />}>
           {ADMIN_SECTIONS.map((section) => (
             <Route
               key={section.path}
@@ -61,7 +81,7 @@ describe('AdminLayout', () => {
 
     for (const section of ADMIN_SECTIONS) {
       const link = within(sidebar).queryByRole('link', { name: section.label });
-      if (section.superadminOnly) {
+      if (section.requires === 'superadmin') {
         expect(link).not.toBeInTheDocument();
       } else {
         expect(link).toBeInTheDocument();
@@ -120,7 +140,7 @@ describe('AdminLayout', () => {
     render(
       <MemoryRouter initialEntries={['/onboardings?status=approved']}>
         <Routes>
-          <Route element={<AdminLayout />}>
+          <Route element={<LayoutWithAccess />}>
             <Route
               path={ADMIN_SECTIONS[0].path}
               element={<Link to="/onboardings/some-id?status=approved&tab=scores">Detail</Link>}

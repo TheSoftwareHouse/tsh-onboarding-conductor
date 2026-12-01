@@ -3,11 +3,28 @@ import { cleanup, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Connector, ConnectorSettingsIssue } from '@/api/connectors/connectors';
+import { AccessContext, type Access } from '@/lib/use-access';
 import { ApiError } from '@/services/api/api-error';
 import { ConnectorCard, type ConnectorCardProps } from './ConnectorCard';
 
+const ALL_ACCESS: Access = {
+  can: () => true,
+  canInOrganization: () => true,
+  isSuperadmin: false,
+  organizationRole: 'admin',
+  platformRole: null,
+};
+
+const READ_ONLY_ACCESS: Access = {
+  ...ALL_ACCESS,
+  can: (permission) => permission.endsWith(':read'),
+};
+
+let access: Access = ALL_ACCESS;
+
 afterEach(() => {
   cleanup();
+  access = ALL_ACCESS;
 });
 
 function createConnector(overrides: Partial<Connector> = {}): Connector {
@@ -31,13 +48,39 @@ function renderCard(
   const onClear = vi.fn().mockResolvedValue({ ok: true });
 
   const utils = render(
-    <ConnectorCard connector={connector} onSave={onSave} onClear={onClear} {...overrides} />,
+    <AccessContext.Provider value={access}>
+      <ConnectorCard connector={connector} onSave={onSave} onClear={onClear} {...overrides} />
+    </AccessContext.Provider>,
   );
 
   return { ...utils, onSave, onClear };
 }
 
 describe('ConnectorCard', () => {
+  it('hides Save and Clear settings and locks the fields without connector:write', () => {
+    access = READ_ONLY_ACCESS;
+    renderCard(
+      createConnector({
+        settings: [{ key: 'host', secret: false, required: false, source: 'unset' }],
+      }),
+    );
+
+    expect(screen.queryByRole('button', { name: 'Save' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Clear settings' })).not.toBeInTheDocument();
+    expect(screen.getByLabelText(/host/)).toBeDisabled();
+  });
+
+  it('shows Save and Clear settings with connector:write', () => {
+    renderCard(
+      createConnector({
+        settings: [{ key: 'host', secret: false, required: false, source: 'unset' }],
+      }),
+    );
+
+    expect(screen.getByRole('button', { name: 'Save' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Clear settings' })).toBeInTheDocument();
+  });
+
   it('shows the id alongside the type when the id and name differ', () => {
     renderCard(createConnector({ id: 'smtp', name: 'Outbound SMTP', type: 'email_delivery' }));
     expect(screen.getByText('smtp · type email_delivery')).toBeInTheDocument();

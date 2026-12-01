@@ -2,6 +2,7 @@ import type { ReactElement } from 'react';
 import type { AdminPageProps } from '@/lib/admin-page';
 import { LoadFailure } from '@/components/ui/LoadFailure/LoadFailure';
 import { Loader } from '@/components/ui/Loader/Loader';
+import { PermissionGate } from '@/components/ui/PermissionGate/PermissionGate';
 import { PageHeader } from '@/components/ui/PageHeader/PageHeader';
 import { StatusRegion } from '@/components/ui/StatusRegion/StatusRegion';
 import {
@@ -127,44 +128,48 @@ export function EncryptionPage({ eyebrow, title }: AdminPageProps): ReactElement
         {ready && (
           <>
             <EncryptionStatus state={state} />
-            <div className="flex flex-wrap items-center gap-3">
-              <EncryptionToggleAction
-                enabled={state.enabled}
-                disabled={!state.keyConfigured || writePending}
-                pending={pendingAction === 'toggle'}
-                onToggle={(enabled) => {
-                  void handleToggle(enabled);
-                }}
-              />
-              {state.enabled && (
-                <AddEncryptionKeyAction
+            <PermissionGate requires="encryption:write" fallback="hidden">
+              <div className="flex flex-wrap items-center gap-3">
+                <EncryptionToggleAction
+                  enabled={state.enabled}
                   disabled={!state.keyConfigured || writePending}
-                  pending={pendingAction === 'add-key'}
-                  onAdd={() => {
-                    void handleAddKey();
+                  pending={pendingAction === 'toggle'}
+                  onToggle={(enabled) => {
+                    void handleToggle(enabled);
                   }}
                 />
-              )}
-              {state.enabled && (
-                <ReencryptAction
-                  active={state.reencrypting}
-                  disabled={!state.keyConfigured || writePending}
-                  pending={pendingAction === 'reencrypt'}
-                  onRequest={() => {
-                    void handleReencrypt();
-                  }}
-                />
-              )}
-            </div>
+                {state.enabled && (
+                  <AddEncryptionKeyAction
+                    disabled={!state.keyConfigured || writePending}
+                    pending={pendingAction === 'add-key'}
+                    onAdd={() => {
+                      void handleAddKey();
+                    }}
+                  />
+                )}
+                {state.enabled && (
+                  <ReencryptAction
+                    active={state.reencrypting}
+                    disabled={!state.keyConfigured || writePending}
+                    pending={pendingAction === 'reencrypt'}
+                    onRequest={() => {
+                      void handleReencrypt();
+                    }}
+                  />
+                )}
+              </div>
+            </PermissionGate>
             {state.enabled && (
-              <RotationScheduleAction
-                rotation={state.rotation}
-                disabled={!state.keyConfigured || writePending}
-                pending={pendingAction === 'rotation'}
-                onChange={(interval) => {
-                  void handleRotationChange(interval);
-                }}
-              />
+              <PermissionGate requires="encryption:write" fallback="hidden">
+                <RotationScheduleAction
+                  rotation={state.rotation}
+                  disabled={!state.keyConfigured || writePending}
+                  pending={pendingAction === 'rotation'}
+                  onChange={(interval) => {
+                    void handleRotationChange(interval);
+                  }}
+                />
+              </PermissionGate>
             )}
             <SweepProgress enabled={state.enabled} progress={state.progress} />
             <EncryptionKeyList keys={state.keys} />

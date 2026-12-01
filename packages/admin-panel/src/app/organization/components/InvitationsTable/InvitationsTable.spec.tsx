@@ -4,6 +4,8 @@ import { cleanup, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cancelInvitation, type OrganizationInvitation } from '@/api/organization/organization';
+import type { OrganizationPermission } from '@/api/session/session';
+import { AccessContext, type Access } from '@/lib/use-access';
 import { createQueryClient } from '@/services/query-client/create-query-client';
 import { InvitationsTable } from './InvitationsTable';
 
@@ -23,15 +25,27 @@ vi.mock('@/components/ui/Toast/toast-manager', () => ({
 }));
 
 const INVITATIONS = [
-  { id: 'inv-1', email: 'new@tsh.io', role: 'member', expiresAt: '2030-01-01T00:00:00.000Z' },
+  { id: 'inv-1', email: 'new@tsh.io', role: 'manager', expiresAt: '2030-01-01T00:00:00.000Z' },
 ] as unknown as OrganizationInvitation[];
 
-function renderTable(invitations: readonly OrganizationInvitation[] = INVITATIONS) {
+function renderTable(access: Access = accessWith('invitation:cancel')) {
   return render(
-    <QueryClientProvider client={createQueryClient()}>
-      <InvitationsTable invitations={invitations} />
-    </QueryClientProvider>,
+    <AccessContext.Provider value={access}>
+      <QueryClientProvider client={createQueryClient()}>
+        <InvitationsTable invitations={INVITATIONS} />
+      </QueryClientProvider>
+    </AccessContext.Provider>,
   );
+}
+
+function accessWith(...held: OrganizationPermission[]): Access {
+  return {
+    can: () => false,
+    canInOrganization: (permission) => held.includes(permission),
+    isSuperadmin: false,
+    organizationRole: 'manager',
+    platformRole: null,
+  };
 }
 
 beforeEach(() => {
@@ -48,7 +62,7 @@ describe('InvitationsTable', () => {
     renderTable();
 
     expect(screen.getByText('new@tsh.io')).toBeInTheDocument();
-    expect(screen.getByText('member')).toBeInTheDocument();
+    expect(screen.getByText('Manager')).toBeInTheDocument();
   });
 
   it('cancels an invitation and reports it', async () => {
@@ -71,5 +85,13 @@ describe('InvitationsTable', () => {
     await waitFor(() =>
       expect(mockedErrorToast).toHaveBeenCalledWith('Invitation not cancelled', 'Not allowed'),
     );
+  });
+
+  it('hides cancel without invitation:cancel', () => {
+    renderTable(accessWith());
+
+    expect(screen.getByText('new@tsh.io')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /^Cancel invitation/ })).not.toBeInTheDocument();
+    expect(screen.queryByText('Actions')).not.toBeInTheDocument();
   });
 });

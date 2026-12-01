@@ -18,7 +18,7 @@ function operatorMetadata(
 ): AdminAccessAuditMetadata {
   return {
     method,
-    email: operator.email,
+    email: operator.email === '' ? null : operator.email,
     platformRole: operator.platformRole,
     organizationId: operator.organizationId,
   };
@@ -72,7 +72,10 @@ export function toAdminAccessAuditInput(event: AdminAccessAuditEvent): AdminAcce
           ...operatorMetadata(event.endpoint.method, event.operator),
           ...(event.requiredPermission
             ? {
-                requiredPermission: `${event.requiredPermission.resource}:${event.requiredPermission.action}`,
+                requiredPermission:
+                  typeof event.requiredPermission === 'string'
+                    ? event.requiredPermission
+                    : `${event.requiredPermission.resource}:${event.requiredPermission.action}`,
               }
             : {}),
         },

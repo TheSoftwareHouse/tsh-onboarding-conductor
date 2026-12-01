@@ -6,6 +6,7 @@ import type {
   WorkflowStepConnectorWithFallbacks,
 } from '@/api/workflows/workflow-definitions';
 import { Button } from '@/components/ui/Button/Button';
+import { PermissionGate } from '@/components/ui/PermissionGate/PermissionGate';
 import { showErrorToast, showSuccessToast } from '@/components/ui/Toast/toast-manager';
 import { Typography } from '@/components/ui/Typography/Typography';
 import { ADMIN_ROUTES } from '@/constants/routes';
@@ -138,69 +139,71 @@ function ConnectorCard({
         </span>
       </div>
       {!readOnly && connector.selectableIds.length > 1 && (
-        <div className="flex flex-col gap-2">
-          <select
-            aria-label={`Connector for ${stepName}`}
-            value={chosenId}
-            disabled={isPending}
-            onChange={(event) => setChosenId(event.target.value)}
-            className="h-10 min-w-0 border border-border-strong bg-tsh-white px-3 font-mono text-mono text-tsh-black"
-          >
-            {connector.selectableIds.map((id) => (
-              <option key={id} value={id}>
-                {id === connector.authoredId ? `${id} (authored)` : id}
-              </option>
-            ))}
-          </select>
-          <div className="flex flex-wrap items-center gap-2">
-            <Button
-              variant="primary"
-              size="sm"
-              disabled={isPending || chosenId === connector.id}
-              onClick={() => void handleSelect({ scope: 'version', version })}
+        <PermissionGate requires="workflow:write" fallback="hidden">
+          <div className="flex flex-col gap-2">
+            <select
+              aria-label={`Connector for ${stepName}`}
+              value={chosenId}
+              disabled={isPending}
+              onChange={(event) => setChosenId(event.target.value)}
+              className="h-10 min-w-0 border border-border-strong bg-tsh-white px-3 font-mono text-mono text-tsh-black"
             >
-              Save for v{version}
-            </Button>
-            {spansVersions && (
+              {connector.selectableIds.map((id) => (
+                <option key={id} value={id}>
+                  {id === connector.authoredId ? `${id} (authored)` : id}
+                </option>
+              ))}
+            </select>
+            <div className="flex flex-wrap items-center gap-2">
               <Button
-                variant="outline"
+                variant="primary"
                 size="sm"
-                disabled={isPending || connector.versions.every((entry) => entry.id === chosenId)}
-                onClick={() => void handleSelect({ scope: 'all' })}
+                disabled={isPending || chosenId === connector.id}
+                onClick={() => void handleSelect({ scope: 'version', version })}
               >
-                Apply to all published versions
+                Save for v{version}
               </Button>
-            )}
-            {connector.selected && (
-              <Button
-                variant="quiet"
-                size="sm"
-                disabled={isPending}
-                onClick={() => void handleClear({ scope: 'version', version })}
-              >
-                Restore on v{version}
-              </Button>
-            )}
-            {spansVersions && connector.versions.some((entry) => entry.selected) && (
-              <Button
-                variant="quiet"
-                size="sm"
-                disabled={isPending}
-                onClick={() => void handleClear({ scope: 'all' })}
-              >
-                Restore on all versions
-              </Button>
-            )}
+              {spansVersions && (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  disabled={isPending || connector.versions.every((entry) => entry.id === chosenId)}
+                  onClick={() => void handleSelect({ scope: 'all' })}
+                >
+                  Apply to all published versions
+                </Button>
+              )}
+              {connector.selected && (
+                <Button
+                  variant="quiet"
+                  size="sm"
+                  disabled={isPending}
+                  onClick={() => void handleClear({ scope: 'version', version })}
+                >
+                  Restore on v{version}
+                </Button>
+              )}
+              {spansVersions && connector.versions.some((entry) => entry.selected) && (
+                <Button
+                  variant="quiet"
+                  size="sm"
+                  disabled={isPending}
+                  onClick={() => void handleClear({ scope: 'all' })}
+                >
+                  Restore on all versions
+                </Button>
+              )}
+            </div>
+            <Typography
+              variant="meta"
+              className="leading-natural font-normal tracking-normal text-pretty"
+            >
+              Saves for this version, or for every published version with this step. Drafts and
+              newly published versions run their authored connector. Onboardings already waiting on
+              the previous connector finish with it.
+            </Typography>
           </div>
-          <Typography
-            variant="meta"
-            className="leading-natural font-normal tracking-normal text-pretty"
-          >
-            Saves for this version, or for every published version with this step. Drafts and newly
-            published versions run their authored connector. Onboardings already waiting on the
-            previous connector finish with it.
-          </Typography>
-        </div>
+        </PermissionGate>
       )}
       <MappingRows connector={connector} />
       {connector.fallbacks.length > 0 && (
@@ -224,9 +227,11 @@ function ConnectorCard({
           ))}
         </div>
       )}
-      <Link to={ADMIN_ROUTES.connectors.root} className="text-mono text-tsh-black no-underline">
-        → Global settings for {connector.id}
-      </Link>
+      <PermissionGate requires="connector:read" fallback="hidden">
+        <Link to={ADMIN_ROUTES.connectors.root} className="text-mono text-tsh-black no-underline">
+          → Global settings for {connector.id}
+        </Link>
+      </PermissionGate>
     </div>
   );
 }

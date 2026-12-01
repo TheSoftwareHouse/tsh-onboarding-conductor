@@ -93,6 +93,37 @@ describe('AuditRepository', () => {
     );
   });
 
+  it('writes several rows in one insert, each with its own id', async () => {
+    const harness = createHarness();
+    const repositoryMock = Object.assign(harness.repositoryMock, { insert: jest.fn() });
+    (repositoryMock.create as jest.Mock).mockImplementation((row: AuditLogEntity) => row);
+    const row = (resourceId: string) => ({
+      actorType: 'operator',
+      actorId: 'operator-id',
+      action: 'auth.superadmin_membership_granted',
+      entryType: 'success' as const,
+      resourceType: 'operator',
+      resourceId,
+      metadata: {},
+    });
+
+    await harness.sut.insertMany(harness.manager, [row('u1'), row('u2')]);
+
+    expect(repositoryMock.insert).toHaveBeenCalledTimes(1);
+    const [written] = (repositoryMock.insert as jest.Mock).mock.calls[0] as [AuditLogEntity[]];
+    expect(written.map((entity) => entity.resourceId)).toEqual(['u1', 'u2']);
+    expect(new Set(written.map((entity) => entity.id)).size).toBe(2);
+  });
+
+  it('writes nothing for an empty list', async () => {
+    const harness = createHarness();
+    const repositoryMock = Object.assign(harness.repositoryMock, { insert: jest.fn() });
+
+    await harness.sut.insertMany(harness.manager, []);
+
+    expect(repositoryMock.insert).not.toHaveBeenCalled();
+  });
+
   it('returns audit rows in deterministic occurred_at desc and id desc order using parameterized filters', async () => {
     const filterCases: Array<{
       query: Record<string, string>;

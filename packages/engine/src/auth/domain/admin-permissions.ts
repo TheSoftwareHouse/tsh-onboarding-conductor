@@ -17,24 +17,56 @@ type AdminStatements = {
   [R in AdminResource]: readonly (typeof ADMIN_PERMISSION_STATEMENTS)[R][number][];
 };
 
-const READ_ACTION = 'read';
-const REVIEW_ACTION = 'review';
+export type OrganizationRole = 'admin' | 'manager';
 
 /** Engine statements each organization role holds, on top of the library's own organization grants. */
-export const ORGANIZATION_ROLE_PERMISSIONS: Record<'owner' | 'admin' | 'member', AdminStatements> =
-  {
-    owner: ADMIN_PERMISSION_STATEMENTS,
-    admin: ADMIN_PERMISSION_STATEMENTS,
-    member: Object.fromEntries(
-      Object.entries(ADMIN_PERMISSION_STATEMENTS).map(([resource, actions]) => [
-        resource,
-        (actions as readonly string[]).filter(
-          (action) =>
-            action === READ_ACTION || (resource === 'onboarding' && action === REVIEW_ACTION),
-        ),
-      ]),
-    ) as unknown as AdminStatements,
+export const ORGANIZATION_ROLE_PERMISSIONS: Record<OrganizationRole, AdminStatements> = {
+  admin: ADMIN_PERMISSION_STATEMENTS,
+  manager: {
+    onboarding: ['read', 'review', 'export'],
+    workflow: ['read', 'write', 'publish'],
+    connector: [],
+    encryption: [],
+    audit: [],
+    agreement: ['read', 'write'],
+  },
+};
+
+export type StatementMap = Readonly<Record<string, readonly string[]>>;
+
+/** The slice of better-auth's organization access exports the statement maps need, as plain data. */
+export type LibraryOrganizationAccess = {
+  defaultStatements: StatementMap;
+  adminAc: { statements: StatementMap };
+  memberAc: { statements: StatementMap };
+};
+
+/** The one place the library's organization statements and the engine's are merged, for the factory and the session endpoint. */
+export function buildOrganizationStatements(library: LibraryOrganizationAccess): {
+  all: StatementMap;
+  roles: Record<OrganizationRole, StatementMap>;
+} {
+  return {
+    all: { ...library.defaultStatements, ...ADMIN_PERMISSION_STATEMENTS },
+    roles: {
+      admin: {
+        ...library.adminAc.statements,
+        ...ORGANIZATION_ROLE_PERMISSIONS.admin,
+      },
+      manager: { ...library.memberAc.statements, ...ORGANIZATION_ROLE_PERMISSIONS.manager },
+    },
   };
+}
+
+/** Library resources nothing can use: teams and dynamic access control are not enabled. */
+const UNUSED_LIBRARY_RESOURCES = new Set(['team', 'ac']);
+
+/** `resource:action` for every statement, leaving out the resources nothing can use. */
+export function listPermissions(statements: StatementMap): string[] {
+  return Object.entries(statements)
+    .filter(([resource]) => !UNUSED_LIBRARY_RESOURCES.has(resource))
+    .flatMap(([resource, actions]) => actions.map((action) => `${resource}:${action}`));
+}
 
 /**
  * The admin plugin's user-management statements; `impersonate` is deliberately absent, and so is
@@ -47,8 +79,10 @@ export const SUPERADMIN_PERMISSIONS = {
 
 export const SUPERADMIN_ROLE = 'superadmin';
 
-/** The organization role the seeded superadmin holds in the default organization. */
-export const ORGANIZATION_OWNER_ROLE = 'owner';
+/** Exactly one engine organisation role; a comma-joined or array value is not one. */
+export const isOrganizationRole = (role: unknown): role is OrganizationRole =>
+  typeof role === 'string' &&
+  Object.prototype.hasOwnProperty.call(ORGANIZATION_ROLE_PERMISSIONS, role);
 
 /** better-auth stores several roles as one comma-separated string (`user,superadmin`). */
 export const hasSuperadminRole = (role: string | string[] | null | undefined): boolean =>
