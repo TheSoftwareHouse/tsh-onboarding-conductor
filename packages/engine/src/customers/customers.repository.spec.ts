@@ -17,6 +17,30 @@ describe('CustomersRepository', () => {
     return { sut: new CustomersRepository(), manager, getRepository, repository, findOne };
   };
 
+  describe('lockExternalId', () => {
+    it('takes a transaction-scoped advisory lock keyed by organization and external id', async () => {
+      const { sut } = createHarness();
+      const query = jest.fn().mockResolvedValue([]);
+
+      await sut.lockExternalId({ query } as unknown as EntityManager, 'org-1', 'crm-1');
+
+      expect(query).toHaveBeenCalledWith('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [
+        'customer-external-id:org-1:crm-1',
+      ]);
+    });
+
+    it('keys two external ids of one organization differently', async () => {
+      const { sut } = createHarness();
+      const query = jest.fn().mockResolvedValue([]);
+      const manager = { query } as unknown as EntityManager;
+
+      await sut.lockExternalId(manager, 'org-1', 'crm-1');
+      await sut.lockExternalId(manager, 'org-1', 'crm-2');
+
+      expect(query.mock.calls[0][1]).not.toEqual(query.mock.calls[1][1]);
+    });
+  });
+
   describe('create', () => {
     it('saves a customer with a new id in the given organization', async () => {
       const { sut, manager, getRepository, repository } = createHarness();

@@ -58,6 +58,14 @@ describe('0006_customers', () => {
     );
   });
 
+  it('indexes the open-without-customer lookup with a partial index', async () => {
+    const statements = await runMigration('up');
+
+    expect(statements).toContain(
+      'CREATE INDEX idx_onboardings_organization_customer_external_id ON onboardings (organization_id, customer_external_id) WHERE customer_id IS NULL',
+    );
+  });
+
   it('adds the onboarding columns nullable, with no default and no backfill', async () => {
     const statements = await runMigration('up');
 
@@ -81,6 +89,7 @@ describe('0006_customers', () => {
 
     expect(statements).toEqual([
       "SET LOCAL lock_timeout = '5s'",
+      'DROP INDEX IF EXISTS idx_onboardings_organization_customer_external_id',
       'DROP INDEX IF EXISTS idx_onboardings_customer',
       'ALTER TABLE onboardings DROP CONSTRAINT IF EXISTS fk_onboardings_customer',
       'ALTER TABLE onboardings DROP COLUMN IF EXISTS customer_external_id',

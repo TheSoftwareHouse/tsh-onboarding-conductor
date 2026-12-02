@@ -12,6 +12,22 @@ export type CreateCustomerInput = {
 };
 
 export class CustomersRepository {
+  /**
+   * Serialises every claim on one external id of an organization until the transaction ends: a
+   * start checking the id and the step creating the customer for it take the same lock, so a
+   * second start cannot pass the check while a first one has not yet stored the id. The key is
+   * hashed in SQL; a collision between two ids only makes their transactions wait for each other.
+   */
+  async lockExternalId(
+    manager: EntityManager,
+    organizationId: string,
+    externalId: string,
+  ): Promise<void> {
+    await manager.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [
+      `customer-external-id:${organizationId}:${externalId}`,
+    ]);
+  }
+
   /** @throws CustomerExternalIdTakenError when the organization already has that external id. */
   async create(manager: EntityManager, input: CreateCustomerInput): Promise<CustomerEntity> {
     const repository = manager.getRepository(CustomerEntity);

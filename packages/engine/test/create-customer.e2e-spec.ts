@@ -103,7 +103,10 @@ describe('create-customer step (e2e)', () => {
   const start = (body: Record<string, unknown>) => http().post('/v1/onboardings').send(body);
 
   const startOnboarding = async (workflowId: string, externalId?: string): Promise<string> => {
-    const response = await start({ workflowId, ...(externalId ? { externalId } : {}) }).expect(201);
+    const response = await start({
+      workflowId,
+      ...(externalId ? { customerExternalId: externalId } : {}),
+    }).expect(201);
     const onboardingId = response.body.onboardingId as string;
 
     createdOnboardingIds.add(onboardingId);
@@ -247,6 +250,53 @@ describe('create-customer step (e2e)', () => {
     expect(onboarding.customer_id).toBe(customers[0].id);
   });
 
+  it('reads the customer onboardings and their outcome through the customerId filter', async () => {
+    const externalId = newExternalId('listed');
+    const onboardingId = await runToTheEnd(REJECTING_WORKFLOW_ID, externalId);
+    const [customer] = await readCustomersByExternalId(externalId);
+
+    const response = await http()
+      .get('/v1/onboardings')
+      .query({ customerId: customer.id })
+      .expect(200);
+
+    expect(response.body.items).toHaveLength(1);
+    expect(response.body.items[0]).toMatchObject({
+      onboardingId,
+      status: 'rejected',
+      customerId: customer.id,
+    });
+  });
+
+  it('returns no onboarding for a customerId no onboarding is linked to', async () => {
+    const response = await http()
+      .get('/v1/onboardings')
+      .query({ customerId: randomUUID() })
+      .expect(200);
+
+    expect(response.body.items).toEqual([]);
+  });
+
+  it('lets exactly one of two concurrent starts with the same customerExternalId through', async () => {
+    const customerExternalId = newExternalId('concurrent');
+
+    const responses = await Promise.all([
+      start({ workflowId: APPROVING_WORKFLOW_ID, customerExternalId }),
+      start({ workflowId: APPROVING_WORKFLOW_ID, customerExternalId }),
+    ]);
+
+    for (const response of responses) {
+      if (response.status === 201) {
+        createdOnboardingIds.add(response.body.onboardingId as string);
+      }
+    }
+
+    expect(responses.map((response) => response.status).sort()).toEqual([201, 409]);
+    expect(responses.find((response) => response.status === 409)?.body.code).toBe(
+      'CUSTOMER_EXTERNAL_ID_TAKEN',
+    );
+  });
+
   it('refuses a start that names a customerId (c)', async () => {
     const response = await start({
       workflowId: APPROVING_WORKFLOW_ID,
@@ -256,21 +306,24 @@ describe('create-customer step (e2e)', () => {
     expect(response.body.code).toBe('CUSTOMER_ID_NOT_ACCEPTED');
   });
 
-  it('refuses an externalId on a workflow without the create-customer step (d)', async () => {
+  it('refuses a customerExternalId on a workflow without the create-customer step (d)', async () => {
     const response = await start({
       workflowId: PLAIN_WORKFLOW_ID,
-      externalId: newExternalId('plain'),
+      customerExternalId: newExternalId('plain'),
     }).expect(400);
 
     expect(response.body.code).toBe('CUSTOMER_EXTERNAL_ID_NOT_ACCEPTED');
   });
 
-  it('answers 409 to a second start with an externalId already taken (e)', async () => {
+  it('answers 409 to a second start with a customerExternalId already taken (e)', async () => {
     const externalId = newExternalId('taken');
 
     await runToTheEnd(APPROVING_WORKFLOW_ID, externalId);
 
-    const response = await start({ workflowId: APPROVING_WORKFLOW_ID, externalId }).expect(409);
+    const response = await start({
+      workflowId: APPROVING_WORKFLOW_ID,
+      customerExternalId: externalId,
+    }).expect(409);
 
     expect(response.body.code).toBe('CUSTOMER_EXTERNAL_ID_TAKEN');
     expect(await readCustomersByExternalId(externalId)).toHaveLength(1);
@@ -305,12 +358,15 @@ describe('create-customer step (e2e)', () => {
     expect(await readCustomersByExternalId(externalId)).toHaveLength(1);
   });
 
-  it('answers 409 to a second start with an externalId an unfinished onboarding already holds', async () => {
+  it('answers 409 to a second start with a customerExternalId an unfinished onboarding already holds', async () => {
     const externalId = newExternalId('in-flight');
 
     await startOnboarding(APPROVING_WORKFLOW_ID, externalId);
 
-    const response = await start({ workflowId: APPROVING_WORKFLOW_ID, externalId }).expect(409);
+    const response = await start({
+      workflowId: APPROVING_WORKFLOW_ID,
+      customerExternalId: externalId,
+    }).expect(409);
 
     expect(response.body.code).toBe('CUSTOMER_EXTERNAL_ID_TAKEN');
   });

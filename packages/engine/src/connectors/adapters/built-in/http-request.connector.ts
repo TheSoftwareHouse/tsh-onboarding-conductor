@@ -17,7 +17,11 @@ import {
   type HttpConnectorConfig,
   type HttpRequestMethod,
 } from './http-request/http-request-config';
-import { resolveTemplateValue, type TemplateScope } from './http-request/http-request-template';
+import {
+  resolveTemplateValue,
+  type ResolveTemplateOptions,
+  type TemplateScope,
+} from './http-request/http-request-template';
 
 const BODYLESS_METHODS: readonly HttpRequestMethod[] = ['GET', 'DELETE'];
 
@@ -130,7 +134,9 @@ export class HttpRequestConnector implements ConnectorAdapter {
   }
 
   private buildUrl(config: HttpConnectorConfig, scope: TemplateScope, stepName: string): URL {
-    const resolvedUrl = this.resolveScalar(config.request.url, scope, 'request.url', stepName);
+    const resolvedUrl = this.resolveScalar(config.request.url, scope, 'request.url', stepName, {
+      encodeExecutionValues: true,
+    });
 
     let url: URL;
     try {
@@ -233,8 +239,9 @@ export class HttpRequestConnector implements ConnectorAdapter {
     scope: TemplateScope,
     location: string,
     stepName: string,
+    options?: ResolveTemplateOptions,
   ): string {
-    const resolved = this.resolveValue(value, scope, location, stepName);
+    const resolved = this.resolveValue(value, scope, location, stepName, options);
 
     if (resolved === undefined || resolved === null || typeof resolved === 'object') {
       throw new HttpConnectorRequestFailedError(stepName, `${location} must resolve to a scalar`);
@@ -248,9 +255,10 @@ export class HttpRequestConnector implements ConnectorAdapter {
     scope: TemplateScope,
     location: string,
     stepName: string,
+    options?: ResolveTemplateOptions,
   ): unknown {
     try {
-      return resolveTemplateValue(value, scope);
+      return resolveTemplateValue(value, scope, options);
     } catch (error) {
       throw new HttpConnectorRequestFailedError(
         stepName,

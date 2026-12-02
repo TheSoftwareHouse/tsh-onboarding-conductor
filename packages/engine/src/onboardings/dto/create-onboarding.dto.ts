@@ -23,7 +23,7 @@ export class CreateOnboardingDto {
   @IsOptional()
   @IsString()
   @Length(1, 255)
-  externalId?: string;
+  customerExternalId?: string;
 
   @ApiPropertyOptional({
     format: 'uuid',

@@ -84,6 +84,13 @@ A placeholder that is the entire string keeps the resolved value's JSON type, so
 `"age": "{{payload.customerAge}}"` sends a number. A placeholder embedded in surrounding text is
 string-interpolated and must resolve to a scalar.
 
+In `request.url`, every `execution.*` value is percent-encoded (`encodeURIComponent`): a customer
+external ID of `a/b?c#d` reaches the server as the single path segment `a%2Fb%3Fc%23d`, and cannot
+add a path segment, a query or a fragment. A value of exactly `.` or `..` fails the call, because a
+URL parser reads either as navigation. `payload` and `secrets` values, and everything in
+`request.query`, `request.headers` and `request.body`, are not changed by this: `request.query`
+values are encoded when the query string is built, and the rest is not part of the URL.
+
 ## Secrets
 
 Values that must not live in workflow JSON come from the `HTTP_CONNECTOR_SECRETS` environment

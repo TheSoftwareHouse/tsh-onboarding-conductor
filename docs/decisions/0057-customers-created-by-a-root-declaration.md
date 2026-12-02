@@ -11,7 +11,7 @@
 A customer is a row in `customers`, owned by an organization. A workflow creates one by
 declaring `customer: { mode: "creates", step: "<step name>" }` at its root. When that step is
 accepted and takes one of its declared transitions, `OnboardingsService` creates the customer in the same transaction as the
-submit and links it to the onboarding.
+submit and links it to the onboarding. A manual review that approves that step does the same.
 
 1. **The engine learns a root declaration, never a step type.**
    - The `create-customer` step type marks itself through its `publish` hook: `StepPublication`
@@ -40,23 +40,32 @@ submit and links it to the onboarding.
 4. **The customer's organization is the onboarding's** (`onboardings.organization_id`), never a
    second lookup.
 5. **Start contract.**
-   - `POST /v1/onboardings` accepts optional `externalId` and `customerId`.
+   - `POST /v1/onboardings` accepts optional `customerExternalId` and `customerId`.
    - In this version the only mode is `creates`, so a `customerId` is always refused.
-   - An `externalId` is refused for a workflow that declares no customer.
-   - An `externalId` is refused at start (409) when a customer of the organization already has it,
+   - A `customerExternalId` is refused for a workflow that declares no customer.
+   - A `customerExternalId` is refused at start (409) when a customer of the organization already has it,
      or when an unfinished onboarding of the organization (status not `approved`, `rejected` or
      `invalid`) with no customer yet holds it. The unique index is the last line of defence at
      creation.
-   - A `null` `externalId` or `customerId` is an absent key.
+   - The check and the creation take the same transaction-scoped advisory lock, keyed by
+     organization and external id, so two concurrent starts with one id cannot both pass the check.
+     A partial index on `onboardings (organization_id, customer_external_id) WHERE customer_id IS
+NULL` serves the check.
+   - A `null` `customerExternalId` or `customerId` is an absent key.
    - Story 2.2 adds the modes `requires-existing` and `either`, and with them a `customerId` that
      is accepted.
 6. **Creation runs once.** If the onboarding already has a `customer_id` when the declared step is
-   accepted again (a loop back), no second customer is created.
+   accepted again (a loop back), no second customer is created. A submit that accepts the declared
+   step and a manual review that approves it share one creation path; a manual rejection or
+   `invalid` verdict creates nothing.
 7. **Visibility.**
    - Connector request templates gain `{{execution.customerId}}` and
      `{{execution.customerExternalId}}` beside `onboardingId` and `stepName`, so a later notify
      or http-call step can send them (Story 2.5).
-   - The admin onboarding summary gains `customerId`.
+   - The admin onboarding summary gains `customerId`, and `GET /v1/onboardings` gains a
+     `customerId` filter, so a customer's onboardings and their outcomes can be read.
+   - In a request `url`, `execution` values are percent-encoded, so an id carrying `/`, `?` or `#`
+     cannot change the path or the query.
    - The `onboarding.state_changed` payload does not change; its fields are fixed and any change
      to them is breaking.
 
@@ -90,7 +99,7 @@ A direct `INSERT` into `onboardings` keeps working, because both new columns are
 `customers` rows can never be deleted while an onboarding references them (`RESTRICT`), which
 fits the MVP rule that no data is deleted (ADR 0055).
 
-A start that passes `customerId` or an unexpected `externalId` now gets a 4xx where it used to
+A start that passes `customerId` or an unexpected `customerExternalId` now gets a 4xx where it used to
 have the key silently stripped. That is a contract change for callers that sent extra keys.
 
 Reversing this means dropping `customers` and the two `onboardings` columns. Every link between

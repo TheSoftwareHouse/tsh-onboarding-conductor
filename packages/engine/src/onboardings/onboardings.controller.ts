@@ -318,6 +318,7 @@ export class OnboardingsController {
     OnboardingCompletedException,
     ManualTransitionNotAvailableException,
     UnknownWorkflowEvaluationException,
+    CustomerExternalIdTakenException,
     WebhookDeliveryFailedException,
   )
   review(

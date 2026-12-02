@@ -211,6 +211,12 @@ export class OnboardingsRepository {
       });
     }
 
+    if (filters.customerId !== undefined) {
+      queryBuilder.andWhere('onboarding.customerId = :customerId', {
+        customerId: filters.customerId,
+      });
+    }
+
     // Coalesced rather than compared straight: an onboarding holding no link rows produces no
     // view row at all, and a plain equality would drop it out of every filtered page including
     // the `not_accepted` one it belongs on. The value is bound, never interpolated.

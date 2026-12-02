@@ -63,7 +63,7 @@ Each of these produces a document that compiles, and most of them one that boots
 - **A document holds at most one `create-customer` step.** It takes no config. The engine creates
   the onboarding's customer when a submit at it is accepted, so place it where the customer should
   exist; it stays if the onboarding later ends `rejected` or `invalid`. A start may carry
-  `externalId` only for a workflow that has the step.
+  `customerExternalId` only for a workflow that has the step.
 - **`otp-verify` sends to a canonical field, not a configured one.** `sms` resolves
   `phoneNumber`, `email` resolves `email`; if no ancestor publishes it the document fails at load.
   Set `recipientField` when the value lives under another name.

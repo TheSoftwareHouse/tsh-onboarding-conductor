@@ -4823,7 +4823,7 @@
             }
           },
           "400": {
-            "description": "The body or query violates its declared shape; `message` names each violated rule.\n\n`CUSTOMER_ID_NOT_ACCEPTED`: The start body carries a `customerId`, and no workflow mode accepts an existing customer yet.\n\n`CUSTOMER_EXTERNAL_ID_NOT_ACCEPTED`: The start body carries an `externalId`, but the workflow declares no step that creates a customer.",
+            "description": "The body or query violates its declared shape; `message` names each violated rule.\n\n`CUSTOMER_ID_NOT_ACCEPTED`: The start body carries a `customerId`, and no workflow mode accepts an existing customer yet.\n\n`CUSTOMER_EXTERNAL_ID_NOT_ACCEPTED`: The start body carries a `customerExternalId`, but the workflow declares no step that creates a customer.",
             "content": {
               "application/json": {
                 "schema": {
@@ -4881,7 +4881,7 @@
             }
           },
           "409": {
-            "description": "`CUSTOMER_EXTERNAL_ID_TAKEN`: A customer of the organization already has this `externalId`, at start or when the step creates the customer.",
+            "description": "`CUSTOMER_EXTERNAL_ID_TAKEN`: A customer of the organization already has this `customerExternalId`, at start or when the step creates the customer.",
             "content": {
               "application/json": {
                 "schema": {
@@ -5007,6 +5007,16 @@
             "required": false,
             "in": "query",
             "description": "Exactly one onboarding, by id.",
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "name": "customerId",
+            "required": false,
+            "in": "query",
+            "description": "Only onboardings linked to this customer: the customer's onboardings and their outcomes.",
             "schema": {
               "format": "uuid",
               "type": "string"
@@ -5251,7 +5261,7 @@
             }
           },
           "409": {
-            "description": "`ONBOARDING_COMPLETED`: The onboarding is already approved or completed and accepts no further moves.\n\n`ONBOARDING_AWAITING_CONNECTOR`: The onboarding is parked on an asynchronous connector and accepts no client submit until its callback, or an operator reconcile, decides the step; `pendingConnector` names the connector. Poll the state rather than resubmitting: a resubmit would open a second provider attempt.\n\n`UNKNOWN_WORKFLOW_EVALUATION`: The workflow produced no outcome the engine can apply; the onboarding is left unchanged.\n\n`CUSTOMER_EXTERNAL_ID_TAKEN`: A customer of the organization already has this `externalId`, at start or when the step creates the customer.",
+            "description": "`ONBOARDING_COMPLETED`: The onboarding is already approved or completed and accepts no further moves.\n\n`ONBOARDING_AWAITING_CONNECTOR`: The onboarding is parked on an asynchronous connector and accepts no client submit until its callback, or an operator reconcile, decides the step; `pendingConnector` names the connector. Poll the state rather than resubmitting: a resubmit would open a second provider attempt.\n\n`UNKNOWN_WORKFLOW_EVALUATION`: The workflow produced no outcome the engine can apply; the onboarding is left unchanged.\n\n`CUSTOMER_EXTERNAL_ID_TAKEN`: A customer of the organization already has this `customerExternalId`, at start or when the step creates the customer.",
             "content": {
               "application/json": {
                 "schema": {
@@ -5810,7 +5820,7 @@
             }
           },
           "409": {
-            "description": "`ONBOARDING_COMPLETED`: The onboarding is already approved or completed and accepts no further moves.\n\n`MANUAL_TRANSITION_NOT_AVAILABLE`: The current step declares no transition for this manual trigger.\n\n`UNKNOWN_WORKFLOW_EVALUATION`: The workflow produced no outcome the engine can apply; the onboarding is left unchanged.",
+            "description": "`ONBOARDING_COMPLETED`: The onboarding is already approved or completed and accepts no further moves.\n\n`MANUAL_TRANSITION_NOT_AVAILABLE`: The current step declares no transition for this manual trigger.\n\n`UNKNOWN_WORKFLOW_EVALUATION`: The workflow produced no outcome the engine can apply; the onboarding is left unchanged.\n\n`CUSTOMER_EXTERNAL_ID_TAKEN`: A customer of the organization already has this `customerExternalId`, at start or when the step creates the customer.",
             "content": {
               "application/json": {
                 "schema": {
@@ -5826,7 +5836,8 @@
                           "enum": [
                             "ONBOARDING_COMPLETED",
                             "MANUAL_TRANSITION_NOT_AVAILABLE",
-                            "UNKNOWN_WORKFLOW_EVALUATION"
+                            "UNKNOWN_WORKFLOW_EVALUATION",
+                            "CUSTOMER_EXTERNAL_ID_TAKEN"
                           ]
                         }
                       }
@@ -6127,6 +6138,16 @@
             "required": false,
             "in": "query",
             "description": "Exactly one onboarding, by id.",
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "name": "customerId",
+            "required": false,
+            "in": "query",
+            "description": "Only onboardings linked to this customer: the customer's onboardings and their outcomes.",
             "schema": {
               "format": "uuid",
               "type": "string"
@@ -8957,7 +8978,7 @@
             "description": "Id of a published workflow. The onboarding starts on its latest published revision and stays pinned to that revision for its whole life.",
             "example": "eu-b2c-individual-kyc-eea"
           },
-          "externalId": {
+          "customerExternalId": {
             "type": "string",
             "minLength": 1,
             "maxLength": 255,

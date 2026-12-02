@@ -44,11 +44,20 @@ export class Customers0006 implements MigrationInterface {
         FOREIGN KEY (customer_id) REFERENCES customers (id) ON DELETE RESTRICT
     `);
     await queryRunner.query('CREATE INDEX idx_onboardings_customer ON onboardings (customer_id)');
+    // Serves the start-time check for an unfinished onboarding that has not created its customer yet.
+    await queryRunner.query(`
+      CREATE INDEX idx_onboardings_organization_customer_external_id
+        ON onboardings (organization_id, customer_external_id)
+        WHERE customer_id IS NULL
+    `);
   }
 
   public async down(queryRunner: QueryRunner): Promise<void> {
     await queryRunner.query(`SET LOCAL lock_timeout = '5s'`);
 
+    await queryRunner.query(
+      'DROP INDEX IF EXISTS idx_onboardings_organization_customer_external_id',
+    );
     await queryRunner.query('DROP INDEX IF EXISTS idx_onboardings_customer');
     await queryRunner.query(
       'ALTER TABLE onboardings DROP CONSTRAINT IF EXISTS fk_onboardings_customer',

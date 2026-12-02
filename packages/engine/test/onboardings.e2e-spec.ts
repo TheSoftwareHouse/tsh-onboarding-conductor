@@ -4037,6 +4037,7 @@ describe('OnboardingsController (e2e)', () => {
         'idx_onboardings_created_at_id',
         'idx_onboardings_organization',
         'idx_onboardings_customer',
+        'idx_onboardings_organization_customer_external_id',
       ]),
     );
     expect(indexesByName.get('onboardings_pkey')).toContain('UNIQUE INDEX onboardings_pkey');

@@ -50,19 +50,22 @@ One product version covers the whole monorepo. Every pull request adds its line 
   version, now asks first; a reload or closing the tab gets the browser's own prompt.
 - Customers — The `create-customer` step creates the onboarding's customer when a submit at it is
   accepted. The step takes no config and collects nothing, so it costs the applicant one empty
-  `POST /submit`. `POST /v1/onboardings` accepts `externalId` for a workflow that has the step; a
-  taken `externalId` (held by a customer or by an unfinished onboarding that has none yet) answers
-  `409 CUSTOMER_EXTERNAL_ID_TAKEN`. The customer remains if the
-  onboarding later ends `rejected` or `invalid`. The admin onboarding summary carries `customerId`,
-  and an `http_request` connector reads `{{execution.customerId}}` and
-  `{{execution.customerExternalId}}`, `null` until the customer exists. Migration `0006` adds
-  `customers` and two nullable `onboardings` columns. See
+  `POST /submit`; a manual review that approves the step creates the customer too.
+  `POST /v1/onboardings` accepts `customerExternalId` for a workflow that has the step; a taken
+  `customerExternalId` (held by a customer or by an unfinished onboarding that has none yet)
+  answers `409 CUSTOMER_EXTERNAL_ID_TAKEN`, and two concurrent starts with one id cannot both pass.
+  The customer remains if the onboarding later ends `rejected` or `invalid`. The admin onboarding
+  summary carries `customerId`, `GET /v1/onboardings?customerId=` lists a customer's onboardings
+  with their outcomes, and an `http_request` connector reads `{{execution.customerId}}` and
+  `{{execution.customerExternalId}}`, `null` until the customer exists; in `request.url` these
+  `execution` values are percent-encoded. Migration `0006` adds `customers` and two nullable
+  `onboardings` columns. See
   [ADR 0057](docs/decisions/0057-customers-created-by-a-root-declaration.md).
 
 ### Changed
 
 - **Breaking:** Customers — `POST /v1/onboardings` now refuses a body with a `customerId`
-  (`400 CUSTOMER_ID_NOT_ACCEPTED`) and an `externalId` sent to a workflow without a
+  (`400 CUSTOMER_ID_NOT_ACCEPTED`) and a `customerExternalId` sent to a workflow without a
   `create-customer` step (`400 CUSTOMER_EXTERNAL_ID_NOT_ACCEPTED`). Both keys were stripped before.
   Remove them from start requests that send them.
 - **Breaking:** Organizations — No one can create an organization, a superadmin included

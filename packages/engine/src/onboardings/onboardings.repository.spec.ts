@@ -134,6 +134,31 @@ describe('OnboardingsRepository', () => {
     });
   });
 
+  describe('findForAdmin customer filter', () => {
+    const customerFilterCalls = (queryBuilder: ReturnType<typeof createQueryBuilderMock>) =>
+      queryBuilder.andWhere.mock.calls.filter(([condition]) =>
+        String(condition).includes('customerId'),
+      );
+
+    it('narrows to the customer with a bound parameter', async () => {
+      const harness = createHarness();
+
+      await harness.sut.findForAdmin(harness.manager, createQuery({ customerId: 'customer-1' }));
+
+      expect(customerFilterCalls(harness.queryBuilder)).toEqual([
+        ['onboarding.customerId = :customerId', { customerId: 'customer-1' }],
+      ]);
+    });
+
+    it('leaves the filter off when the query names no customer', async () => {
+      const harness = createHarness();
+
+      await harness.sut.findForAdmin(harness.manager, createQuery({ status: 'approved' }));
+
+      expect(customerFilterCalls(harness.queryBuilder)).toEqual([]);
+    });
+  });
+
   describe('existsOpenWithoutCustomer', () => {
     it('looks for an unfinished onboarding of the organization that holds the id with no customer', async () => {
       const harness = createHarness();

@@ -103,7 +103,7 @@ export class OnboardingsService {
     }
 
     // A null key is an absent one.
-    const externalId = dto.externalId ?? null;
+    const externalId = dto.customerExternalId ?? null;
 
     if (externalId !== null && workflow.findCustomerDeclaration() === undefined) {
       throw new CustomerExternalIdNotAcceptedException();
@@ -122,16 +122,21 @@ export class OnboardingsService {
 
       const organizationId = await this.organizationsRepository.getDefaultId(manager);
 
-      if (
-        externalId !== null &&
-        ((await this.customersRepository.findByExternalId(manager, organizationId, externalId)) ||
+      if (externalId !== null) {
+        // Before the checks, so a concurrent start with the same id waits for this one to commit
+        // and then sees the onboarding that holds it.
+        await this.customersRepository.lockExternalId(manager, organizationId, externalId);
+
+        if (
+          (await this.customersRepository.findByExternalId(manager, organizationId, externalId)) ||
           (await this.onboardingsRepository.existsOpenWithoutCustomer(
             manager,
             organizationId,
             externalId,
-          )))
-      ) {
-        throw new CustomerExternalIdTakenException();
+          ))
+        ) {
+          throw new CustomerExternalIdTakenException();
+        }
       }
 
       const createdOnboarding = await this.onboardingsRepository.createInitial(manager, {
@@ -495,6 +500,12 @@ export class OnboardingsService {
         onboarding.setLifecycleTakenTransition(result.getTakenTransition());
 
         Object.assign(onboarding, nextState);
+
+        // Only an approval accepts the step; a rejection or an invalid verdict creates nothing.
+        if (trigger === 'manual.approve') {
+          await this.createDeclaredCustomer(manager, workflow, appliedStep ?? null, onboarding);
+        }
+
         await this.onboardingsRepository.saveLocked(manager, onboarding);
         await this.auditService.log(manager, {
           action: 'onboarding.manual_review_decision',
@@ -800,8 +811,9 @@ export class OnboardingsService {
   }
 
   /**
-   * Creates the customer the workflow's create-customer step stands for, in the onboarding's own
+   * Creates the customer the workflow's declaration stands for, in the onboarding's own
    * organization, once: an onboarding that already holds one (a loop back to the step) keeps it.
+   * Called when the declared step is accepted: by a submit, or by a manual review that approves it.
    */
   private async createDeclaredCustomer(
     manager: EntityManager,
@@ -820,6 +832,14 @@ export class OnboardingsService {
     }
 
     try {
+      if (onboarding.customerExternalId !== null) {
+        await this.customersRepository.lockExternalId(
+          manager,
+          onboarding.organizationId,
+          onboarding.customerExternalId,
+        );
+      }
+
       const customer = await this.customersRepository.create(manager, {
         organizationId: onboarding.organizationId,
         externalId: onboarding.customerExternalId,

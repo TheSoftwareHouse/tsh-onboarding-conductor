@@ -179,18 +179,22 @@ const assertUrlAbsolute = (
   const probePayload = Object.fromEntries(
     Object.keys(declaration.fieldMapping).map((payloadKey) => [payloadKey, 'probe']),
   );
-  const probeUrl = resolveTemplateValue(url, {
-    payload: probePayload,
-    secrets,
-    // Every execution value probes as a scalar, so a customer placeholder embedded in the url
-    // validates here; at run time a null customer value fails it instead (http-request-template.ts).
-    execution: {
-      onboardingId: 'probe',
-      stepName: 'probe',
-      customerId: 'probe',
-      customerExternalId: 'probe',
+  const probeUrl = resolveTemplateValue(
+    url,
+    {
+      payload: probePayload,
+      secrets,
+      // Every execution value probes as a scalar, so a customer placeholder embedded in the url
+      // validates here; at run time a null customer value fails it instead (http-request-template.ts).
+      execution: {
+        onboardingId: 'probe',
+        stepName: 'probe',
+        customerId: 'probe',
+        customerExternalId: 'probe',
+      },
     },
-  });
+    { encodeExecutionValues: true },
+  );
 
   let parsedUrl: URL;
   try {
