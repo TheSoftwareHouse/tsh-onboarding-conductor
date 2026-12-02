@@ -59,8 +59,19 @@ POST /v1/onboardings   { "workflowId": "base" }
 → 201 { "onboardingId": "01a0…", "status": "awaiting_user", "currentStep": "collect_email", "expiresAt": null }
 ```
 
-`CreateOnboardingDto` carries `workflowId` and nothing else, and the global `ValidationPipe`
-whitelists, so **a revision cannot be pinned at start** — any `version` key is stripped. The engine
+`CreateOnboardingDto` carries `workflowId` plus two optional customer keys:
+
+- `customerExternalId` (1–255 characters) is the consumer's own id for the customer. It is accepted only
+  by a workflow with a `create-customer` step, and is stored on the customer that step creates.
+- `customerId` is refused in this version.
+
+The refusals are `400 CUSTOMER_ID_NOT_ACCEPTED`, `400 CUSTOMER_EXTERNAL_ID_NOT_ACCEPTED` (the
+workflow creates no customer) and `409 CUSTOMER_EXTERNAL_ID_TAKEN` (the id belongs to a customer of
+the organization, or to an unfinished onboarding). The same 409 can come from the submit at the
+`create-customer` step, or from a manual review that approves it. All three end the attempt, like any other 4xx.
+
+The global `ValidationPipe` whitelists every other key, so **a revision cannot be pinned at
+start**: any `version` key is stripped. The engine
 picks the highest **published** revision and pins the onboarding to it for its whole lifetime.
 **`410 WORKFLOW_RETIRED` is not reachable at start.** Start resolves the highest _published_
 revision, so a workflow whose revisions are all retired has no published row and answers

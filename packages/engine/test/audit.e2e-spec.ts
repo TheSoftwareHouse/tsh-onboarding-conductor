@@ -524,6 +524,8 @@ const prepareMockAsyncCallback = async (
     execution: {
       onboardingId,
       stepName: 'collect_email',
+      customerId: null,
+      customerExternalId: null,
     },
     context: {},
     payload: {},

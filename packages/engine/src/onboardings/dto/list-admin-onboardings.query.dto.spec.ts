@@ -58,6 +58,17 @@ describe('ListAdminOnboardingsQueryDto', () => {
     );
   });
 
+  it('accepts a customer id as a filter and rejects one that is not a UUID', async () => {
+    const customerId = '01912345-6789-7abc-8def-0123456789cc';
+
+    await expect(validateQuery({ customerId })).resolves.toEqual(
+      expect.objectContaining({ customerId }),
+    );
+    await expect(validateQuery({ customerId: 'crm-1' })).rejects.toBeInstanceOf(
+      BadRequestException,
+    );
+  });
+
   it.each(['current', 'outdated', 'not_accepted'])(
     'accepts %s as a derived agreement status',
     async (agreementStatus) => {

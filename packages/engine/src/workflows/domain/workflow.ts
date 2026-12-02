@@ -11,6 +11,7 @@ import type {
   WorkflowStatus,
   WorkflowTransitionStatus,
 } from '@tsh/ddl-schema';
+import type { ConnectorExecutionContext } from '../../connectors/ports/connector-adapter.port';
 import type {
   ConnectorAdapterSummary,
   ConnectorExecutionPort,
@@ -52,6 +53,8 @@ export type WorkflowEvaluationInput = {
   submittedData: unknown;
   onboardingContext: Readonly<Record<string, unknown>>;
   onboardingId: string;
+  customerId: string | null;
+  customerExternalId: string | null;
   onboardingScores: Readonly<Record<string, number>>;
   continuation?: Readonly<{
     resolvedConnector: Readonly<{
@@ -334,6 +337,11 @@ export class Workflow {
     return this.definition.agreements.map((declaration) => declaration.key);
   }
 
+  /** The root `customer` declaration, or undefined when the workflow creates no customer. */
+  findCustomerDeclaration(): NormalizedWorkflowDefinition['customer'] {
+    return this.definition.customer;
+  }
+
   /**
    * The agreement families the given step collects acceptance for, empty when it collects none —
    * a caller asking whether there is work to do reads a length rather than a nullable.
@@ -411,7 +419,11 @@ export class Workflow {
       'success',
       input.onboardingContext,
       transitionContext,
-      input.onboardingId,
+      {
+        onboardingId: input.onboardingId,
+        customerId: input.customerId,
+        customerExternalId: input.customerExternalId,
+      },
       terminalInvalidState,
       input.onboardingScores,
       input.continuation,
@@ -492,7 +504,7 @@ export class Workflow {
     trigger: WorkflowTransitionStatus,
     onboardingContext: Readonly<Record<string, unknown>>,
     transitionContext: Readonly<Record<string, unknown>>,
-    onboardingId: string,
+    onboarding: Omit<ConnectorExecutionContext, 'stepName'>,
     terminalInvalidState: WorkflowNextState,
     onboardingScores: Readonly<Record<string, number>>,
     continuation?: Readonly<{
@@ -513,15 +525,12 @@ export class Workflow {
         ? await this.connectorExecutionPort.resume(
             currentStep.connectors,
             connectorContext,
-            {
-              onboardingId,
-              stepName: currentStep.name,
-            },
+            { ...onboarding, stepName: currentStep.name },
             continuation.resolvedConnector.connectorOrder,
             continuation.resolvedConnector.result,
           )
         : await this.connectorExecutionPort.execute(currentStep.connectors, connectorContext, {
-            onboardingId,
+            ...onboarding,
             stepName: currentStep.name,
           });
 

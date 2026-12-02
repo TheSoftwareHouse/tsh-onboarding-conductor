@@ -265,7 +265,12 @@ describe('OTP connector over email (e2e)', () => {
           .get(SmtpEmailOtpConnector)
           .execute({
             declaration: { order: 0, config: { operation: 'check', channel: 'email' } },
-            execution: { onboardingId, stepName: 'verify_code' },
+            execution: {
+              onboardingId,
+              stepName: 'verify_code',
+              customerId: null,
+              customerExternalId: null,
+            },
             context: {},
             payload: { recipient: EMAIL, code: WRONG_CODE },
             payloadFieldSources: { recipient: 'email', code: 'verificationCode' },

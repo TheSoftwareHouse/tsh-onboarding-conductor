@@ -164,6 +164,8 @@ export type StepPublication = {
   readonly documents?: readonly PublishedDocument[];
   readonly documentOptions?: readonly PublishedDocumentOption[];
   readonly questionnaireItems?: readonly PublishedQuestionnaireItem[];
+  /** The step creates the onboarding's customer; the compiler turns it into the root `customer`. */
+  readonly createsCustomer?: true;
 };
 
 /**

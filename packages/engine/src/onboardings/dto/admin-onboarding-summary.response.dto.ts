@@ -95,6 +95,16 @@ export class AdminOnboardingSummaryResponseDto {
   scores!: Record<string, number>;
 
   @ApiProperty({
+    type: String,
+    format: 'uuid',
+    nullable: true,
+    description:
+      'The customer the onboarding created at its create-customer step; null until that step is ' +
+      'accepted, and for workflows without one.',
+  })
+  customerId!: string | null;
+
+  @ApiProperty({
     ...ONBOARDING_AGREEMENT_STATUS_ENUM,
     description:
       'Aggregated over every agreement family the onboarding holds, as the ' +

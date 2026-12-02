@@ -26,7 +26,12 @@ const createInput = (
   overrides: Partial<ConnectorExecutionInput> = {},
 ): ConnectorExecutionInput => ({
   declaration: { order: 1, config },
-  execution: { onboardingId: 'onboarding-1', stepName: 'collect_customer' },
+  execution: {
+    onboardingId: 'onboarding-1',
+    stepName: 'collect_customer',
+    customerId: null,
+    customerExternalId: null,
+  },
   context: { email: 'user@example.com', age: 42 },
   payload: { customerEmail: 'user@example.com', customerAge: 42 },
   payloadFieldSources: { customerEmail: 'email', customerAge: 'age' },
@@ -319,6 +324,36 @@ describe('HttpRequestConnector', () => {
         ),
       ).rejects.toThrow('request.url could not be resolved');
       expect(fetchSpy).not.toHaveBeenCalled();
+    });
+
+    it('keeps an execution value inside one path segment of the request url', async () => {
+      fetchSpy.mockResolvedValue(jsonResponse(200));
+
+      await createConnector().execute(
+        createInput(
+          {
+            request: {
+              method: 'GET',
+              url: 'https://api.example.com/v1/customers/{{execution.customerExternalId}}',
+              query: { onboarding: '{{execution.onboardingId}}' },
+            },
+          },
+          {
+            execution: {
+              onboardingId: 'onboarding-1',
+              stepName: 'collect_customer',
+              customerId: null,
+              customerExternalId: 'a/b?c#d..',
+            },
+          },
+        ),
+      );
+
+      const { url } = lastRequest();
+
+      expect(url.pathname).toBe('/v1/customers/a%2Fb%3Fc%23d..');
+      expect(url.search).toBe('?onboarding=onboarding-1');
+      expect(url.hash).toBe('');
     });
 
     it('does not log resolved secrets', async () => {

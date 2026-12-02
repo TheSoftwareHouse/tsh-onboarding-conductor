@@ -90,6 +90,16 @@ export class ListAdminOnboardingsQueryDto extends PaginationQueryDto {
   @IsUUID()
   onboardingId?: string;
 
+  @ApiPropertyOptional({
+    format: 'uuid',
+    description:
+      "Only onboardings linked to this customer: the customer's onboardings and their outcomes.",
+  })
+  @ValidateIf((_, value) => value !== undefined && value !== null)
+  @IsString()
+  @IsUUID()
+  customerId?: string;
+
   /**
    * The derived agreement status, as the `onboarding_agreement_statuses` view computes it.
    * Narrowed to the three declared values, so an unknown label is a 400 rather than a page that

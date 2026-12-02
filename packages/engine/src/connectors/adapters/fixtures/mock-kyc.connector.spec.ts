@@ -7,7 +7,12 @@ const buildInput = (): ConnectorExecutionInput => ({
     order: 1,
     config: {},
   },
-  execution: { onboardingId: 'onboarding-123', stepName: 'collect_email' },
+  execution: {
+    onboardingId: 'onboarding-123',
+    stepName: 'collect_email',
+    customerId: null,
+    customerExternalId: null,
+  },
   context: { email: 'person@example.com', acceptedTerms: true },
   payload: { email: 'person@example.com', acceptedTerms: true },
   payloadFieldSources: { email: 'email', acceptedTerms: 'acceptedTerms' },

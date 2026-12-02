@@ -1,10 +1,22 @@
+import type { ConnectorExecutionContext } from '../../../ports/connector-adapter.port';
 import type { HttpConnectorSecrets } from '../../../../config/http-connector-secrets.config';
 
 export const TEMPLATE_ROOTS = ['payload', 'secrets', 'execution'] as const;
 
 export type TemplateRoot = (typeof TEMPLATE_ROOTS)[number];
 
-export const EXECUTION_TEMPLATE_KEYS = ['onboardingId', 'stepName'] as const;
+/**
+ * `customerId` and `customerExternalId` are null until the onboarding has a customer. A null is
+ * treated like any other null value in the scope: a placeholder that is the whole value resolves
+ * to null, and one embedded in text fails with "must resolve to a scalar" (as a payload field
+ * holding null does). It is not rendered as an empty string.
+ */
+export const EXECUTION_TEMPLATE_KEYS = [
+  'onboardingId',
+  'stepName',
+  'customerId',
+  'customerExternalId',
+] as const;
 
 export type ExecutionTemplateKey = (typeof EXECUTION_TEMPLATE_KEYS)[number];
 
@@ -17,7 +29,7 @@ export type TemplateReference = {
 export type TemplateScope = {
   readonly payload: Readonly<Record<string, unknown>>;
   readonly secrets: HttpConnectorSecrets;
-  readonly execution: Readonly<{ onboardingId: string; stepName: string }>;
+  readonly execution: ConnectorExecutionContext;
 };
 
 type TemplateSegment =
@@ -145,12 +157,48 @@ const resolveReference = (reference: TemplateReference, scope: TemplateScope): u
   return scope.execution[reference.path[0] as ExecutionTemplateKey];
 };
 
-export function resolveTemplateValue(value: unknown, scope: TemplateScope): unknown {
+export type ResolveTemplateOptions = {
+  /**
+   * Percent-encodes every value of the `execution` namespace, for a template that is a URL: an
+   * onboarding or customer id the consumer chose could otherwise carry a `/`, `?` or `#` into the
+   * path or query. Payload and secret values are the author's own and are left as they are.
+   */
+  readonly encodeExecutionValues?: boolean;
+};
+
+const DOT_SEGMENTS = new Set(['.', '..']);
+
+/** `encodeURIComponent` leaves a lone `.` or `..` as it is, and a URL parser reads either as navigation. */
+const encodeExecutionValue = (reference: TemplateReference, resolved: unknown): unknown => {
+  if (reference.root !== 'execution' || typeof resolved !== 'string') {
+    return resolved;
+  }
+
+  if (DOT_SEGMENTS.has(resolved)) {
+    throw new Error(
+      `Placeholder "{{${reference.expression}}}" resolves to "${resolved}", which a URL reads as a path segment`,
+    );
+  }
+
+  return encodeURIComponent(resolved);
+};
+
+export function resolveTemplateValue(
+  value: unknown,
+  scope: TemplateScope,
+  options: ResolveTemplateOptions = {},
+): unknown {
+  const resolveOne = (reference: TemplateReference): unknown => {
+    const resolved = resolveReference(reference, scope);
+
+    return options.encodeExecutionValues ? encodeExecutionValue(reference, resolved) : resolved;
+  };
+
   if (typeof value === 'string') {
     const segments = parseTemplate(value);
 
     if (segments.length === 1 && segments[0].kind === 'reference') {
-      return resolveReference(segments[0].reference, scope);
+      return resolveOne(segments[0].reference);
     }
 
     return segments
@@ -159,7 +207,7 @@ export function resolveTemplateValue(value: unknown, scope: TemplateScope): unkn
           return segment.text;
         }
 
-        const resolved = resolveReference(segment.reference, scope);
+        const resolved = resolveOne(segment.reference);
 
         if (typeof resolved === 'object' || resolved === undefined) {
           throw new Error(
@@ -173,12 +221,12 @@ export function resolveTemplateValue(value: unknown, scope: TemplateScope): unkn
   }
 
   if (Array.isArray(value)) {
-    return value.map((item) => resolveTemplateValue(item, scope));
+    return value.map((item) => resolveTemplateValue(item, scope, options));
   }
 
   if (isPlainObject(value)) {
     return Object.fromEntries(
-      Object.entries(value).map(([key, item]) => [key, resolveTemplateValue(item, scope)]),
+      Object.entries(value).map(([key, item]) => [key, resolveTemplateValue(item, scope, options)]),
     );
   }
 

@@ -86,7 +86,12 @@ const input = (
   channel = 'email',
 ): ConnectorExecutionInput => ({
   declaration: { order: 0, config: { operation, channel } },
-  execution: { onboardingId: ONBOARDING_ID, stepName: 'verify' },
+  execution: {
+    onboardingId: ONBOARDING_ID,
+    stepName: 'verify',
+    customerId: null,
+    customerExternalId: null,
+  },
   context: {},
   payload,
   payloadFieldSources: { recipient: 'email', code: 'verificationCode' },

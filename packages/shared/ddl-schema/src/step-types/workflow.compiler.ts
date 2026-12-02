@@ -1,13 +1,14 @@
 import Ajv, { type AnySchema, type ValidateFunction } from 'ajv';
 import { failSchemaValidation } from '../schema/schema-failure';
 import { getWorkflowJsonSchema } from '../schema/workflow-json-schema';
-import type {
-  CompiledWorkflowDefinition,
-  CompiledWorkflowStep,
-  RawWorkflowDefinition,
-  RawWorkflowStepEdge,
-  RawWorkflowStepEdgeArm,
-  RawWorkflowTransition,
+import {
+  CUSTOMER_MODE,
+  type CompiledWorkflowDefinition,
+  type CompiledWorkflowStep,
+  type RawWorkflowDefinition,
+  type RawWorkflowStepEdge,
+  type RawWorkflowStepEdgeArm,
+  type RawWorkflowTransition,
 } from '../workflow-contract';
 import { failWorkflow, type WorkflowInvalidPath } from '../workflow-invalid.error';
 import {
@@ -294,6 +295,36 @@ export const compileWorkflowReport = (input: unknown): WorkflowCompilationReport
     steps.push(...compiled);
   }
 
+  // The one step that publishes `createsCustomer` owns the root declaration. Read from the
+  // publications directly: the declaration is document-wide, so it must not be scoped to a step's
+  // ancestors the way `contract` is.
+  const customerPublishers = resolved.filter(
+    (entry) => entry.definition.publish?.(entry.config).createsCustomer === true,
+  );
+
+  if (customerPublishers.length > 1) {
+    failWorkflow('INVALID_VALUE', customerPublishers[1].path);
+  }
+
+  if (
+    customerPublishers.length === 1 &&
+    definition.customer !== undefined &&
+    definition.customer.step !== customerPublishers[0].step.name
+  ) {
+    failWorkflow('INVALID_VALUE', 'customer.step');
+  }
+
+  const customerStepName = customerPublishers[0]?.step.name ?? definition.customer?.step;
+  const customer =
+    customerStepName === undefined
+      ? undefined
+      : {
+          mode: definition.customer?.mode ?? CUSTOMER_MODE.creates,
+          step:
+            entryStepByName.get(customerStepName) ??
+            failWorkflow('UNKNOWN_TARGET', 'customer.step'),
+        };
+
   const initialStep = definition.initial ?? definition.steps[0].name;
   const initial = entryStepByName.get(initialStep) ?? failWorkflow('INVALID_VALUE', 'initial');
 
@@ -315,6 +346,7 @@ export const compileWorkflowReport = (input: unknown): WorkflowCompilationReport
       ...(definition.webhook === undefined ? {} : { webhook: definition.webhook }),
       ...(definition.scoring === undefined ? {} : { scoring: definition.scoring }),
       ...(agreements === undefined ? {} : { agreements }),
+      ...(customer === undefined ? {} : { customer }),
       steps,
     },
     steps: resolved.map((entry) => ({

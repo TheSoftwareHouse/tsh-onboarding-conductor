@@ -1,4 +1,5 @@
-import { EntityManager, In, SelectQueryBuilder } from 'typeorm';
+import { EntityManager, In, IsNull, Not, SelectQueryBuilder } from 'typeorm';
+import { TERMINAL_WORKFLOW_STATUSES } from '@tsh/ddl-schema';
 import { NOT_ACCEPTED_AGREEMENT_STATUS } from '../agreements/agreement.types';
 import { paginateQueryBuilder, resolvePaginationWindow, type PaginatedResult } from '../pagination';
 import { OnboardingAgreementStatusView } from './entity/onboarding-agreement-status.view';
@@ -19,6 +20,7 @@ export interface InitialOnboardingData {
   rejectionReason: OnboardingEntity['rejectionReason'];
   scores: Record<string, number>;
   pendingConnector: OnboardingEntity['pendingConnector'];
+  customerExternalId: string | null;
 }
 
 export class OnboardingsRepository {
@@ -34,6 +36,26 @@ export class OnboardingsRepository {
     const onboarding = repository.create(data);
 
     return repository.save(onboarding);
+  }
+
+  /**
+   * Whether an onboarding of the organization still on its way holds the external id without a
+   * customer yet: it will claim the id when it reaches the create-customer step, so a second
+   * start with the same id must not be accepted.
+   */
+  async existsOpenWithoutCustomer(
+    manager: EntityManager,
+    organizationId: string,
+    customerExternalId: string,
+  ): Promise<boolean> {
+    return manager.getRepository(OnboardingEntity).exists({
+      where: {
+        organizationId,
+        customerExternalId,
+        customerId: IsNull(),
+        status: Not(In([...TERMINAL_WORKFLOW_STATUSES])),
+      },
+    });
   }
 
   async lockAndRefreshPreflight(
@@ -62,6 +84,8 @@ export class OnboardingsRepository {
       rejectionReason: persistedOnboarding.rejectionReason,
       scores: persistedOnboarding.scores,
       pendingConnector: persistedOnboarding.pendingConnector,
+      customerId: persistedOnboarding.customerId,
+      customerExternalId: persistedOnboarding.customerExternalId,
     });
   }
 
@@ -184,6 +208,12 @@ export class OnboardingsRepository {
     if (filters.onboardingId !== undefined) {
       queryBuilder.andWhere('onboarding.id = :onboardingId', {
         onboardingId: filters.onboardingId,
+      });
+    }
+
+    if (filters.customerId !== undefined) {
+      queryBuilder.andWhere('onboarding.customerId = :customerId', {
+        customerId: filters.customerId,
       });
     }
 

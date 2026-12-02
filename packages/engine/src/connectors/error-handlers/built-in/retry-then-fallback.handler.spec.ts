@@ -20,7 +20,12 @@ const buildDeclaration = (): NormalizedWorkflowConnectorFallback => ({
 
 const buildFailure = (overrides: Partial<ConnectorFailure> = {}): ConnectorFailure => ({
   declaration: buildDeclaration(),
-  execution: { onboardingId: 'onboarding-1', stepName: 'send_notification' },
+  execution: {
+    onboardingId: 'onboarding-1',
+    stepName: 'send_notification',
+    customerId: null,
+    customerExternalId: null,
+  },
   error: new Error('boom'),
   attempt: 1,
   retry: DEFAULT_CONNECTOR_RETRY,

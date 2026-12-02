@@ -86,10 +86,23 @@ describe('Default organization (e2e)', () => {
     await app?.close();
   });
 
+  /**
+   * Migration 0005 keys `customers` to `auth."organization"` with `RESTRICT`, so emptying the
+   * organizations needs any customers out of the way first. Runs inside the rolled-back
+   * transaction, like everything else here, so the shared volume keeps its rows.
+   */
+  const detachCustomers = async (queryRunner: QueryRunner): Promise<void> => {
+    await queryRunner.query(
+      'UPDATE onboardings SET customer_id = NULL WHERE customer_id IS NOT NULL',
+    );
+    await queryRunner.query('DELETE FROM customers');
+  };
+
   it('seeds exactly one default organization when none exists', async () => {
     await inRolledBackTransaction(async (queryRunner) => {
       const migration = new OrganizationOwnership0004();
       await migration.down(queryRunner);
+      await detachCustomers(queryRunner);
       await queryRunner.query('DELETE FROM auth."organization"');
 
       await migration.up(queryRunner);
@@ -107,6 +120,7 @@ describe('Default organization (e2e)', () => {
     await inRolledBackTransaction(async (queryRunner) => {
       const migration = new OrganizationOwnership0004();
       await migration.down(queryRunner);
+      await detachCustomers(queryRunner);
       await queryRunner.query('DELETE FROM auth."organization"');
 
       // Better-auth ids are not UUIDs, and the older one is inserted second on purpose.

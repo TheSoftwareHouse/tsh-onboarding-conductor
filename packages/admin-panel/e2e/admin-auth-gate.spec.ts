@@ -106,6 +106,10 @@ test.describe('admin panel sign-in gate @auth-enabled', () => {
   }) => {
     await signInWithTwoFactor(page, OPERATOR_EMAIL);
     await expect(page.getByRole('table')).toBeVisible();
+    // The session change after sign-in resets the cache and reloads the list. Wait until that
+    // reload has settled: a reload still in flight when the cookies go would hit the 401 itself,
+    // swap in the sign-in form, and leave nothing for the click below.
+    await expect(page.getByRole('button', { name: 'Reload' })).toBeEnabled();
 
     // The session ends outside the panel (expired or revoked); the next read is what notices.
     await context.clearCookies();

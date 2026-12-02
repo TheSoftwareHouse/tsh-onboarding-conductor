@@ -376,6 +376,22 @@ export type RawWorkflowAgreementDeclaration = {
   acceptedWhen: string;
 };
 
+/** How a workflow obtains the customer an onboarding belongs to. Story 2.2 adds the other modes. */
+export const CUSTOMER_MODE = { creates: 'creates' } as const;
+
+export type WorkflowCustomerMode = (typeof CUSTOMER_MODE)[keyof typeof CUSTOMER_MODE];
+
+/**
+ * The customer an onboarding creates, declared at the root like an agreement: the step whose
+ * accepted submit creates it is named rather than implied. A `create-customer` step publishes the
+ * declaration, so an author seldom writes one; a compiled document carries it.
+ */
+export type WorkflowCustomerDeclaration = {
+  readonly mode: typeof CUSTOMER_MODE.creates;
+  /** The step whose accepted submit creates the customer. */
+  readonly step: string;
+};
+
 /**
  * One step as an author writes it: an instance of a step type. It compiles to one or more of the
  * runtime steps below — one for most types, named after this step; several for a type such as
@@ -431,6 +447,8 @@ export type RawWorkflowDefinition = {
    * names the step whose submit observes it.
    */
   agreements?: RawWorkflowAgreementDeclaration[];
+  /** Published by a `create-customer` step; a hand-written one must name that same step. */
+  customer?: WorkflowCustomerDeclaration;
   meta?: RawWorkflowMeta;
   steps: RawWorkflowStep[];
 };
@@ -461,6 +479,8 @@ export type CompiledWorkflowDefinition = {
   scoring?: Record<string, RawWorkflowScoreDeclaration>;
   /** Carried through the compile unchanged, except that `step` names the compiled entry step. */
   agreements?: RawWorkflowAgreementDeclaration[];
+  /** Carried through the compile with `step` naming the compiled entry step. */
+  customer?: WorkflowCustomerDeclaration;
 };
 
 export type NormalizedWorkflowField = {
@@ -554,4 +574,6 @@ export type NormalizedWorkflowDefinition = {
   scores: Readonly<Record<string, NormalizedWorkflowScore>>;
   /** Empty on a workflow declaring none, so every consumer reads one shape. */
   agreements: readonly NormalizedWorkflowAgreementDeclaration[];
+  /** Absent on a workflow that creates no customer. */
+  customer?: WorkflowCustomerDeclaration;
 };

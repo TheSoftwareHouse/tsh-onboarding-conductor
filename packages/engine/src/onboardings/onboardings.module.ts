@@ -4,6 +4,7 @@ import { AgreementsModule } from '../agreements/agreements.module';
 import { AuditModule } from '../audit/audit.module';
 import { AuthModule } from '../auth/auth.module';
 import { ConnectorsModule } from '../connectors/connectors.module';
+import { CustomersModule } from '../customers/customers.module';
 import { OrganizationsModule } from '../organizations/organizations.module';
 import { StorageModule } from '../storage/storage.module';
 import { WebhookModule } from '../webhook/webhook.module';
@@ -32,6 +33,7 @@ import { UnsupportedManualReviewActionPipe } from './transport/unsupported-manua
     AuthModule,
     WorkflowsModule,
     ConnectorsModule,
+    CustomersModule,
     OrganizationsModule,
     StorageModule,
     forwardRef(() => WebhookModule),

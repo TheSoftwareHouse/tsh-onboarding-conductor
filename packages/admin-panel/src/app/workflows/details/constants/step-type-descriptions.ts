@@ -18,6 +18,7 @@ const STEP_TYPE_DESCRIPTIONS: Record<StepTypeName, string> = {
   [STEP_TYPE.manualReview]: 'Waits for an operator to approve or reject.',
   [STEP_TYPE.httpCall]: 'Calls an HTTP endpoint, maps the response.',
   [STEP_TYPE.notify]: "Messages a field's address through a connector.",
+  [STEP_TYPE.createCustomer]: "Creates the onboarding's customer when the step is submitted.",
   [STEP_TYPE.connectorCall]: 'Calls connectors; can route to rejected.',
   [STEP_TYPE.waitForExternal]: 'Pauses until an outside system sends its fields.',
   [STEP_TYPE.custom]: 'A hand-written compiled step, for edge cases.',

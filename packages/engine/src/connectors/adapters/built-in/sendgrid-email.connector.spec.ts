@@ -43,6 +43,8 @@ const createInput = (payload: Record<string, unknown> = {}) => ({
   execution: {
     onboardingId: 'onboarding-1',
     stepName: 'send-email',
+    customerId: null,
+    customerExternalId: null,
   },
   context: {},
   payload,
