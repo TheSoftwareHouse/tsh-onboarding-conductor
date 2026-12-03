@@ -122,6 +122,21 @@ describe('CustomersRepository', () => {
       expect(findOne).toHaveBeenCalledWith({ where: { organizationId: 'org-1', id: 'c-1' } });
     });
 
+    it.each(['pessimistic_write', 'pessimistic_read'] as const)(
+      'takes a %s row lock when asked',
+      async (mode) => {
+        const { sut, manager, findOne } = createHarness();
+        findOne.mockResolvedValue({ id: 'c-1' });
+
+        await sut.findById(manager, 'org-1', 'c-1', mode);
+
+        expect(findOne).toHaveBeenCalledWith({
+          where: { organizationId: 'org-1', id: 'c-1' },
+          lock: { mode },
+        });
+      },
+    );
+
     it.each([[null], [undefined], ['']])(
       'returns null without a query for the id %p',
       async (id) => {

@@ -538,7 +538,10 @@ At runtime the declaration drives two things:
 'customer-external-id:<organization id>:<id>', 0))`, so two concurrent starts with one id
      serialise: the second waits for the first to commit and then finds its onboarding. The partial
      index `idx_onboardings_organization_customer_external_id` on `onboardings (organization_id,
-customer_external_id) WHERE customer_id IS NULL` serves the second check.
+customer_external_id) WHERE customer_id IS NULL` serves the second check. Linking an existing
+     customer claims no external id and takes no advisory lock; it reads the customer row `FOR SHARE`
+     (`pessimistic_read`) to copy its external id, so a concurrent change of that id waits for the
+     start to commit.
 - **Submit.** When the declared step is accepted and took one of its declared transitions (even
   one that leads into a `rejected` or `invalid` terminal) and the onboarding holds no customer,
   `OnboardingsService` creates one in the onboarding's organization, with the stored external id,
@@ -562,7 +565,8 @@ values through `execution` (§4). Decision records
 [0058](decisions/0058-customer-modes-for-existing-customers.md) have the reasoning.
 
 **Changing the external ID.** An operator sets, changes or clears a customer's external ID with
-`PATCH /v1/admin/customers/:id` (§11). In one transaction the service takes the same
+`PATCH /v1/admin/customers/:id` (§11). In one transaction the service reads the customer row `FOR UPDATE` (`pessimistic_write`), which
+serialises it with a start linking that customer and with a second change, then takes the same
 `lockExternalId` advisory lock start takes (for a non-null value), refuses a claimed id with
 `409 CUSTOMER_EXTERNAL_ID_TAKEN` through `isExternalIdClaimed`, saves the customer, rewrites
 `onboardings.customer_external_id` on the customer's non-terminal onboardings only (finished

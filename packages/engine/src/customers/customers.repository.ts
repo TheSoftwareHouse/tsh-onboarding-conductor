@@ -9,6 +9,8 @@ import { CustomerExternalIdTakenError } from './errors/customer-external-id-take
 
 export const CUSTOMER_EXTERNAL_ID_UNIQUE_INDEX = 'uq_customers_organization_external_id';
 
+export type CustomerRowLock = 'pessimistic_write' | 'pessimistic_read';
+
 export type CreateCustomerInput = {
   organizationId: string;
   externalId: string | null;
@@ -73,17 +75,24 @@ export class CustomersRepository {
     return manager.getRepository(CustomerEntity).findOne({ where: { organizationId, externalId } });
   }
 
-  /** Scoped to the organization: another organization's customer is no customer here. */
+  /**
+   * Scoped to the organization: another organization's customer is no customer here. `lock` takes
+   * a row lock until the transaction ends: `pessimistic_write` for a change of the row,
+   * `pessimistic_read` for a copy of its external id that must not go stale before commit.
+   */
   async findById(
     manager: EntityManager,
     organizationId: string,
     id: string,
+    lock?: CustomerRowLock,
   ): Promise<CustomerEntity | null> {
     if (id === null || id === undefined || id === '') {
       return null;
     }
 
-    return manager.getRepository(CustomerEntity).findOne({ where: { organizationId, id } });
+    return manager
+      .getRepository(CustomerEntity)
+      .findOne({ where: { organizationId, id }, ...(lock && { lock: { mode: lock } }) });
   }
 
   /**

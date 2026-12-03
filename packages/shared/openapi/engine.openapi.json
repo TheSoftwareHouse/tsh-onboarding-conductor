@@ -7296,7 +7296,7 @@
             "name": "id",
             "required": true,
             "in": "path",
-            "description": "The customer's id.",
+            "description": "The customer id.",
             "schema": {
               "format": "uuid",
               "type": "string"
@@ -7444,7 +7444,7 @@
             "name": "id",
             "required": true,
             "in": "path",
-            "description": "The customer's id.",
+            "description": "The customer id.",
             "schema": {
               "format": "uuid",
               "type": "string"

@@ -1,5 +1,5 @@
 import { Body, Controller, Get, Param, Patch, Query, Req } from '@nestjs/common';
-import { ApiOkResponse, ApiOperation, ApiTags } from '@nestjs/swagger';
+import { ApiOkResponse, ApiOperation, ApiParam, ApiTags } from '@nestjs/swagger';
 import { AdminRoute } from '../auth/admin-route.decorator';
 import { resolveOperatorId, type AdminAuthenticatedRequest } from '../auth/admin-session.guard';
 import { CustomerExternalIdTakenException } from '../onboardings/errors/customer-external-id-taken.exception';
@@ -56,6 +56,7 @@ export class CustomersController {
       "The customer with its external ID. An unknown id and another organization's id answer " +
       'the same `404`.',
   })
+  @ApiParam({ name: 'id', format: 'uuid', description: 'The customer id.' })
   @ApiOkResponse({ type: CustomerResponseDto, description: 'The customer.' })
   @ApiErrorResponses(VALIDATION_ERROR, CustomerNotFoundException)
   async get(@Param() { id }: CustomerIdParamsDto): Promise<CustomerResponseDto> {
@@ -74,6 +75,7 @@ export class CustomersController {
       'onboardings in the same transaction; finished onboardings keep the value they ran with. ' +
       'The change is audited as `customer.external_id_changed`.',
   })
+  @ApiParam({ name: 'id', format: 'uuid', description: 'The customer id.' })
   @ApiOkResponse({ type: CustomerResponseDto, description: 'The updated customer.' })
   @ApiErrorResponses(VALIDATION_ERROR, CustomerNotFoundException, CustomerExternalIdTakenException)
   async update(

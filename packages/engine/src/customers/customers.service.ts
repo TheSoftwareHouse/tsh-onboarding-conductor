@@ -21,16 +21,15 @@ export class CustomersService {
 
   /** @throws CustomerNotFoundException for an unknown id and for another organization's. */
   async get(id: string): Promise<CustomerEntity> {
-    return this.dataSource.transaction(async (manager) => {
-      const organizationId = await this.organizationsRepository.getDefaultId(manager);
-      const customer = await this.customersRepository.findById(manager, organizationId, id);
+    const manager = this.dataSource.manager;
+    const organizationId = await this.organizationsRepository.getDefaultId(manager);
+    const customer = await this.customersRepository.findById(manager, organizationId, id);
 
-      if (customer === null) {
-        throw new CustomerNotFoundException();
-      }
+    if (customer === null) {
+      throw new CustomerNotFoundException();
+    }
 
-      return customer;
-    });
+    return customer;
   }
 
   async list(filters: ListCustomersFilters): Promise<PaginatedResult<CustomerEntity>> {
@@ -56,7 +55,14 @@ export class CustomersService {
     try {
       return await this.dataSource.transaction(async (manager) => {
         const organizationId = await this.organizationsRepository.getDefaultId(manager);
-        const customer = await this.customersRepository.findById(manager, organizationId, id);
+        // Row lock: a start linking this customer waits, and a second change reads the committed
+        // value, so neither copies or records a stale external id.
+        const customer = await this.customersRepository.findById(
+          manager,
+          organizationId,
+          id,
+          'pessimistic_write',
+        );
 
         if (customer === null) {
           throw new CustomerNotFoundException();

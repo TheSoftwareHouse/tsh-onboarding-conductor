@@ -1036,7 +1036,7 @@ export class AuditService {
     } as AgreementLinkedAuditMetadata | AgreementAcceptedAuditMetadata;
   }
 
-  /** Allowlists draft metadata to the identifiers; the rename pair is dropped when absent. */
+  /** Allowlists customer external-id change metadata to the three known fields. */
   private filterCustomerMetadata(
     metadata: CustomerExternalIdChangedAuditMetadata,
   ): CustomerExternalIdChangedAuditMetadata {
@@ -1047,6 +1047,7 @@ export class AuditService {
     };
   }
 
+  /** Allowlists draft metadata to the identifiers; the rename pair is dropped when absent. */
   private filterWorkflowDraftMetadata(
     metadata: WorkflowDraftAuditMetadata,
   ): WorkflowDraftAuditMetadata {

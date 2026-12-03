@@ -2569,6 +2569,7 @@ describe('OnboardingsService', () => {
             manager,
             DEFAULT_ORGANIZATION_ID,
             EXISTING_ID,
+            'pessimistic_read',
           );
           expect(harness.repository.createInitial).toHaveBeenCalledWith(
             manager,

@@ -125,6 +125,20 @@ describe('CustomersService', () => {
       expect(auditService.logCustomer).not.toHaveBeenCalled();
     });
 
+    it('reads the customer under a write row lock before comparing', async () => {
+      const { sut, customersRepository, manager } = createSut();
+      customersRepository.findById.mockResolvedValue(createCustomer('X'));
+
+      await sut.updateExternalId(CUSTOMER_ID, 'Y', 'op');
+
+      expect(customersRepository.findById).toHaveBeenCalledWith(
+        manager,
+        ORGANIZATION_ID,
+        CUSTOMER_ID,
+        'pessimistic_write',
+      );
+    });
+
     it('answers 409 for a claimed value and writes nothing', async () => {
       const { sut, customersRepository, auditService, manager } = createSut();
       customersRepository.findById.mockResolvedValue(createCustomer('X'));
