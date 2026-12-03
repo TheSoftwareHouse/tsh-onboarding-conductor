@@ -4857,7 +4857,7 @@
             }
           },
           "404": {
-            "description": "`WORKFLOW_NOT_FOUND`: No published workflow has this id, or no revision of it carries the pinned version.\n\n`CUSTOMER_NOT_FOUND`: No customer with the `customerId` in the start body exists in the onboarding's organization.",
+            "description": "`WORKFLOW_NOT_FOUND`: No published workflow has this id, or no revision of it carries the pinned version.\n\n`CUSTOMER_NOT_FOUND`: No customer with the given id exists in the organization, whether it is a `customerId` in an onboarding's start body or the id of a customer route.",
             "content": {
               "application/json": {
                 "schema": {
@@ -4883,7 +4883,7 @@
             }
           },
           "409": {
-            "description": "`CUSTOMER_EXTERNAL_ID_TAKEN`: A customer of the organization already has this `customerExternalId`, at start or when the step creates the customer.",
+            "description": "`CUSTOMER_EXTERNAL_ID_TAKEN`: A customer of the organization, or an open onboarding that has not created its customer yet, already holds this external ID. Raised for a `customerExternalId` at start, when the step creates the customer, and when a customer route sets the ID.",
             "content": {
               "application/json": {
                 "schema": {
@@ -5263,7 +5263,7 @@
             }
           },
           "409": {
-            "description": "`ONBOARDING_COMPLETED`: The onboarding is already approved or completed and accepts no further moves.\n\n`ONBOARDING_AWAITING_CONNECTOR`: The onboarding is parked on an asynchronous connector and accepts no client submit until its callback, or an operator reconcile, decides the step; `pendingConnector` names the connector. Poll the state rather than resubmitting: a resubmit would open a second provider attempt.\n\n`UNKNOWN_WORKFLOW_EVALUATION`: The workflow produced no outcome the engine can apply; the onboarding is left unchanged.\n\n`CUSTOMER_EXTERNAL_ID_TAKEN`: A customer of the organization already has this `customerExternalId`, at start or when the step creates the customer.",
+            "description": "`ONBOARDING_COMPLETED`: The onboarding is already approved or completed and accepts no further moves.\n\n`ONBOARDING_AWAITING_CONNECTOR`: The onboarding is parked on an asynchronous connector and accepts no client submit until its callback, or an operator reconcile, decides the step; `pendingConnector` names the connector. Poll the state rather than resubmitting: a resubmit would open a second provider attempt.\n\n`UNKNOWN_WORKFLOW_EVALUATION`: The workflow produced no outcome the engine can apply; the onboarding is left unchanged.\n\n`CUSTOMER_EXTERNAL_ID_TAKEN`: A customer of the organization, or an open onboarding that has not created its customer yet, already holds this external ID. Raised for a `customerExternalId` at start, when the step creates the customer, and when a customer route sets the ID.",
             "content": {
               "application/json": {
                 "schema": {
@@ -5822,7 +5822,7 @@
             }
           },
           "409": {
-            "description": "`ONBOARDING_COMPLETED`: The onboarding is already approved or completed and accepts no further moves.\n\n`MANUAL_TRANSITION_NOT_AVAILABLE`: The current step declares no transition for this manual trigger.\n\n`UNKNOWN_WORKFLOW_EVALUATION`: The workflow produced no outcome the engine can apply; the onboarding is left unchanged.\n\n`CUSTOMER_EXTERNAL_ID_TAKEN`: A customer of the organization already has this `customerExternalId`, at start or when the step creates the customer.",
+            "description": "`ONBOARDING_COMPLETED`: The onboarding is already approved or completed and accepts no further moves.\n\n`MANUAL_TRANSITION_NOT_AVAILABLE`: The current step declares no transition for this manual trigger.\n\n`UNKNOWN_WORKFLOW_EVALUATION`: The workflow produced no outcome the engine can apply; the onboarding is left unchanged.\n\n`CUSTOMER_EXTERNAL_ID_TAKEN`: A customer of the organization, or an open onboarding that has not created its customer yet, already holds this external ID. Raised for a `customerExternalId` at start, when the step creates the customer, and when a customer route sets the ID.",
             "content": {
               "application/json": {
                 "schema": {
@@ -7136,6 +7136,489 @@
           "Admin: onboardings"
         ]
       }
+    },
+    "/v1/admin/customers": {
+      "get": {
+        "description": "One page of the organization's customers, newest first. With `externalId`, the page holds the customer holding that external ID, or nothing.",
+        "operationId": "listCustomers",
+        "parameters": [
+          {
+            "name": "page",
+            "required": false,
+            "in": "query",
+            "description": "The page to read, counted from 1.",
+            "schema": {
+              "minimum": 1,
+              "default": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "name": "limit",
+            "required": false,
+            "in": "query",
+            "description": "Rows per page.",
+            "schema": {
+              "minimum": 1,
+              "maximum": 100,
+              "default": 20,
+              "type": "integer"
+            }
+          },
+          {
+            "name": "externalId",
+            "required": false,
+            "in": "query",
+            "description": "Only the customer holding this external ID: the page holds it, or nothing.",
+            "schema": {
+              "minLength": 1,
+              "maxLength": 255,
+              "example": "crm-4711",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "One page of customers.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ListCustomersResponseDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The body or query violates its declared shape; `message` names each violated rule.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NestHttpError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`ADMIN_SESSION_REQUIRED`: There is no valid admin session; sign in again.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ApiError"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "ADMIN_SESSION_REQUIRED"
+                          ]
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`ADMIN_ORIGIN_REFUSED`: A write sent from a page on another origin. The session cookie travels with any same-site request, so the origin is what tells the panel's own write from a forged one.\n\n`ADMIN_PERMISSION_MISSING`: The session is valid but neither the platform role nor the active organization grants the permission this route needs; signing in again cannot fix this.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ApiError"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "ADMIN_ORIGIN_REFUSED",
+                            "ADMIN_PERMISSION_MISSING"
+                          ]
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`AUTH_UNAVAILABLE`: The auth store could not be reached, so the session was never judged. Retry.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ApiError"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "AUTH_UNAVAILABLE"
+                          ]
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "adminSession": []
+          }
+        ],
+        "summary": "List customers",
+        "tags": [
+          "Admin: customers"
+        ]
+      }
+    },
+    "/v1/admin/customers/{id}": {
+      "get": {
+        "description": "The customer with its external ID. An unknown id and another organization's id answer the same `404`.",
+        "operationId": "getCustomer",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "description": "The customer's id.",
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The customer.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CustomerResponseDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The body or query violates its declared shape; `message` names each violated rule.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NestHttpError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`ADMIN_SESSION_REQUIRED`: There is no valid admin session; sign in again.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ApiError"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "ADMIN_SESSION_REQUIRED"
+                          ]
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`ADMIN_ORIGIN_REFUSED`: A write sent from a page on another origin. The session cookie travels with any same-site request, so the origin is what tells the panel's own write from a forged one.\n\n`ADMIN_PERMISSION_MISSING`: The session is valid but neither the platform role nor the active organization grants the permission this route needs; signing in again cannot fix this.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ApiError"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "ADMIN_ORIGIN_REFUSED",
+                            "ADMIN_PERMISSION_MISSING"
+                          ]
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`CUSTOMER_NOT_FOUND`: No customer with the given id exists in the organization, whether it is a `customerId` in an onboarding's start body or the id of a customer route.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ApiError"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "CUSTOMER_NOT_FOUND"
+                          ]
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`AUTH_UNAVAILABLE`: The auth store could not be reached, so the session was never judged. Retry.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ApiError"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "AUTH_UNAVAILABLE"
+                          ]
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "adminSession": []
+          }
+        ],
+        "summary": "Read one customer",
+        "tags": [
+          "Admin: customers"
+        ]
+      },
+      "patch": {
+        "description": "`externalId` is required: a string sets or changes the ID, `null` clears it, and an empty string is refused. Setting the value the customer already holds changes nothing and writes no audit row. A change also rewrites the copy on the customer's unfinished onboardings in the same transaction; finished onboardings keep the value they ran with. The change is audited as `customer.external_id_changed`.",
+        "operationId": "updateCustomer",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "description": "The customer's id.",
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateCustomerRequestDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The updated customer.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CustomerResponseDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The body or query violates its declared shape; `message` names each violated rule.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NestHttpError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`ADMIN_SESSION_REQUIRED`: There is no valid admin session; sign in again.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ApiError"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "ADMIN_SESSION_REQUIRED"
+                          ]
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`ADMIN_ORIGIN_REFUSED`: A write sent from a page on another origin. The session cookie travels with any same-site request, so the origin is what tells the panel's own write from a forged one.\n\n`ADMIN_PERMISSION_MISSING`: The session is valid but neither the platform role nor the active organization grants the permission this route needs; signing in again cannot fix this.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ApiError"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "ADMIN_ORIGIN_REFUSED",
+                            "ADMIN_PERMISSION_MISSING"
+                          ]
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`CUSTOMER_NOT_FOUND`: No customer with the given id exists in the organization, whether it is a `customerId` in an onboarding's start body or the id of a customer route.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ApiError"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "CUSTOMER_NOT_FOUND"
+                          ]
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`CUSTOMER_EXTERNAL_ID_TAKEN`: A customer of the organization, or an open onboarding that has not created its customer yet, already holds this external ID. Raised for a `customerExternalId` at start, when the step creates the customer, and when a customer route sets the ID.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ApiError"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "CUSTOMER_EXTERNAL_ID_TAKEN"
+                          ]
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`AUTH_UNAVAILABLE`: The auth store could not be reached, so the session was never judged. Retry.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ApiError"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "AUTH_UNAVAILABLE"
+                          ]
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "adminSession": []
+          }
+        ],
+        "summary": "Set, change or clear a customer's external ID",
+        "tags": [
+          "Admin: customers"
+        ]
+      }
     }
   },
   "info": {
@@ -7172,6 +7655,10 @@
     {
       "name": "Admin: agreements",
       "description": "The published versions of every agreement family: publish the next version of one, which links it as pending to every onboarding now behind, and list what has been published. Requires an operator session."
+    },
+    {
+      "name": "Admin: customers",
+      "description": "The organization's customers: read one, find one by its external ID, and set, change or clear that ID. Changing it also rewrites the copy on the customer's unfinished onboardings. Requires an operator session."
     },
     {
       "name": "Admin: workflows",
@@ -9882,6 +10369,70 @@
         "required": [
           "outcome",
           "onboarding"
+        ]
+      },
+      "CustomerResponseDto": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The customer's own id."
+          },
+          "externalId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 255,
+            "description": "The consumer's own identifier for this customer, unique within the organization. `null` when the customer has none.",
+            "example": "crm-4711"
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "id",
+          "externalId",
+          "createdAt"
+        ]
+      },
+      "ListCustomersResponseDto": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CustomerResponseDto"
+            }
+          },
+          "meta": {
+            "$ref": "#/components/schemas/PaginatedMetaResponseDto"
+          }
+        },
+        "required": [
+          "items",
+          "meta"
+        ]
+      },
+      "UpdateCustomerRequestDto": {
+        "type": "object",
+        "properties": {
+          "externalId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "minLength": 1,
+            "maxLength": 255,
+            "description": "The customer's new external ID, unique within the organization, or `null` to clear it. An empty string is refused.",
+            "example": "crm-4711"
+          }
+        },
+        "required": [
+          "externalId"
         ]
       },
       "ApiError": {

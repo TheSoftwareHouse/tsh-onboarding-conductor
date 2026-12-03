@@ -6,6 +6,7 @@ export const ADMIN_PERMISSION_STATEMENTS = {
   encryption: ['read', 'write'],
   audit: ['read'],
   agreement: ['read', 'write'],
+  customer: ['read', 'write'],
 } as const;
 
 export type AdminResource = keyof typeof ADMIN_PERMISSION_STATEMENTS;
@@ -29,6 +30,7 @@ export const ORGANIZATION_ROLE_PERMISSIONS: Record<OrganizationRole, AdminStatem
     encryption: [],
     audit: [],
     agreement: ['read', 'write'],
+    customer: ['read', 'write'],
   },
 };
 

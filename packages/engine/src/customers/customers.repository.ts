@@ -1,5 +1,8 @@
-import { EntityManager } from 'typeorm';
+import { EntityManager, In, IsNull, Not } from 'typeorm';
+import { TERMINAL_WORKFLOW_STATUSES } from '@tsh/ddl-schema';
 import { isUniqueViolation } from '../database/unique-violation';
+import { OnboardingEntity } from '../onboardings/entity/onboarding.entity';
+import { paginateQueryBuilder, resolvePaginationWindow, type PaginatedResult } from '../pagination';
 import { generateUuidV7 } from '../utils/uuid.util';
 import { CustomerEntity } from './entity/customer.entity';
 import { CustomerExternalIdTakenError } from './errors/customer-external-id-taken.error';
@@ -9,6 +12,12 @@ export const CUSTOMER_EXTERNAL_ID_UNIQUE_INDEX = 'uq_customers_organization_exte
 export type CreateCustomerInput = {
   organizationId: string;
   externalId: string | null;
+};
+
+export type ListCustomersFilters = {
+  externalId?: string;
+  page?: number;
+  limit?: number;
 };
 
 export class CustomersRepository {
@@ -75,5 +84,87 @@ export class CustomersRepository {
     }
 
     return manager.getRepository(CustomerEntity).findOne({ where: { organizationId, id } });
+  }
+
+  /**
+   * Whether the organization's external id is held: by a customer, or by an unfinished onboarding
+   * without a customer, which claims the id when it reaches the create-customer step. The caller
+   * holds `lockExternalId`.
+   */
+  async isExternalIdClaimed(
+    manager: EntityManager,
+    organizationId: string,
+    externalId: string,
+  ): Promise<boolean> {
+    if (
+      await manager.getRepository(CustomerEntity).exists({ where: { organizationId, externalId } })
+    ) {
+      return true;
+    }
+
+    return manager.getRepository(OnboardingEntity).exists({
+      where: {
+        organizationId,
+        customerExternalId: externalId,
+        customerId: IsNull(),
+        status: Not(In([...TERMINAL_WORKFLOW_STATUSES])),
+      },
+    });
+  }
+
+  /** @throws CustomerExternalIdTakenError when the organization already has that external id. */
+  async updateExternalId(
+    manager: EntityManager,
+    customer: CustomerEntity,
+    externalId: string | null,
+  ): Promise<CustomerEntity> {
+    customer.externalId = externalId;
+
+    try {
+      return await manager.getRepository(CustomerEntity).save(customer);
+    } catch (error) {
+      if (isUniqueViolation(error, CUSTOMER_EXTERNAL_ID_UNIQUE_INDEX)) {
+        throw new CustomerExternalIdTakenError();
+      }
+
+      throw error;
+    }
+  }
+
+  /** Rewrites the external id on the customer's unfinished onboardings; returns how many. */
+  async rewriteOpenOnboardingsExternalId(
+    manager: EntityManager,
+    customerId: string,
+    externalId: string | null,
+  ): Promise<number> {
+    const result = await manager
+      .getRepository(OnboardingEntity)
+      .update(
+        { customerId, status: Not(In([...TERMINAL_WORKFLOW_STATUSES])) },
+        { customerExternalId: externalId },
+      );
+
+    return result.affected ?? 0;
+  }
+
+  async list(
+    manager: EntityManager,
+    organizationId: string,
+    filters: ListCustomersFilters,
+  ): Promise<PaginatedResult<CustomerEntity>> {
+    const queryBuilder = manager
+      .getRepository(CustomerEntity)
+      .createQueryBuilder('customer')
+      .where('customer.organizationId = :organizationId', { organizationId })
+      .orderBy('customer.createdAt', 'DESC')
+      .addOrderBy('customer.id', 'DESC');
+
+    if (filters.externalId !== undefined) {
+      queryBuilder.andWhere('customer.externalId = :externalId', {
+        externalId: filters.externalId,
+      });
+    }
+
+    return paginateQueryBuilder(queryBuilder, resolvePaginationWindow(filters));
   }
 }

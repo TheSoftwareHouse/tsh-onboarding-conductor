@@ -1,6 +1,7 @@
-import { EntityManager } from 'typeorm';
+import { EntityManager, In, IsNull, Not } from 'typeorm';
 import { CustomersRepository } from './customers.repository';
 import { CustomerEntity } from './entity/customer.entity';
+import { OnboardingEntity } from '../onboardings/entity/onboarding.entity';
 import { CustomerExternalIdTakenError } from './errors/customer-external-id-taken.error';
 
 describe('CustomersRepository', () => {
@@ -136,6 +137,175 @@ describe('CustomersRepository', () => {
       findOne.mockResolvedValue(null);
 
       await expect(sut.findById(manager, 'org-1', 'c-1')).resolves.toBeNull();
+    });
+  });
+
+  describe('isExternalIdClaimed', () => {
+    const createClaimHarness = (customerHolds: boolean, onboardingHolds: boolean) => {
+      const customers = { exists: jest.fn().mockResolvedValue(customerHolds) };
+      const onboardings = { exists: jest.fn().mockResolvedValue(onboardingHolds) };
+      const manager = {
+        getRepository: jest.fn((entity: unknown) =>
+          entity === CustomerEntity ? customers : onboardings,
+        ),
+      } as unknown as EntityManager;
+
+      return { sut: new CustomersRepository(), manager, customers, onboardings };
+    };
+
+    it('is claimed by a customer of the organization, without looking at onboardings', async () => {
+      const { sut, manager, customers, onboardings } = createClaimHarness(true, false);
+
+      await expect(sut.isExternalIdClaimed(manager, 'org-1', 'crm-1')).resolves.toBe(true);
+
+      expect(customers.exists).toHaveBeenCalledWith({
+        where: { organizationId: 'org-1', externalId: 'crm-1' },
+      });
+      expect(onboardings.exists).not.toHaveBeenCalled();
+    });
+
+    it('is claimed by an unfinished onboarding of the organization that has no customer', async () => {
+      const { sut, manager, onboardings } = createClaimHarness(false, true);
+
+      await expect(sut.isExternalIdClaimed(manager, 'org-1', 'crm-1')).resolves.toBe(true);
+
+      expect(onboardings.exists).toHaveBeenCalledWith({
+        where: {
+          organizationId: 'org-1',
+          customerExternalId: 'crm-1',
+          customerId: IsNull(),
+          status: Not(In(['approved', 'rejected', 'invalid'])),
+        },
+      });
+    });
+
+    it('is not claimed when neither a customer nor such an onboarding holds it', async () => {
+      const { sut, manager } = createClaimHarness(false, false);
+
+      await expect(sut.isExternalIdClaimed(manager, 'org-1', 'crm-1')).resolves.toBe(false);
+    });
+  });
+
+  describe('updateExternalId', () => {
+    it('saves the customer with the new external id', async () => {
+      const { sut, manager, repository } = createHarness();
+      const customer = { id: 'c-1', externalId: 'old' } as CustomerEntity;
+
+      await expect(sut.updateExternalId(manager, customer, 'new')).resolves.toMatchObject({
+        id: 'c-1',
+        externalId: 'new',
+      });
+      expect(repository.save).toHaveBeenCalledWith(expect.objectContaining({ externalId: 'new' }));
+    });
+
+    it('clears the external id with null', async () => {
+      const { sut, manager } = createHarness();
+      const customer = { id: 'c-1', externalId: 'old' } as CustomerEntity;
+
+      await expect(sut.updateExternalId(manager, customer, null)).resolves.toMatchObject({
+        externalId: null,
+      });
+    });
+
+    it('maps a violation of the external id unique index to CustomerExternalIdTakenError', async () => {
+      const { sut, manager } = createHarness(
+        jest.fn().mockRejectedValue({
+          driverError: { code: '23505', constraint: 'uq_customers_organization_external_id' },
+        }),
+      );
+
+      await expect(
+        sut.updateExternalId(manager, { id: 'c-1' } as CustomerEntity, 'taken'),
+      ).rejects.toBeInstanceOf(CustomerExternalIdTakenError);
+    });
+
+    it('rethrows any other failure unchanged', async () => {
+      const failure = new Error('boom');
+      const { sut, manager } = createHarness(jest.fn().mockRejectedValue(failure));
+
+      await expect(
+        sut.updateExternalId(manager, { id: 'c-1' } as CustomerEntity, 'x'),
+      ).rejects.toBe(failure);
+    });
+  });
+
+  describe('rewriteOpenOnboardingsExternalId', () => {
+    it('updates only the unfinished onboardings of the customer and returns the count', async () => {
+      const update = jest.fn().mockResolvedValue({ affected: 2 });
+      const getRepository = jest.fn().mockReturnValue({ update });
+      const manager = { getRepository } as unknown as EntityManager;
+
+      await expect(
+        new CustomersRepository().rewriteOpenOnboardingsExternalId(manager, 'c-1', 'new'),
+      ).resolves.toBe(2);
+
+      expect(getRepository).toHaveBeenCalledWith(OnboardingEntity);
+      expect(update).toHaveBeenCalledWith(
+        { customerId: 'c-1', status: Not(In(['approved', 'rejected', 'invalid'])) },
+        { customerExternalId: 'new' },
+      );
+    });
+
+    it('returns 0 when the driver reports no affected count', async () => {
+      const update = jest.fn().mockResolvedValue({});
+      const manager = {
+        getRepository: jest.fn().mockReturnValue({ update }),
+      } as unknown as EntityManager;
+
+      await expect(
+        new CustomersRepository().rewriteOpenOnboardingsExternalId(manager, 'c-1', null),
+      ).resolves.toBe(0);
+    });
+  });
+
+  describe('list', () => {
+    const createListHarness = () => {
+      const queryBuilder = {
+        where: jest.fn().mockReturnThis(),
+        andWhere: jest.fn().mockReturnThis(),
+        orderBy: jest.fn().mockReturnThis(),
+        addOrderBy: jest.fn().mockReturnThis(),
+        skip: jest.fn().mockReturnThis(),
+        take: jest.fn().mockReturnThis(),
+        clone: jest.fn(),
+        getCount: jest.fn().mockResolvedValue(5),
+        getMany: jest.fn().mockResolvedValue([{ id: 'c-2' }, { id: 'c-1' }]),
+      };
+      queryBuilder.clone.mockReturnValue(queryBuilder);
+      const manager = {
+        getRepository: jest.fn().mockReturnValue({
+          createQueryBuilder: jest.fn().mockReturnValue(queryBuilder),
+        }),
+      } as unknown as EntityManager;
+
+      return { sut: new CustomersRepository(), manager, queryBuilder };
+    };
+
+    it('lists the organization newest first and paginates', async () => {
+      const { sut, manager, queryBuilder } = createListHarness();
+
+      const result = await sut.list(manager, 'org-1', { page: 2, limit: 2 });
+
+      expect(queryBuilder.where).toHaveBeenCalledWith('customer.organizationId = :organizationId', {
+        organizationId: 'org-1',
+      });
+      expect(queryBuilder.orderBy).toHaveBeenCalledWith('customer.createdAt', 'DESC');
+      expect(queryBuilder.addOrderBy).toHaveBeenCalledWith('customer.id', 'DESC');
+      expect(queryBuilder.andWhere).not.toHaveBeenCalled();
+      expect(queryBuilder.skip).toHaveBeenCalledWith(2);
+      expect(queryBuilder.take).toHaveBeenCalledWith(2);
+      expect(result).toMatchObject({ total: 5, page: 2, limit: 2, totalPages: 3 });
+      expect(result.items).toHaveLength(2);
+    });
+
+    it('filters by external id when one is given', async () => {
+      const { sut, manager, queryBuilder } = createListHarness();
+
+      await sut.list(manager, 'org-1', { externalId: 'crm-1' });
+
+      expect(queryBuilder.andWhere).toHaveBeenCalledWith('customer.externalId = :externalId', {
+        externalId: 'crm-1',
+      });
     });
   });
 });

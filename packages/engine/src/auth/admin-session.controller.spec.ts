@@ -101,6 +101,8 @@ describe('AdminSessionController', () => {
         'workflow:publish',
         'agreement:read',
         'agreement:write',
+        'customer:read',
+        'customer:write',
       ],
     });
   });

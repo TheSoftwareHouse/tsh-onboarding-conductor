@@ -16,6 +16,8 @@ import {
   CONNECTOR_OUTCOME_ACTIONS,
   CONNECTOR_SETTINGS_ACTIONS,
   CONNECTOR_SETTINGS_RESOURCE_TYPE,
+  CUSTOMER_AUDIT_ACTIONS,
+  CUSTOMER_AUDIT_RESOURCE_TYPE,
   WORKFLOW_ACTIONS,
   WORKFLOW_RESOURCE_TYPE,
   ENCRYPTION_ACTIONS,
@@ -57,6 +59,9 @@ import {
   type ConnectorSettingsAuditAction,
   type ConnectorSettingsAuditInput,
   type ConnectorSettingsAuditMetadata,
+  type CustomerAuditAction,
+  type CustomerAuditInput,
+  type CustomerExternalIdChangedAuditMetadata,
   type WorkflowAuditAction,
   type WorkflowAuditInput,
   type WorkflowConnectorSelectionAuditMetadata,
@@ -581,6 +586,28 @@ export class AuditService {
   }
 
   /**
+   * Records an operator changing a customer's external ID, on the caller's manager so the row
+   * stands or falls with the change it describes.
+   */
+  async logCustomer(manager: EntityManager, input: CustomerAuditInput): Promise<unknown> {
+    this.assertCustomerAllowed(input.action);
+
+    return this.repository.insert(manager, {
+      actorType: 'operator',
+      actorId: input.actorId === '' ? ADMIN_ACCESS_UNKNOWN_ACTOR : input.actorId,
+      action: input.action,
+      entryType: getAuditEntryType(input.action),
+      resourceType: CUSTOMER_AUDIT_RESOURCE_TYPE,
+      resourceId: input.resourceId,
+      metadata: this.filterCustomerMetadata(input.metadata),
+      before: null,
+      after: null,
+      hashPrev: null,
+      hashSelf: null,
+    });
+  }
+
+  /**
    * Records one workflow draft write: created, updated, deleted or published.
    *
    * Writes on the caller's manager, so the row stands or falls with the draft write it describes.
@@ -758,6 +785,10 @@ export class AuditService {
 
     if (action !== undefined && this.isAgreementAction(action)) {
       return this.filterAgreementMetadata(action, metadata as AgreementAuditMetadata);
+    }
+
+    if (action !== undefined && this.isCustomerAction(action)) {
+      return this.filterCustomerMetadata(metadata as CustomerExternalIdChangedAuditMetadata);
     }
 
     if (action !== undefined && this.isWorkflowDraftAction(action)) {
@@ -1006,6 +1037,16 @@ export class AuditService {
   }
 
   /** Allowlists draft metadata to the identifiers; the rename pair is dropped when absent. */
+  private filterCustomerMetadata(
+    metadata: CustomerExternalIdChangedAuditMetadata,
+  ): CustomerExternalIdChangedAuditMetadata {
+    return {
+      previousExternalId: metadata.previousExternalId,
+      externalId: metadata.externalId,
+      onboardingsUpdated: metadata.onboardingsUpdated,
+    };
+  }
+
   private filterWorkflowDraftMetadata(
     metadata: WorkflowDraftAuditMetadata,
   ): WorkflowDraftAuditMetadata {
@@ -1220,6 +1261,12 @@ export class AuditService {
     }
   }
 
+  private assertCustomerAllowed(action: CustomerAuditAction): void {
+    if (!isAuditAction(CUSTOMER_AUDIT_ACTIONS, action)) {
+      throw new Error(`Unsupported customer audit action: ${action}`);
+    }
+  }
+
   private assertWorkflowDraftAllowed(action: WorkflowDraftAuditAction): void {
     if (!isAuditAction(WORKFLOW_DRAFT_AUDIT_ACTIONS, action)) {
       throw new Error(`Unsupported workflow draft audit action: ${action}`);
@@ -1270,6 +1317,10 @@ export class AuditService {
 
   private isAgreementAction(action: string): action is AgreementAuditAction {
     return Object.prototype.hasOwnProperty.call(AGREEMENT_RESOURCE_ALLOWLIST, action);
+  }
+
+  private isCustomerAction(action: string): action is CustomerAuditAction {
+    return isAuditAction(CUSTOMER_AUDIT_ACTIONS, action);
   }
 
   private isWorkflowDraftAction(action: string): action is WorkflowDraftAuditAction {

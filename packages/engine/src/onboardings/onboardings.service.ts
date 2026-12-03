@@ -159,12 +159,7 @@ export class OnboardingsService {
         await this.customersRepository.lockExternalId(manager, organizationId, externalId);
 
         if (
-          (await this.customersRepository.findByExternalId(manager, organizationId, externalId)) ||
-          (await this.onboardingsRepository.existsOpenWithoutCustomer(
-            manager,
-            organizationId,
-            externalId,
-          ))
+          await this.customersRepository.isExternalIdClaimed(manager, organizationId, externalId)
         ) {
           throw new CustomerExternalIdTakenException();
         }

@@ -169,7 +169,6 @@ export const createHarness = (options: HarnessOptions = {}) => {
   const dataSource = { transaction, manager } as unknown as DataSource;
   const repository = {
     createInitial: jest.fn(),
-    existsOpenWithoutCustomer: jest.fn().mockResolvedValue(false),
     findById: jest.fn().mockResolvedValue(onboarding ?? null),
     lockAndRefreshPreflight: jest.fn().mockImplementation(async () => undefined),
     saveLocked: jest.fn().mockImplementation(async (_tx, entity) => entity),
@@ -309,6 +308,7 @@ export const createHarness = (options: HarnessOptions = {}) => {
         Promise.resolve({ id: CREATED_CUSTOMER_ID, ...input }),
       ),
     findByExternalId: jest.fn().mockResolvedValue(null),
+    isExternalIdClaimed: jest.fn().mockResolvedValue(false),
     lockExternalId: jest.fn().mockResolvedValue(undefined),
     findById: jest.fn().mockResolvedValue(null),
   } as unknown as jest.Mocked<CustomersRepository>;

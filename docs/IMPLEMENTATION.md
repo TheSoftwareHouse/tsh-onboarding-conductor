@@ -529,9 +529,10 @@ At runtime the declaration drives two things:
   2. `customerId` absent: a `requires-existing` workflow answers `400 CUSTOMER_ID_REQUIRED`. A
      `customerExternalId` is the consumer's own reference for the customer to create. It is refused
      with `400 CUSTOMER_EXTERNAL_ID_NOT_ACCEPTED` unless the mode is `creates` or `either`, and with
-     `409 CUSTOMER_EXTERNAL_ID_TAKEN` when a customer of the organization already has it, or an
-     unfinished onboarding of the organization (status not `approved`, `rejected` or `invalid`)
-     that has no customer yet already holds it. The id is stored on the onboarding as
+     `409 CUSTOMER_EXTERNAL_ID_TAKEN` when `CustomersRepository.isExternalIdClaimed` finds the id
+     claimed: a customer of the organization already has it, or an unfinished onboarding of the
+     organization (status not `approved`, `rejected` or `invalid`) that has no customer yet holds
+     it. The admin change below asks the same question. The id is stored on the onboarding as
      `customer_external_id`; no customer exists yet. Inside the start transaction, before those two
      checks, `CustomersRepository.lockExternalId` takes `pg_advisory_xact_lock(hashtextextended(
 'customer-external-id:<organization id>:<id>', 0))`, so two concurrent starts with one id
@@ -559,6 +560,18 @@ customer's onboardings with their statuses (and so their outcomes), and an HTTP 
 values through `execution` (§4). Decision records
 [0057](decisions/0057-customers-created-by-a-root-declaration.md) and
 [0058](decisions/0058-customer-modes-for-existing-customers.md) have the reasoning.
+
+**Changing the external ID.** An operator sets, changes or clears a customer's external ID with
+`PATCH /v1/admin/customers/:id` (§11). In one transaction the service takes the same
+`lockExternalId` advisory lock start takes (for a non-null value), refuses a claimed id with
+`409 CUSTOMER_EXTERNAL_ID_TAKEN` through `isExternalIdClaimed`, saves the customer, rewrites
+`onboardings.customer_external_id` on the customer's non-terminal onboardings only (finished
+onboardings keep the value they ran with), and writes the `customer.external_id_changed` audit row
+(§8). A value equal to the stored one writes nothing, audit row included. The unique index on
+`(organization_id, external_id)` stays the last line of defence. The customer is read through
+`GET /v1/admin/customers` (filter `externalId`) and `GET /v1/admin/customers/:id`; both answer
+`404 CUSTOMER_NOT_FOUND` for another organization's id exactly as for an unknown one. Decision
+record [0059](decisions/0059-customer-api-external-id.md) has the reasoning.
 
 ### Two registries instead of a checked-in schema
 
@@ -2542,6 +2555,13 @@ its own — the links written at onboarding start, and the publish fan-out that 
 operator never named individually — which is exactly why they are audit rows rather than log lines.
 Metadata carries the agreement's identity and version and nothing of its content.
 
+A customer's external ID change adds `customer.external_id_changed`, allowlisted the same way
+(`CUSTOMER_AUDIT_ACTIONS`) and written through `AuditService.logCustomer` in the same transaction
+as the change. The actor is the operator behind the request (`actorType: 'operator'`), the resource
+is the `customer`, and metadata is `previousExternalId`, `externalId` (either may be `null`) and
+`onboardingsUpdated`, the number of unfinished onboardings whose copy was rewritten. A change to the
+value the customer already holds writes no row.
+
 Workflow drafts add `workflow_draft.created`, `workflow_draft.updated`, `workflow_draft.deleted` and
 `workflow_draft.published`, written through `AuditService.logWorkflowDraft` in the same transaction as the write. The resource is
 the `workflow_version` row's id. Metadata is limited to `workflowId` and `version`, plus
@@ -2960,6 +2980,9 @@ values; it renders them into the panel's `/config.js` (§12).
 | POST   | `/v1/onboardings/:id/agreements/:agreementId/accept` — `200`; the end user accepts a link the onboarding already holds, and the only unguarded agreement route                                                                                                                                                                                                                                                                                                                            |
 | POST   | `/v1/admin/agreements` — body `{ key, type }`, publishes the next version of a family; `201`                                                                                                                                                                                                                                                                                                                                                                                              |
 | GET    | `/v1/admin/agreements` — every published version, filters `key`, `type`, paginated                                                                                                                                                                                                                                                                                                                                                                                                        |
+| GET    | `/v1/admin/customers` — filter `externalId` (1 to 255 characters; the page holds that customer or nothing), `page`, `limit`; `{ items, meta }`, newest first                                                                                                                                                                                                                                                                                                                              |
+| GET    | `/v1/admin/customers/:id` — one customer `{ id, externalId, createdAt }`; a non-UUID `id` is `400 VALIDATION_ERROR`                                                                                                                                                                                                                                                                                                                                                                       |
+| PATCH  | `/v1/admin/customers/:id` — body `{ externalId }`, required: a string of 1 to 255 characters sets it, `null` clears it; rewrites unfinished onboardings' copies (see "Customers")                                                                                                                                                                                                                                                                                                         |
 | GET    | `/v1/admin/audit`                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
 | GET    | `/v1/admin/workflows` — every family the active scopes contain; filters `search`, `scope`, `hasDraft`, paginated, ordered by `key`                                                                                                                                                                                                                                                                                                                                                        |
 | GET    | `/v1/admin/workflows/:workflowId` — the highest `published` version's definition with each step's `source`, `fields` and `connectors` (identity and field mapping, never `config`) and the root `webhook`; takes no `version` parameter                                                                                                                                                                                                                                                   |
@@ -3102,11 +3125,11 @@ enum:
 
 | Code                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       | Status    |
 | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------- |
-| `ONBOARDING_NOT_FOUND`, `WORKFLOW_NOT_FOUND`, `WORKFLOW_STEP_NOT_FOUND` (carries `stepName`), `DOCUMENT_UPLOAD_NOT_FOUND`, `CLIENT_WEBHOOK_OUTBOX_NOT_FOUND`, `CONNECTOR_NOT_FOUND`, `AGREEMENT_NOT_FOUND`, `CUSTOMER_NOT_FOUND` (a start `customerId` that no customer of the organization has)                                                                                                                                                                                                                                                                                                                           | 404       |
+| `ONBOARDING_NOT_FOUND`, `WORKFLOW_NOT_FOUND`, `WORKFLOW_STEP_NOT_FOUND` (carries `stepName`), `DOCUMENT_UPLOAD_NOT_FOUND`, `CLIENT_WEBHOOK_OUTBOX_NOT_FOUND`, `CONNECTOR_NOT_FOUND`, `AGREEMENT_NOT_FOUND`, `CUSTOMER_NOT_FOUND` (a start `customerId`, or a `/v1/admin/customers/:id`, that no customer of the organization has)                                                                                                                                                                                                                                                                                          | 404       |
 | `INVALID_STEP_DATA` (carries the field-error map), `INVALID_DOCUMENT_UPLOAD`, `CONNECTOR_SETTINGS_INVALID` (carries every offending key), `AGREEMENT_TYPE_MISMATCH` (publishing under an existing `key` with a different `type`), `CUSTOMER_ID_NOT_ACCEPTED` (a start body with a `customerId` for a workflow that is not `either` or `requires-existing`), `CUSTOMER_ID_REQUIRED` (a `requires-existing` workflow started without a `customerId`), `CUSTOMER_EXTERNAL_ID_NOT_ACCEPTED` (a `customerExternalId` on a workflow that is not `creates` or `either`, or beside a `customerId`)                                 | 400       |
 | `WORKFLOW_INVALID` (carries `reason` and, when known, `path`), `WORKFLOW_CONNECTOR_DECLARATION_INVALID` (carries `stepName` and the adapter's `detail`), `WORKFLOW_CONNECTOR_SELECTION_INVALID` (carries `reason` — the table in §2 — `stepName`, `connectorId`, the refusing `workflowVersion` and, when there is one, `detail`)                                                                                                                                                                                                                                                                                          | 400       |
 | `WORKFLOW_SOURCE_KEY_CONFLICT` (carries `sourceKey` and `conflictingWorkflowId`), `WORKFLOW_VERSION_EXISTS` (carries `workflowId` and `version`), `WORKFLOW_DRAFT_EXISTS` (carries `workflowId` and `draftVersion`), `WORKFLOW_SCOPE_CONFLICT` (carries `workflowId` and `scope`), `WORKFLOW_DRAFT_IN_USE` (carries `workflowId` and `version`), `WORKFLOW_VERSION_NOT_DRAFT` (carries `workflowId`, `version` and `status`), `WORKFLOW_VERSION_NOT_LATEST` (carries `workflowId`, `version` and `latestPublishedVersion`), `WORKFLOW_VERSION_NOT_PUBLISHED` (carries `workflowId` and `version`; reached by no route yet) | 409       |
-| `ONBOARDING_COMPLETED`, `MANUAL_TRANSITION_NOT_AVAILABLE`, `UNKNOWN_WORKFLOW_EVALUATION`, `DOCUMENT_UPLOAD_CONFLICT`, `DOCUMENT_UPLOAD_EXPIRED`, `AGREEMENT_VERSION_CONFLICT` (two concurrent publishes on one family; the `UNIQUE (key, version)` loser), `CUSTOMER_EXTERNAL_ID_TAKEN` (a customer of the organization already has the `customerExternalId`, at start or when the step creates the customer)                                                                                                                                                                                                              | 409       |
+| `ONBOARDING_COMPLETED`, `MANUAL_TRANSITION_NOT_AVAILABLE`, `UNKNOWN_WORKFLOW_EVALUATION`, `DOCUMENT_UPLOAD_CONFLICT`, `DOCUMENT_UPLOAD_EXPIRED`, `AGREEMENT_VERSION_CONFLICT` (two concurrent publishes on one family; the `UNIQUE (key, version)` loser), `CUSTOMER_EXTERNAL_ID_TAKEN` (the organization already holds the external ID: at start, when the step creates the customer, or on `PATCH /v1/admin/customers/:id`)                                                                                                                                                                                              | 409       |
 | `ONBOARDING_AWAITING_CONNECTOR` — a client submit while the row is parked; carries `pendingConnector` (`connectorId`, `connectorName`, `connectorOrder`, never the provider reference) (§3); `ONBOARDING_NOT_AWAITING_CONNECTOR` — a reconcile of a row with no park; `PENDING_CONNECTOR_RECONCILE_UNSUPPORTED` — carries `connectorId` and `reason` (`adapter` \| `reference_missing`) (§5)                                                                                                                                                                                                                               | 409       |
 | `ENCRYPTION_DISABLED` — `POST /v1/admin/encryption/keys` or `PATCH /v1/admin/encryption/rotation` while encryption is turned off; `ENCRYPTION_KEY_RING_CONFLICT` — two rotations at the same instant (the `uq_encryption_keys_active` loser); two operators turning encryption on at once is not a conflict, the loser is answered with the resulting state                                                                                                                                                                                                                                                                | 409       |
 | `ENCRYPTION_KEY_NOT_CONFIGURED` — turning encryption on or rotating from a process with no `ENCRYPTION_KEY`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                | 503       |
@@ -3219,12 +3242,13 @@ organization plugin's access control:
 | `encryption` | `read`, `write`            |
 | `audit`      | `read`                     |
 | `agreement`  | `read`, `write`            |
+| `customer`   | `read`, `write`            |
 
-| Role                   | Holds                                                                                                                                            |
-| ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Organization `admin`   | Every permission above, plus the library's `organization:update` and member / invitation management                                              |
-| Organization `manager` | `onboarding:{read,review,export}`, `workflow:{read,write,publish}` and `agreement:{read,write}`; nothing on `connector`, `encryption` or `audit` |
-| Platform `superadmin`  | Bypasses the organization check; user management without `impersonate`; creates no organization; an `admin` member of every organization         |
+| Role                   | Holds                                                                                                                                                                        |
+| ---------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Organization `admin`   | Every permission above, plus the library's `organization:update` and member / invitation management                                                                          |
+| Organization `manager` | `onboarding:{read,review,export}`, `workflow:{read,write,publish}` and `agreement:{read,write}` and `customer:{read,write}`; nothing on `connector`, `encryption` or `audit` |
+| Platform `superadmin`  | Bypasses the organization check; user management without `impersonate`; creates no organization; an `admin` member of every organization                                     |
 
 There is no `owner`: one `admin` role carries better-auth's creator rules (`creatorRole: 'admin'`), so
 only an admin grants, changes or invites that role and every organization keeps at least one. No role
@@ -3260,8 +3284,10 @@ state it:
 | `audit:read`        | `GET /v1/admin/audit`                                                                                                                                                                  |
 | `agreement:read`    | `GET /v1/admin/agreements`                                                                                                                                                             |
 | `agreement:write`   | `POST /v1/admin/agreements`, `POST /v1/onboardings/:id/agreements`                                                                                                                     |
+| `customer:read`     | `GET /v1/admin/customers`, `GET /v1/admin/customers/:id`                                                                                                                               |
+| `customer:write`    | `PATCH /v1/admin/customers/:id`                                                                                                                                                        |
 
-That is 35 `@AdminRoute(` call sites. The agreement routes follow the same split:
+That is 39 `@AdminRoute(` call sites. The agreement routes follow the same split:
 `POST /v1/onboardings/:id/agreements/:agreementId/accept` carries no `@AdminRoute`, because it serves
 the end user's own onboarding flow. It is also not gated on the onboarding's lifecycle status — an
 approved customer still has to be able to accept a new version of the terms. It is gated on the
@@ -3588,7 +3614,7 @@ page's Activity section, `connector:write` and `encryption:write` on their pages
 `invitation:create`, `invitation:cancel`, `member:update` and `member:delete` on the Organization
 page. A gated area's queries live inside the gate's children. The sidebar footer shows the operator's
 name (email when there is none) with the role label under it: Super admin, Admin or Manager (`src/lib/role-labels.ts`, also used by the role pickers).
-`agreement:write` gates nothing yet, because the panel has no control that links an agreement.
+`agreement:write` gates nothing yet, because the panel has no control that links an agreement, and `customer:read` and `customer:write` gate nothing yet either, because the panel has no customer page.
 
 Every engine read and write fails with one class, `ApiError` (`src/services/api/api-error.ts`),
 registered as TanStack Query's `defaultError`
