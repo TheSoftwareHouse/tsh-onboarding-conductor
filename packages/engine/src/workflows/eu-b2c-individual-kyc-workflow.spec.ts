@@ -419,6 +419,8 @@ describe('built-in workflows', () => {
             onboardingContext: {},
             onboardingId: 'onboarding-kyc-callback-test',
             onboardingScores: {},
+            customerId: null,
+            customerExternalId: null,
           });
 
         it('routes each kycOutcome value to a distinct target', async () => {

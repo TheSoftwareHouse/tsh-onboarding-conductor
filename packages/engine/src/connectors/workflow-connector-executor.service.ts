@@ -34,6 +34,7 @@ import { DuplicateConnectorAdapterRegistrationError } from './errors/duplicate-c
 import {
   CONNECTOR_ADAPTER_COLLECTION,
   type ConnectorAdapter,
+  type ConnectorExecutionContext,
   type ConnectorAdapterCollection,
 } from './ports/connector-adapter.port';
 import {
@@ -107,7 +108,7 @@ type ConnectorSlotExecution = {
   readonly chain: readonly NormalizedWorkflowConnectorFallback[];
   readonly handler: ConnectorErrorHandler;
   readonly context: Readonly<Record<string, unknown>>;
-  readonly execution: Readonly<{ onboardingId: string; stepName: string }>;
+  readonly execution: ConnectorExecutionContext;
   spentDelayMs: number;
 };
 
@@ -162,7 +163,7 @@ export class WorkflowConnectorExecutorService implements ConnectorExecutionPort,
   async execute(
     declarations: readonly NormalizedWorkflowConnectorDeclaration[],
     context: Readonly<Record<string, unknown>>,
-    execution: Readonly<{ onboardingId: string; stepName: string }>,
+    execution: ConnectorExecutionContext,
   ): Promise<ConnectorExecutionResult> {
     return this.executeNext(declarations, context, execution, Number.NEGATIVE_INFINITY);
   }
@@ -170,7 +171,7 @@ export class WorkflowConnectorExecutorService implements ConnectorExecutionPort,
   async resume(
     declarations: readonly NormalizedWorkflowConnectorDeclaration[],
     context: Readonly<Record<string, unknown>>,
-    execution: Readonly<{ onboardingId: string; stepName: string }>,
+    execution: ConnectorExecutionContext,
     completedConnectorOrder: number,
     resolvedResult: ConnectorExecutionResult,
   ): Promise<ConnectorExecutionResult> {
@@ -253,7 +254,7 @@ export class WorkflowConnectorExecutorService implements ConnectorExecutionPort,
   private async executeNext(
     declarations: readonly NormalizedWorkflowConnectorDeclaration[],
     context: Readonly<Record<string, unknown>>,
-    execution: Readonly<{ onboardingId: string; stepName: string }>,
+    execution: ConnectorExecutionContext,
     resolvedConnectorOrder: number,
     resolvedResult?: ConnectorExecutionResult,
   ): Promise<ConnectorExecutionResult> {
@@ -387,7 +388,7 @@ export class WorkflowConnectorExecutorService implements ConnectorExecutionPort,
    * `errorHandler` id means the slot never gets far enough to attempt its primary connector.
    */
   private resolveConnectorHandler(
-    execution: Readonly<{ onboardingId: string; stepName: string }>,
+    execution: ConnectorExecutionContext,
     declaration: NormalizedWorkflowConnectorDeclaration,
   ): ConnectorErrorHandler {
     try {
@@ -613,7 +614,7 @@ export class WorkflowConnectorExecutorService implements ConnectorExecutionPort,
    * with request traffic for the connection pool.
    */
   private scheduleConnectorOutcomeAudit(
-    execution: Readonly<{ onboardingId: string; stepName: string }>,
+    execution: ConnectorExecutionContext,
     declaration: NormalizedWorkflowConnectorFallback,
     action: ConnectorOutcomeAuditAction,
     detail: Pick<ConnectorOutcomeAuditMetadata, 'errorName' | 'reason' | 'fieldErrors'>,
@@ -661,7 +662,7 @@ export class WorkflowConnectorExecutorService implements ConnectorExecutionPort,
   /** Records a pre-chain failure - one thrown before the error-handler chain could ever run - as
    *  `connector.execution_unavailable`. Never the exception message, only its class name. */
   private scheduleConnectorExecutionUnavailableAudit(
-    execution: Readonly<{ onboardingId: string; stepName: string }>,
+    execution: ConnectorExecutionContext,
     declaration: NormalizedWorkflowConnectorFallback,
     error: unknown,
   ): void {

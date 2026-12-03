@@ -61,7 +61,12 @@ const IDENTITY_FIELD_MAPPING: Readonly<Record<string, string>> = {
 
 const createInput = (): ConnectorExecutionInput => ({
   declaration: { order: 1, config: VALID_CONFIG },
-  execution: { onboardingId: ONBOARDING_ID, stepName: 'kyc' },
+  execution: {
+    onboardingId: ONBOARDING_ID,
+    stepName: 'kyc',
+    customerId: null,
+    customerExternalId: null,
+  },
   context: {},
   payload: VALID_PAYLOAD,
   payloadFieldSources: {},

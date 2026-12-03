@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   ADMIN_CONNECTORS_ENDPOINT,
   deleteConnectorSettings,
+  fetchConnectorOptions,
   fetchConnectors,
   patchConnectorSettings,
   readConnectorSettingsIssues,
@@ -86,7 +87,7 @@ describe('fetchConnectors', () => {
 
   it.each([
     [401, 'Your session is no longer accepted by the engine. Sign in again.'],
-    [403, 'Your account is signed in but is not assigned a role that may view connectors.'],
+    [403, 'Your role in the active organization does not allow viewing connectors.'],
     [500, 'Request failed with status 500.'],
   ])(
     'carries the status and the describeRequestFailure message for a %s response',
@@ -172,7 +173,7 @@ describe('patchConnectorSettings', () => {
     expect(error).toMatchObject({
       status: 503,
       message:
-        'The engine cannot verify sign-ins right now. This is not a problem with your account — try again shortly.',
+        'The sign-in service is unavailable right now. This is not a problem with your account — try again shortly.',
     });
     expect(readConnectorSettingsIssues(error as ApiError)).toEqual([]);
   });
@@ -209,5 +210,24 @@ describe('deleteConnectorSettings', () => {
       name: 'ApiError',
       status: 404,
     });
+  });
+});
+
+describe('fetchConnectorOptions', () => {
+  it('requests the options path and returns identity only', async () => {
+    mockedGet.mockResolvedValueOnce(
+      listResponse([{ id: 'smtp', name: 'SMTP', type: 'email_delivery', configured: true }]),
+    );
+
+    await expect(fetchConnectorOptions()).resolves.toEqual([
+      { id: 'smtp', name: 'SMTP', type: 'email_delivery', configured: true },
+    ]);
+    expect(mockedGet).toHaveBeenCalledWith(`${ADMIN_CONNECTORS_ENDPOINT}/options`);
+  });
+
+  it('rejects a malformed option', async () => {
+    mockedGet.mockResolvedValueOnce(listResponse([{ id: 'smtp' }]));
+
+    await expect(fetchConnectorOptions()).rejects.toBeInstanceOf(ApiError);
   });
 });

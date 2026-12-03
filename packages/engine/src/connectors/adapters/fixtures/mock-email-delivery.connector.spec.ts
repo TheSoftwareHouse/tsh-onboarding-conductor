@@ -6,7 +6,12 @@ const send = (
   options: { onboardingId?: string; async?: boolean; config?: Record<string, unknown> } = {},
 ) => ({
   declaration: { order: 1, config: options.config ?? {}, async: options.async },
-  execution: { onboardingId: options.onboardingId ?? 'onboarding-1', stepName: 'send_email' },
+  execution: {
+    onboardingId: options.onboardingId ?? 'onboarding-1',
+    stepName: 'send_email',
+    customerId: null,
+    customerExternalId: null,
+  },
   context: {},
   payload,
   payloadFieldSources: {},

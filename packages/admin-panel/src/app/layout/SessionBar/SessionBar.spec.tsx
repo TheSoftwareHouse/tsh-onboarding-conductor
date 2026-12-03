@@ -2,39 +2,52 @@ import '@testing-library/jest-dom/vitest';
 import { cleanup, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { AdminSession } from '@/api/session/session';
+import { AccessProvider } from '../../providers/AuthProvider/AccessProvider/AccessProvider';
 import { SessionBar } from './SessionBar';
 
-const { mockedIsAuthEnabled, mockedUseMsal } = vi.hoisted(() => ({
+const { mockedIsAuthEnabled, mockedUseSession, mockedSignOut } = vi.hoisted(() => ({
   mockedIsAuthEnabled: vi.fn<() => boolean>(),
-  mockedUseMsal: vi.fn(),
+  mockedUseSession: vi.fn(),
+  mockedSignOut: vi.fn(),
 }));
 
 vi.mock('@/services/auth/auth-config', () => ({
   isAuthEnabled: mockedIsAuthEnabled,
 }));
 
-vi.mock('@azure/msal-react', () => ({
-  useMsal: mockedUseMsal,
+vi.mock('./OrganizationSwitcher/OrganizationSwitcher', () => ({
+  OrganizationSwitcher: () => <div>organization switcher</div>,
 }));
 
-function stubMsal(
-  overrides: { activeAccount?: unknown; accounts?: unknown[]; logoutRedirect?: () => unknown } = {},
-) {
-  const logoutRedirect = vi.fn(overrides.logoutRedirect ?? (() => Promise.resolve()));
-  mockedUseMsal.mockReturnValue({
-    instance: {
-      getActiveAccount: vi.fn(() => overrides.activeAccount ?? null),
-      getAllAccounts: vi.fn(() => overrides.accounts ?? []),
-      logoutRedirect,
-    },
-  });
+vi.mock('@/services/auth/auth-client', () => ({
+  authClient: { useSession: mockedUseSession, signOut: mockedSignOut },
+}));
 
-  return logoutRedirect;
+const MEMBER_ACCESS: AdminSession = {
+  userId: 'user-1',
+  email: 'anna@tsh.io',
+  platformRole: null,
+  organizationId: 'org-1',
+  organizationRole: 'manager',
+  permissions: [],
+};
+
+function renderBar(access: Partial<AdminSession> = {}) {
+  return render(
+    <AccessProvider access={{ ...MEMBER_ACCESS, ...access }}>
+      <SessionBar />
+    </AccessProvider>,
+  );
 }
 
 beforeEach(() => {
   vi.clearAllMocks();
   mockedIsAuthEnabled.mockReturnValue(true);
+  mockedSignOut.mockResolvedValue({});
+  mockedUseSession.mockReturnValue({
+    data: { user: { name: 'Anna Kowalska', email: 'anna@tsh.io' } },
+  });
 });
 
 afterEach(() => {
@@ -45,50 +58,77 @@ describe('SessionBar', () => {
   it('renders nothing when sign-in is switched off, so local work shows no session chrome', () => {
     mockedIsAuthEnabled.mockReturnValue(false);
 
-    const { container } = render(<SessionBar />);
+    const { container } = renderBar();
 
     expect(container).toBeEmptyDOMElement();
-    expect(mockedUseMsal).not.toHaveBeenCalled();
+    expect(mockedUseSession).not.toHaveBeenCalled();
   });
 
-  it('renders nothing when no account is known', () => {
-    stubMsal();
+  it('renders nothing without a session', () => {
+    mockedUseSession.mockReturnValue({ data: null });
 
-    const { container } = render(<SessionBar />);
+    const { container } = renderBar();
 
     expect(container).toBeEmptyDOMElement();
   });
 
-  it('names the signed-in operator', () => {
-    stubMsal({ activeAccount: { name: 'Anna Kowalska', username: 'anna@tsh.io' } });
-
-    render(<SessionBar />);
+  it('shows the signed-in operator name and their initials', () => {
+    renderBar();
 
     expect(screen.getByText('Anna Kowalska')).toBeInTheDocument();
+    expect(screen.getByText('AK')).toBeInTheDocument();
   });
 
-  it('falls back to the sign-in name when the directory supplies no display name', () => {
-    stubMsal({ activeAccount: { name: undefined, username: 'anna@tsh.io' } });
+  it('falls back to the email, and derives the initials from it, when the user has no display name', () => {
+    mockedUseSession.mockReturnValue({ data: { user: { name: '', email: 'anna@tsh.io' } } });
 
-    render(<SessionBar />);
+    renderBar();
 
     expect(screen.getByText('anna@tsh.io')).toBeInTheDocument();
+    expect(screen.getByText('AT')).toBeInTheDocument();
   });
 
-  it('falls back to the first cached account when none is active', () => {
-    stubMsal({ activeAccount: null, accounts: [{ name: 'Cached Operator' }] });
+  it('labels a member "Manager"', () => {
+    renderBar();
 
-    render(<SessionBar />);
-
-    expect(screen.getByText('Cached Operator')).toBeInTheDocument();
+    expect(screen.getByText('Manager')).toBeInTheDocument();
   });
 
-  it('signs the operator out through Entra rather than only clearing local state', async () => {
-    const logoutRedirect = stubMsal({ activeAccount: { name: 'Anna Kowalska' } });
-    render(<SessionBar />);
+  it('labels an admin "Admin"', () => {
+    renderBar({ organizationRole: 'admin' });
+    expect(screen.getByText('Admin')).toBeInTheDocument();
+  });
+
+  it('labels a superadmin "Super admin" over any organization role', () => {
+    mockedUseSession.mockReturnValue({
+      data: { user: { name: 'Anna Kowalska', email: 'anna@tsh.io', role: 'superadmin' } },
+    });
+
+    renderBar({ platformRole: 'superadmin' });
+
+    expect(screen.getByText('Super admin')).toBeInTheDocument();
+    expect(screen.queryByText('Manager')).not.toBeInTheDocument();
+  });
+
+  it('shows no role label for an operator with neither role', () => {
+    renderBar({ organizationRole: null, organizationId: null });
+
+    for (const label of ['Owner', 'Admin', 'Manager', 'Super admin']) {
+      expect(screen.queryByText(label)).not.toBeInTheDocument();
+    }
+  });
+
+  it('mounts the organization switcher', () => {
+    renderBar();
+
+    expect(screen.getByText('organization switcher')).toBeInTheDocument();
+  });
+
+  it('signs out from the button', async () => {
+    renderBar();
 
     await userEvent.click(screen.getByRole('button', { name: 'Sign out' }));
 
-    expect(logoutRedirect).toHaveBeenCalledTimes(1);
+    expect(mockedSignOut).toHaveBeenCalledTimes(1);
   });
 });

@@ -14,6 +14,8 @@ import { Workflow, WorkflowEvaluationResult } from '../../workflows/domain/workf
 import { WorkflowEntity } from '../../workflows/entity/workflow.entity';
 import { WorkflowVersionEntity } from '../../workflows/entity/workflow-version.entity';
 import { WorkflowRegistryService } from '../../workflows/workflow-registry.service';
+import { CustomersRepository } from '../../customers/customers.repository';
+import { OrganizationsRepository } from '../../organizations/organizations.repository';
 import { WebhookService } from '../../webhook/webhook.service';
 import { OnboardingAgreementEntity } from '../entity/onboarding-agreement.entity';
 import { OnboardingEntity } from '../entity/onboarding.entity';
@@ -27,6 +29,8 @@ import { OnboardingsService } from '../onboardings.service';
 export const manager = {} as EntityManager;
 
 export const DEFAULT_WORKFLOW_VERSION_ID = '01912345-6789-7abc-8def-00000000f001';
+export const DEFAULT_ORGANIZATION_ID = 'org_default';
+export const CREATED_CUSTOMER_ID = '01912345-6789-7abc-8def-0123456789cc';
 const DEFAULT_WORKFLOW_ID = '01912345-6789-7abc-8def-00000000f000';
 
 /** The `workflowVersion` relation `createOnboarding` loads, as a joined read would. */
@@ -46,6 +50,7 @@ const createWorkflowVersion = (
 export const createOnboarding = (overrides: Partial<OnboardingEntity> = {}): OnboardingEntity =>
   Object.assign(new OnboardingEntity(), {
     id: '01912345-6789-7abc-8def-0123456789ab',
+    organizationId: DEFAULT_ORGANIZATION_ID,
     workflowVersionId: DEFAULT_WORKFLOW_VERSION_ID,
     workflowVersion: createWorkflowVersion(),
     status: 'awaiting_user',
@@ -55,6 +60,8 @@ export const createOnboarding = (overrides: Partial<OnboardingEntity> = {}): Onb
     completedAt: null,
     scores: {},
     pendingConnector: null,
+    customerId: null,
+    customerExternalId: null,
     ...overrides,
   });
 
@@ -162,6 +169,7 @@ export const createHarness = (options: HarnessOptions = {}) => {
   const dataSource = { transaction, manager } as unknown as DataSource;
   const repository = {
     createInitial: jest.fn(),
+    existsOpenWithoutCustomer: jest.fn().mockResolvedValue(false),
     findById: jest.fn().mockResolvedValue(onboarding ?? null),
     lockAndRefreshPreflight: jest.fn().mockImplementation(async () => undefined),
     saveLocked: jest.fn().mockImplementation(async (_tx, entity) => entity),
@@ -179,6 +187,7 @@ export const createHarness = (options: HarnessOptions = {}) => {
     }),
     getRootNotifyWebhook: jest.fn().mockReturnValue({ path: 'state-changed' }),
     getDeclaredAgreementKeys: jest.fn().mockReturnValue([]),
+    findCustomerDeclaration: jest.fn().mockReturnValue(undefined),
     findStepAgreements: jest.fn().mockReturnValue([]),
     findStep: jest.fn().mockReturnValue(undefined),
     evaluate: jest.fn().mockResolvedValue(
@@ -289,6 +298,21 @@ export const createHarness = (options: HarnessOptions = {}) => {
     }),
   } as unknown as OnboardingAgreementsRepository;
 
+  const organizationsRepository = {
+    getDefaultId: jest.fn().mockResolvedValue(DEFAULT_ORGANIZATION_ID),
+  } as unknown as OrganizationsRepository;
+
+  const customersRepository = {
+    create: jest
+      .fn()
+      .mockImplementation((_manager, input) =>
+        Promise.resolve({ id: CREATED_CUSTOMER_ID, ...input }),
+      ),
+    findByExternalId: jest.fn().mockResolvedValue(null),
+    lockExternalId: jest.fn().mockResolvedValue(undefined),
+    findById: jest.fn().mockResolvedValue(null),
+  } as unknown as jest.Mocked<CustomersRepository>;
+
   return {
     service: new OnboardingsService(
       dataSource,
@@ -298,6 +322,8 @@ export const createHarness = (options: HarnessOptions = {}) => {
       auditService,
       agreementsService,
       onboardingAgreementsRepository,
+      organizationsRepository,
+      customersRepository,
     ),
     dataSource,
     transaction,
@@ -309,5 +335,7 @@ export const createHarness = (options: HarnessOptions = {}) => {
     auditService,
     agreementsService,
     onboardingAgreementsRepository,
+    organizationsRepository,
+    customersRepository,
   };
 };

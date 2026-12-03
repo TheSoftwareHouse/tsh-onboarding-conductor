@@ -28,7 +28,11 @@ import type {
   OtpChallengesRepository,
   SaveOtpChallengeInput,
 } from './otp-challenges.repository';
-import type { ConnectorAdapter, ConnectorAdapterCollection } from './ports/connector-adapter.port';
+import type {
+  ConnectorAdapter,
+  ConnectorAdapterCollection,
+  ConnectorExecutionContext,
+} from './ports/connector-adapter.port';
 import {
   ConnectorFailureAction,
   type ConnectorErrorHandler,
@@ -189,7 +193,12 @@ describe('WorkflowConnectorExecutorService', () => {
     const connector = createConnector('adapter_one', 'mock_kyc_1');
     const service = createService([connector] as ConnectorAdapterCollection);
     const context = { email: 'person@example.com', acceptedTerms: true };
-    const execution = { onboardingId: 'onboarding-123', stepName: 'collect_email' };
+    const execution = {
+      onboardingId: 'onboarding-123',
+      stepName: 'collect_email',
+      customerId: 'customer-1',
+      customerExternalId: 'ext-1',
+    };
     const config = { maxAttempts: 3, nested: { enabled: true } };
 
     await expect(
@@ -228,7 +237,7 @@ describe('WorkflowConnectorExecutorService', () => {
 
     const input = connector.execute.mock.calls[0][0] as {
       declaration: { order: number; config: Record<string, unknown> };
-      execution: { onboardingId: string; stepName: string };
+      execution: ConnectorExecutionContext;
       context: Record<string, unknown>;
       payload: Record<string, unknown>;
       payloadFieldSources: Record<string, string>;
@@ -256,6 +265,8 @@ describe('WorkflowConnectorExecutorService', () => {
       {
         onboardingId: 'onboarding-123',
         stepName: 'step',
+        customerId: null,
+        customerExternalId: null,
       },
     );
     expect(invalidResult.isInvalid()).toBe(true);
@@ -269,6 +280,8 @@ describe('WorkflowConnectorExecutorService', () => {
       {
         onboardingId: 'onboarding-123',
         stepName: 'step',
+        customerId: null,
+        customerExternalId: null,
       },
     );
     expect(invalidDataResult.isInvalidData()).toBe(true);
@@ -283,6 +296,8 @@ describe('WorkflowConnectorExecutorService', () => {
       {
         onboardingId: 'onboarding-123',
         stepName: 'step',
+        customerId: null,
+        customerExternalId: null,
       },
     );
     expect(rejectedResult.isRejected()).toBe(true);
@@ -305,6 +320,8 @@ describe('WorkflowConnectorExecutorService', () => {
       {
         onboardingId: 'onboarding-123',
         stepName: 'step',
+        customerId: null,
+        customerExternalId: null,
       },
     );
 
@@ -338,6 +355,8 @@ describe('WorkflowConnectorExecutorService', () => {
       {
         onboardingId: 'onboarding-123',
         stepName: 'step',
+        customerId: null,
+        customerExternalId: null,
       },
     );
 
@@ -361,7 +380,12 @@ describe('WorkflowConnectorExecutorService', () => {
           }),
         ],
         {},
-        { onboardingId: 'onboarding-123', stepName: 'step' },
+        {
+          onboardingId: 'onboarding-123',
+          stepName: 'step',
+          customerId: null,
+          customerExternalId: null,
+        },
       ),
     ).resolves.toEqual(ConnectorExecutionResult.accepted());
 
@@ -387,7 +411,12 @@ describe('WorkflowConnectorExecutorService', () => {
       service.execute(
         [declarationWithoutAsync],
         {},
-        { onboardingId: 'onboarding-123', stepName: 'step' },
+        {
+          onboardingId: 'onboarding-123',
+          stepName: 'step',
+          customerId: null,
+          customerExternalId: null,
+        },
       ),
     ).resolves.toEqual(ConnectorExecutionResult.accepted());
 
@@ -411,7 +440,12 @@ describe('WorkflowConnectorExecutorService', () => {
           }),
         ],
         {},
-        { onboardingId: 'onboarding-123', stepName: 'step' },
+        {
+          onboardingId: 'onboarding-123',
+          stepName: 'step',
+          customerId: null,
+          customerExternalId: null,
+        },
       ),
     ).rejects.toThrow(
       'Async callback is not supported for connector id=mock_kyc_1 and connector name=declaration_one',
@@ -424,7 +458,12 @@ describe('WorkflowConnectorExecutorService', () => {
     const asyncConnector = createConnector('adapter_one', 'mock_kyc_1', true);
     const service = createService([asyncConnector] as ConnectorAdapterCollection);
     const context = { email: 'person@example.com' };
-    const execution = { onboardingId: 'onboarding-123', stepName: 'step' };
+    const execution = {
+      onboardingId: 'onboarding-123',
+      stepName: 'step',
+      customerId: null,
+      customerExternalId: null,
+    };
 
     await expect(
       service.execute(
@@ -490,7 +529,12 @@ describe('WorkflowConnectorExecutorService', () => {
         }),
       ],
       {},
-      { onboardingId: 'onboarding-123', stepName: 'step' },
+      {
+        onboardingId: 'onboarding-123',
+        stepName: 'step',
+        customerId: null,
+        customerExternalId: null,
+      },
     );
 
     expect(result.pending).toEqual({
@@ -520,7 +564,12 @@ describe('WorkflowConnectorExecutorService', () => {
           }),
         ],
         {},
-        { onboardingId: 'onboarding-123', stepName: 'step' },
+        {
+          onboardingId: 'onboarding-123',
+          stepName: 'step',
+          customerId: null,
+          customerExternalId: null,
+        },
       );
 
       expect(result.pending).not.toHaveProperty('providerReference');
@@ -602,7 +651,12 @@ describe('WorkflowConnectorExecutorService', () => {
           }),
         ],
         {},
-        { onboardingId: 'onboarding-123', stepName: 'step' },
+        {
+          onboardingId: 'onboarding-123',
+          stepName: 'step',
+          customerId: null,
+          customerExternalId: null,
+        },
       ),
     ).resolves.toEqual(ConnectorExecutionResult.invalidData({ code: ['BAD'] }));
 
@@ -625,7 +679,12 @@ describe('WorkflowConnectorExecutorService', () => {
           }),
         ],
         {},
-        { onboardingId: 'onboarding-123', stepName: 'step' },
+        {
+          onboardingId: 'onboarding-123',
+          stepName: 'step',
+          customerId: null,
+          customerExternalId: null,
+        },
       ),
     ).rejects.toThrow('Connector adapter not registered for id=missing_type');
   });
@@ -642,7 +701,12 @@ describe('WorkflowConnectorExecutorService', () => {
       service.execute(
         [declaration({ name: 'declaration_one', id: 'mock_kyc_1', order: 1, fieldMapping: {} })],
         {},
-        { onboardingId: 'onboarding-123', stepName: 'step' },
+        {
+          onboardingId: 'onboarding-123',
+          stepName: 'step',
+          customerId: null,
+          customerExternalId: null,
+        },
       ),
     ).rejects.toThrow('Duplicate connector adapter registration for id=mock_kyc_1');
   });
@@ -669,7 +733,12 @@ describe('WorkflowConnectorExecutorService', () => {
         declaration({ name: 'first', id: 'mock_kyc_1', order: 1, fieldMapping: {} }),
       ],
       {},
-      { onboardingId: 'onboarding-123', stepName: 'step' },
+      {
+        onboardingId: 'onboarding-123',
+        stepName: 'step',
+        customerId: null,
+        customerExternalId: null,
+      },
     );
 
     await Promise.resolve();
@@ -698,7 +767,12 @@ describe('WorkflowConnectorExecutorService', () => {
           declaration({ name: 'first', id: 'mock_kyc_1', order: 1, fieldMapping: {} }),
         ],
         {},
-        { onboardingId: 'onboarding-123', stepName: 'step' },
+        {
+          onboardingId: 'onboarding-123',
+          stepName: 'step',
+          customerId: null,
+          customerExternalId: null,
+        },
       ),
     ).resolves.toEqual(ConnectorExecutionResult.invalidData({ verificationCode: ['INVALID'] }));
 
@@ -738,7 +812,12 @@ describe('WorkflowConnectorExecutorService', () => {
         declaration({ name: 'third', id: 'mock_kyc_3', order: 3, fieldMapping: {} }),
       ],
       {},
-      { onboardingId: 'onboarding-123', stepName: 'step' },
+      {
+        onboardingId: 'onboarding-123',
+        stepName: 'step',
+        customerId: null,
+        customerExternalId: null,
+      },
       1,
       ConnectorExecutionResult.accepted(),
     );
@@ -765,7 +844,12 @@ describe('WorkflowConnectorExecutorService', () => {
         declaration({ name: 'second', id: 'mock_kyc_2', order: 2, fieldMapping: {} }),
       ],
       {},
-      { onboardingId: 'onboarding-123', stepName: 'step' },
+      {
+        onboardingId: 'onboarding-123',
+        stepName: 'step',
+        customerId: null,
+        customerExternalId: null,
+      },
       1,
       ConnectorExecutionResult.rejected('CONNECTOR_REJECTED'),
     );
@@ -792,7 +876,12 @@ describe('WorkflowConnectorExecutorService', () => {
           }),
         ],
         { email: 'person@example.com', acceptedTerms: true },
-        { onboardingId: 'onboarding-123', stepName: 'step' },
+        {
+          onboardingId: 'onboarding-123',
+          stepName: 'step',
+          customerId: null,
+          customerExternalId: null,
+        },
       ),
     ).resolves.toEqual(ConnectorExecutionResult.accepted());
 
@@ -815,7 +904,12 @@ describe('WorkflowConnectorExecutorService', () => {
           }),
         ],
         { email: 'person@example.com' },
-        { onboardingId: 'onboarding-123', stepName: 'step' },
+        {
+          onboardingId: 'onboarding-123',
+          stepName: 'step',
+          customerId: null,
+          customerExternalId: null,
+        },
       ),
     ).rejects.toBeInstanceOf(ConnectorPayloadFieldNotFoundError);
   });
@@ -840,7 +934,12 @@ describe('WorkflowConnectorExecutorService', () => {
           }),
         ],
         { country: 'CA' },
-        { onboardingId: 'onboarding-123', stepName: 'collect_details' },
+        {
+          onboardingId: 'onboarding-123',
+          stepName: 'collect_details',
+          customerId: null,
+          customerExternalId: null,
+        },
       ),
     ).rejects.toBeInstanceOf(ConnectorPayloadFieldNotFoundError);
   });
@@ -978,7 +1077,12 @@ describe('WorkflowConnectorExecutorService', () => {
     await service.execute(
       [declaration({ name: 'sync_step', id: 'mock_kyc_1', order: 1, fieldMapping: {} })],
       {},
-      { onboardingId: 'onboarding-123', stepName: 'collect' },
+      {
+        onboardingId: 'onboarding-123',
+        stepName: 'collect',
+        customerId: null,
+        customerExternalId: null,
+      },
     );
 
     expect(connector.execute).toHaveBeenLastCalledWith(
@@ -997,7 +1101,12 @@ describe('WorkflowConnectorExecutorService', () => {
         }),
       ],
       {},
-      { onboardingId: 'onboarding-123', stepName: 'collect' },
+      {
+        onboardingId: 'onboarding-123',
+        stepName: 'collect',
+        customerId: null,
+        customerExternalId: null,
+      },
     );
 
     expect(connector.execute).toHaveBeenLastCalledWith(
@@ -1041,7 +1150,12 @@ describe('WorkflowConnectorExecutorService', () => {
       const result = await service.execute(
         [primary],
         {},
-        { onboardingId: 'onboarding-123', stepName: 'step' },
+        {
+          onboardingId: 'onboarding-123',
+          stepName: 'step',
+          customerId: null,
+          customerExternalId: null,
+        },
       );
       await service.flushConnectorFailureAudits();
 
@@ -1083,7 +1197,12 @@ describe('WorkflowConnectorExecutorService', () => {
           }),
         ],
         {},
-        { onboardingId: 'onboarding-123', stepName: 'step' },
+        {
+          onboardingId: 'onboarding-123',
+          stepName: 'step',
+          customerId: null,
+          customerExternalId: null,
+        },
       );
       await service.flushConnectorFailureAudits();
 
@@ -1119,7 +1238,12 @@ describe('WorkflowConnectorExecutorService', () => {
           }),
         ],
         {},
-        { onboardingId: 'onboarding-123', stepName: 'step' },
+        {
+          onboardingId: 'onboarding-123',
+          stepName: 'step',
+          customerId: null,
+          customerExternalId: null,
+        },
       );
       await service.flushConnectorFailureAudits();
 
@@ -1171,7 +1295,12 @@ describe('WorkflowConnectorExecutorService', () => {
             }),
           ],
           {},
-          { onboardingId: 'onboarding-123', stepName: 'step' },
+          {
+            onboardingId: 'onboarding-123',
+            stepName: 'step',
+            customerId: null,
+            customerExternalId: null,
+          },
         ),
       ).rejects.toBe(error);
       await service.flushConnectorFailureAudits();
@@ -1231,7 +1360,12 @@ describe('WorkflowConnectorExecutorService', () => {
       const fallback = new MockDeliveryOtpConnector(repository, 'mock_fallback_sms_otp', 'sms');
       primary.delivered.mockRejectedValue(new OtpDeliveryFailedException());
       const service = createService([primary, fallback]);
-      const execution = { onboardingId: 'onboarding-123', stepName: 'request_code' };
+      const execution = {
+        onboardingId: 'onboarding-123',
+        stepName: 'request_code',
+        customerId: null,
+        customerExternalId: null,
+      };
       const context = { phoneNumber: '+15551234567' };
 
       const sent = await service.execute(
@@ -1303,7 +1437,12 @@ describe('WorkflowConnectorExecutorService', () => {
       const result = await service.execute(
         [primary],
         {},
-        { onboardingId: 'onboarding-123', stepName: 'step' },
+        {
+          onboardingId: 'onboarding-123',
+          stepName: 'step',
+          customerId: null,
+          customerExternalId: null,
+        },
       );
 
       expect(result).toEqual(ConnectorExecutionResult.accepted());
@@ -1344,7 +1483,12 @@ describe('WorkflowConnectorExecutorService', () => {
       await service.execute(
         [primary],
         { email: 'person@example.com', subject: 'Welcome' },
-        { onboardingId: 'onboarding-123', stepName: 'step' },
+        {
+          onboardingId: 'onboarding-123',
+          stepName: 'step',
+          customerId: null,
+          customerExternalId: null,
+        },
       );
 
       expect(fallbackConnector.execute).toHaveBeenCalledWith(
@@ -1390,7 +1534,12 @@ describe('WorkflowConnectorExecutorService', () => {
       const result = await service.execute(
         [primary],
         {},
-        { onboardingId: 'onboarding-123', stepName: 'step' },
+        {
+          onboardingId: 'onboarding-123',
+          stepName: 'step',
+          customerId: null,
+          customerExternalId: null,
+        },
       );
 
       expect(result).toEqual(ConnectorExecutionResult.accepted());
@@ -1419,7 +1568,12 @@ describe('WorkflowConnectorExecutorService', () => {
             }),
           ],
           {},
-          { onboardingId: 'onboarding-123', stepName: 'step' },
+          {
+            onboardingId: 'onboarding-123',
+            stepName: 'step',
+            customerId: null,
+            customerExternalId: null,
+          },
         ),
       ).rejects.toBe(error);
 
@@ -1448,7 +1602,12 @@ describe('WorkflowConnectorExecutorService', () => {
             }),
           ],
           {},
-          { onboardingId: 'onboarding-123', stepName: 'step' },
+          {
+            onboardingId: 'onboarding-123',
+            stepName: 'step',
+            customerId: null,
+            customerExternalId: null,
+          },
         ),
       ).rejects.toBe(error);
 
@@ -1476,7 +1635,12 @@ describe('WorkflowConnectorExecutorService', () => {
           declaration({ name: 'second', id: 'mock_kyc_2', order: 2, fieldMapping: {} }),
         ],
         {},
-        { onboardingId: 'onboarding-123', stepName: 'step' },
+        {
+          onboardingId: 'onboarding-123',
+          stepName: 'step',
+          customerId: null,
+          customerExternalId: null,
+        },
       );
 
       expect(result).toEqual(ConnectorExecutionResult.accepted());
@@ -1500,7 +1664,12 @@ describe('WorkflowConnectorExecutorService', () => {
           }),
         ],
         {},
-        { onboardingId: 'onboarding-123', stepName: 'step' },
+        {
+          onboardingId: 'onboarding-123',
+          stepName: 'step',
+          customerId: null,
+          customerExternalId: null,
+        },
       );
 
       expect(result).toEqual(ConnectorExecutionResult.accepted());
@@ -1531,7 +1700,12 @@ describe('WorkflowConnectorExecutorService', () => {
             }),
           ],
           {},
-          { onboardingId: 'onboarding-123', stepName: 'step' },
+          {
+            onboardingId: 'onboarding-123',
+            stepName: 'step',
+            customerId: null,
+            customerExternalId: null,
+          },
         ),
       ).rejects.toBe(error);
     });
@@ -1566,7 +1740,16 @@ describe('WorkflowConnectorExecutorService', () => {
       });
 
       await expect(
-        service.execute([primary], {}, { onboardingId: 'onboarding-123', stepName: 'step' }),
+        service.execute(
+          [primary],
+          {},
+          {
+            onboardingId: 'onboarding-123',
+            stepName: 'step',
+            customerId: null,
+            customerExternalId: null,
+          },
+        ),
       ).rejects.toBe(fallbackError);
     });
 
@@ -1608,7 +1791,12 @@ describe('WorkflowConnectorExecutorService', () => {
         const result = await service.execute(
           [primary],
           {},
-          { onboardingId: 'onboarding-123', stepName: 'step' },
+          {
+            onboardingId: 'onboarding-123',
+            stepName: 'step',
+            customerId: null,
+            customerExternalId: null,
+          },
         );
 
         expect(result).toEqual(verdict);
@@ -1649,7 +1837,12 @@ describe('WorkflowConnectorExecutorService', () => {
       const result = await service.execute(
         [primary],
         {},
-        { onboardingId: 'onboarding-123', stepName: 'step' },
+        {
+          onboardingId: 'onboarding-123',
+          stepName: 'step',
+          customerId: null,
+          customerExternalId: null,
+        },
       );
 
       expect(result).toEqual(
@@ -1684,7 +1877,16 @@ describe('WorkflowConnectorExecutorService', () => {
       });
 
       await expect(
-        service.execute([primary], {}, { onboardingId: 'onboarding-123', stepName: 'step' }),
+        service.execute(
+          [primary],
+          {},
+          {
+            onboardingId: 'onboarding-123',
+            stepName: 'step',
+            customerId: null,
+            customerExternalId: null,
+          },
+        ),
       ).rejects.toBeInstanceOf(ConnectorAdapterNotRegisteredError);
     });
 
@@ -1715,7 +1917,16 @@ describe('WorkflowConnectorExecutorService', () => {
       });
 
       await expect(
-        service.execute([primary], {}, { onboardingId: 'onboarding-123', stepName: 'step' }),
+        service.execute(
+          [primary],
+          {},
+          {
+            onboardingId: 'onboarding-123',
+            stepName: 'step',
+            customerId: null,
+            customerExternalId: null,
+          },
+        ),
       ).rejects.toBeInstanceOf(ConnectorPayloadFieldNotFoundError);
     });
   });
@@ -1836,7 +2047,16 @@ describe('WorkflowConnectorExecutorService', () => {
         ],
       });
 
-      await service.execute([primary], {}, { onboardingId: 'onboarding-123', stepName: 'step' });
+      await service.execute(
+        [primary],
+        {},
+        {
+          onboardingId: 'onboarding-123',
+          stepName: 'step',
+          customerId: null,
+          customerExternalId: null,
+        },
+      );
       await service.flushConnectorFailureAudits();
 
       expect(auditService.logConnectorFailure).toHaveBeenCalledTimes(2);
@@ -1877,7 +2097,12 @@ describe('WorkflowConnectorExecutorService', () => {
             }),
           ],
           {},
-          { onboardingId: 'onboarding-123', stepName: 'step' },
+          {
+            onboardingId: 'onboarding-123',
+            stepName: 'step',
+            customerId: null,
+            customerExternalId: null,
+          },
         ),
       ).rejects.toBe(error);
       await service.flushConnectorFailureAudits();
@@ -1918,7 +2143,12 @@ describe('WorkflowConnectorExecutorService', () => {
             }),
           ],
           {},
-          { onboardingId: 'onboarding-123', stepName: 'step' },
+          {
+            onboardingId: 'onboarding-123',
+            stepName: 'step',
+            customerId: null,
+            customerExternalId: null,
+          },
         ),
       ).rejects.toThrow('always fails');
       await service.flushConnectorFailureAudits();
@@ -1956,7 +2186,12 @@ describe('WorkflowConnectorExecutorService', () => {
           }),
         ],
         {},
-        { onboardingId: 'onboarding-123', stepName: 'step' },
+        {
+          onboardingId: 'onboarding-123',
+          stepName: 'step',
+          customerId: null,
+          customerExternalId: null,
+        },
       );
       await service.flushConnectorFailureAudits();
 
@@ -1996,7 +2231,12 @@ describe('WorkflowConnectorExecutorService', () => {
             }),
           ],
           {},
-          { onboardingId: 'onboarding-123', stepName: 'step' },
+          {
+            onboardingId: 'onboarding-123',
+            stepName: 'step',
+            customerId: null,
+            customerExternalId: null,
+          },
         ),
       ).rejects.toThrow('boom');
       await service.flushConnectorFailureAudits();
@@ -2045,7 +2285,12 @@ describe('WorkflowConnectorExecutorService', () => {
             }),
           ],
           {},
-          { onboardingId: 'onboarding-123', stepName: 'step' },
+          {
+            onboardingId: 'onboarding-123',
+            stepName: 'step',
+            customerId: null,
+            customerExternalId: null,
+          },
         ),
       ).rejects.toBe(error);
       await service.flushConnectorFailureAudits();
@@ -2091,7 +2336,12 @@ describe('WorkflowConnectorExecutorService', () => {
       const result = await service.execute(
         [primary],
         {},
-        { onboardingId: 'onboarding-123', stepName: 'step' },
+        {
+          onboardingId: 'onboarding-123',
+          stepName: 'step',
+          customerId: null,
+          customerExternalId: null,
+        },
       );
 
       expect(result).toEqual(ConnectorExecutionResult.accepted());
@@ -2140,7 +2390,12 @@ describe('WorkflowConnectorExecutorService', () => {
       const result = await service.execute(
         [primary],
         {},
-        { onboardingId: 'onboarding-123', stepName: 'step' },
+        {
+          onboardingId: 'onboarding-123',
+          stepName: 'step',
+          customerId: null,
+          customerExternalId: null,
+        },
       );
 
       expect(result).toEqual(ConnectorExecutionResult.accepted());
@@ -2177,7 +2432,12 @@ describe('WorkflowConnectorExecutorService', () => {
             }),
           ],
           {},
-          { onboardingId: 'onboarding-123', stepName: 'step' },
+          {
+            onboardingId: 'onboarding-123',
+            stepName: 'step',
+            customerId: null,
+            customerExternalId: null,
+          },
         ),
       ).rejects.toBe(error);
       await service.flushConnectorFailureAudits();
@@ -2221,7 +2481,12 @@ describe('WorkflowConnectorExecutorService', () => {
             }),
           ],
           {},
-          { onboardingId: 'onboarding-123', stepName: 'step' },
+          {
+            onboardingId: 'onboarding-123',
+            stepName: 'step',
+            customerId: null,
+            customerExternalId: null,
+          },
         ),
       ).rejects.toBe(error);
       await service.flushConnectorFailureAudits();
@@ -2261,7 +2526,16 @@ describe('WorkflowConnectorExecutorService', () => {
 
       for (let submitted = 0; submitted <= MAX_PENDING_CONNECTOR_FAILURE_AUDITS; submitted += 1) {
         await expect(
-          service.execute([primary], {}, { onboardingId: 'onboarding-123', stepName: 'step' }),
+          service.execute(
+            [primary],
+            {},
+            {
+              onboardingId: 'onboarding-123',
+              stepName: 'step',
+              customerId: null,
+              customerExternalId: null,
+            },
+          ),
         ).rejects.toBe(error);
       }
 
@@ -2290,7 +2564,12 @@ describe('WorkflowConnectorExecutorService', () => {
         service.execute(
           [declaration({ name: 'declaration_one', id: 'mock_kyc_1', order: 1, fieldMapping: {} })],
           {},
-          { onboardingId: 'onboarding-123', stepName: 'step' },
+          {
+            onboardingId: 'onboarding-123',
+            stepName: 'step',
+            customerId: null,
+            customerExternalId: null,
+          },
         ),
       ).rejects.toBe(error);
 
@@ -2328,7 +2607,12 @@ describe('WorkflowConnectorExecutorService', () => {
               }),
             ],
             {},
-            { onboardingId: 'onboarding-123', stepName: 'step' },
+            {
+              onboardingId: 'onboarding-123',
+              stepName: 'step',
+              customerId: null,
+              customerExternalId: null,
+            },
           ),
         ).rejects.toBe(error);
 
@@ -2360,7 +2644,12 @@ describe('WorkflowConnectorExecutorService', () => {
             }),
           ],
           {},
-          { onboardingId: 'onboarding-123', stepName: 'step' },
+          {
+            onboardingId: 'onboarding-123',
+            stepName: 'step',
+            customerId: null,
+            customerExternalId: null,
+          },
         ),
       ).rejects.toBeInstanceOf(ConnectorAdapterNotRegisteredError);
       await service.flushConnectorFailureAudits();
@@ -2400,7 +2689,12 @@ describe('WorkflowConnectorExecutorService', () => {
             }),
           ],
           {},
-          { onboardingId: 'onboarding-123', stepName: 'step' },
+          {
+            onboardingId: 'onboarding-123',
+            stepName: 'step',
+            customerId: null,
+            customerExternalId: null,
+          },
         ),
       ).rejects.toBeInstanceOf(ConnectorPayloadFieldNotFoundError);
       await service.flushConnectorFailureAudits();
@@ -2434,7 +2728,12 @@ describe('WorkflowConnectorExecutorService', () => {
             }),
           ],
           {},
-          { onboardingId: 'onboarding-123', stepName: 'step' },
+          {
+            onboardingId: 'onboarding-123',
+            stepName: 'step',
+            customerId: null,
+            customerExternalId: null,
+          },
         ),
       ).rejects.toBeInstanceOf(ConnectorErrorHandlerNotRegisteredError);
       await service.flushConnectorFailureAudits();
@@ -2468,7 +2767,12 @@ describe('WorkflowConnectorExecutorService', () => {
             }),
           ],
           {},
-          { onboardingId: 'onboarding-123', stepName: 'step' },
+          {
+            onboardingId: 'onboarding-123',
+            stepName: 'step',
+            customerId: null,
+            customerExternalId: null,
+          },
         ),
       ).rejects.toThrow(
         'Async callback is not supported for connector id=mock_kyc_1 and connector name=declaration_one',
@@ -2509,7 +2813,16 @@ describe('WorkflowConnectorExecutorService', () => {
 
       for (let submitted = 0; submitted < MAX_PENDING_CONNECTOR_FAILURE_AUDITS; submitted += 1) {
         await expect(
-          service.execute([primary], {}, { onboardingId: 'onboarding-123', stepName: 'step' }),
+          service.execute(
+            [primary],
+            {},
+            {
+              onboardingId: 'onboarding-123',
+              stepName: 'step',
+              customerId: null,
+              customerExternalId: null,
+            },
+          ),
         ).rejects.toBe(error);
       }
 
@@ -2530,7 +2843,12 @@ describe('WorkflowConnectorExecutorService', () => {
             }),
           ],
           {},
-          { onboardingId: 'onboarding-123', stepName: 'step' },
+          {
+            onboardingId: 'onboarding-123',
+            stepName: 'step',
+            customerId: null,
+            customerExternalId: null,
+          },
         ),
       ).rejects.toBeInstanceOf(ConnectorAdapterNotRegisteredError);
 
@@ -2558,7 +2876,12 @@ describe('WorkflowConnectorExecutorService', () => {
         service.execute(
           [declaration({ name: 'declaration_one', id: 'mock_kyc_1', order: 1, fieldMapping: {} })],
           {},
-          { onboardingId: 'onboarding-123', stepName: 'step' },
+          {
+            onboardingId: 'onboarding-123',
+            stepName: 'step',
+            customerId: null,
+            customerExternalId: null,
+          },
         ),
       ).resolves.toEqual(ConnectorExecutionResult.rejected('CONNECTOR_REJECTED'));
       await service.flushConnectorFailureAudits();
@@ -2592,7 +2915,12 @@ describe('WorkflowConnectorExecutorService', () => {
         service.execute(
           [declaration({ name: 'declaration_one', id: 'mock_kyc_1', order: 1, fieldMapping: {} })],
           {},
-          { onboardingId: 'onboarding-123', stepName: 'step' },
+          {
+            onboardingId: 'onboarding-123',
+            stepName: 'step',
+            customerId: null,
+            customerExternalId: null,
+          },
         ),
       ).resolves.toEqual(ConnectorExecutionResult.invalidData({ recipient: ['INVALID'] }));
       await service.flushConnectorFailureAudits();
@@ -2622,7 +2950,12 @@ describe('WorkflowConnectorExecutorService', () => {
       await service.execute(
         [declaration({ name: 'declaration_one', id: 'mock_kyc_1', order: 1, fieldMapping: {} })],
         {},
-        { onboardingId: 'onboarding-123', stepName: 'step' },
+        {
+          onboardingId: 'onboarding-123',
+          stepName: 'step',
+          customerId: null,
+          customerExternalId: null,
+        },
       );
       await service.flushConnectorFailureAudits();
 

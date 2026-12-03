@@ -9,26 +9,26 @@ the controller rather than trusting this table alone — auth is declared per ro
 
 ## Routes
 
-| Route                                                     | Auth        | A BFF                                                                                             |
-| --------------------------------------------------------- | ----------- | ------------------------------------------------------------------------------------------------- |
-| `POST /v1/onboardings`                                    | none        | calls it — body `{ workflowId }`                                                                  |
-| `GET /v1/onboardings/:id/state`                           | none        | calls it — the only customer-facing read                                                          |
-| `POST /v1/onboardings/:id/submit`                         | none        | calls it — body is the step's own fields                                                          |
-| `POST /v1/onboardings/:id/documents`                      | none        | calls it — reserve an upload                                                                      |
-| `POST /v1/onboardings/:id/documents/:docId/complete`      | none        | calls it — body `{}`                                                                              |
-| `POST /v1/onboardings/:id/review/:action`                 | Entra JWT   | **never proxies** — an operator's decision, behind the same guard as the admin routes             |
-| `POST /v1/onboardings/:id/agreements/:agreementId/accept` | none        | calls it — empty body, `200`; the customer accepts a version the onboarding already holds         |
-| `GET /v1/health/live`                                     | none        | may use it for readiness                                                                          |
-| `GET /v1/onboardings`                                     | Entra JWT   | **never proxies** — the admin list                                                                |
-| `GET /v1/onboardings/:id`                                 | Entra JWT   | **never proxies** — the admin record                                                              |
-| `GET /v1/onboardings/:id/transitions`                     | Entra JWT   | **never proxies** — there is no `/history` route; this is the admin-only successor                |
-| `GET /v1/onboardings/:id/agreements`                      | Entra JWT   | **never proxies** — accepted-versus-latest per agreement family                                   |
-| `POST /v1/onboardings/:id/agreements`                     | Entra JWT   | **never proxies** — an operator links a published version out of flow                             |
-| `/v1/admin/*`                                             | Entra JWT   | **never proxies** — audit, connectors, workflows, `step-types`, `workflows/compile`, `agreements` |
-| `POST /v1/webhooks/:providerKey/callback`                 | per-adapter | never calls — providers call this, not the BFF                                                    |
+| Route                                                     | Auth          | A BFF                                                                                             |
+| --------------------------------------------------------- | ------------- | ------------------------------------------------------------------------------------------------- |
+| `POST /v1/onboardings`                                    | none          | calls it — body `{ workflowId }`                                                                  |
+| `GET /v1/onboardings/:id/state`                           | none          | calls it — the only customer-facing read                                                          |
+| `POST /v1/onboardings/:id/submit`                         | none          | calls it — body is the step's own fields                                                          |
+| `POST /v1/onboardings/:id/documents`                      | none          | calls it — reserve an upload                                                                      |
+| `POST /v1/onboardings/:id/documents/:docId/complete`      | none          | calls it — body `{}`                                                                              |
+| `POST /v1/onboardings/:id/review/:action`                 | Admin session | **never proxies** — an operator's decision, behind the same guard as the admin routes             |
+| `POST /v1/onboardings/:id/agreements/:agreementId/accept` | none          | calls it — empty body, `200`; the customer accepts a version the onboarding already holds         |
+| `GET /v1/health/live`                                     | none          | may use it for readiness                                                                          |
+| `GET /v1/onboardings`                                     | Admin session | **never proxies** — the admin list                                                                |
+| `GET /v1/onboardings/:id`                                 | Admin session | **never proxies** — the admin record                                                              |
+| `GET /v1/onboardings/:id/transitions`                     | Admin session | **never proxies** — there is no `/history` route; this is the admin-only successor                |
+| `GET /v1/onboardings/:id/agreements`                      | Admin session | **never proxies** — accepted-versus-latest per agreement family                                   |
+| `POST /v1/onboardings/:id/agreements`                     | Admin session | **never proxies** — an operator links a published version out of flow                             |
+| `/v1/admin/*`                                             | Admin session | **never proxies** — audit, connectors, workflows, `step-types`, `workflows/compile`, `agreements` |
+| `POST /v1/webhooks/:providerKey/callback`                 | per-adapter   | never calls — providers call this, not the BFF                                                    |
 
 `review/:action` takes `approve`, `reject` or `invalid` and answers `200`. It requires an operator's
-Entra access token, so a BFF serving customers has nothing to send it with and must not try;
+better-auth session cookie (`/v1/auth/*`, `superadmin` or an org permission), so a BFF serving customers has nothing to send it with and must not try;
 exposing a review decision to a customer would be a privilege escalation.
 
 ## Agreements
@@ -59,8 +59,29 @@ POST /v1/onboardings   { "workflowId": "base" }
 → 201 { "onboardingId": "01a0…", "status": "awaiting_user", "currentStep": "collect_email", "expiresAt": null }
 ```
 
-`CreateOnboardingDto` carries `workflowId` and nothing else, and the global `ValidationPipe`
-whitelists, so **a revision cannot be pinned at start** — any `version` key is stripped. The engine
+`CreateOnboardingDto` carries `workflowId` plus two optional customer keys:
+
+- `customerExternalId` (1–255 characters) is the consumer's own id for the customer. It is accepted only
+  by a workflow that creates a customer (`creates` or `either`), and is stored on the customer that
+  step creates.
+- `customerId` (a UUID) links an existing customer of the organization. It is accepted by an
+  `either` or `requires-existing` workflow and refused by any other. The onboarding is linked at
+  start and the step, if any, creates nothing. `customerExternalId` beside it is refused.
+
+A `requires-existing` workflow must be started with a `customerId`. A `null` for either key counts
+as absent.
+
+The refusals are `400 CUSTOMER_ID_NOT_ACCEPTED` (the workflow does not take a `customerId`),
+`400 CUSTOMER_ID_REQUIRED` (a `requires-existing` workflow, no `customerId`),
+`400 CUSTOMER_EXTERNAL_ID_NOT_ACCEPTED` (the workflow creates no customer, or `customerId` is also
+sent), `404 CUSTOMER_NOT_FOUND` (no customer of the organization has that id) and
+`409 CUSTOMER_EXTERNAL_ID_TAKEN` (the id belongs to a customer of the organization, or to an
+unfinished onboarding). The same 409 can come from the submit at the `create-customer` step, or from a manual review that approves it. All of
+them end the attempt, like any other 4xx: do not retry the same body, and map them onto the BFF's
+own contract rather than relaying the engine's body.
+
+The global `ValidationPipe` whitelists every other key, so **a revision cannot be pinned at
+start**: any `version` key is stripped. The engine
 picks the highest **published** revision and pins the onboarding to it for its whole lifetime.
 **`410 WORKFLOW_RETIRED` is not reachable at start.** Start resolves the highest _published_
 revision, so a workflow whose revisions are all retired has no published row and answers

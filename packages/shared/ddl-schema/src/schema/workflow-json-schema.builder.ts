@@ -8,6 +8,7 @@ import {
   CONNECTOR_REJECTION_REASONS,
   CONNECTOR_RETRY_BOUNDS,
   CONNECTOR_TYPES,
+  CUSTOMER_MODE,
   MAX_CONNECTOR_FALLBACK_CHAIN_LENGTH,
   UNSAFE_NAMES,
   WORKFLOW_SCORE_COMPARATORS,
@@ -330,6 +331,27 @@ export const buildSharedDefinitions = (): Record<string, JsonSchemaFragment> => 
   // The key's shape and its uniqueness within the document are the normalizer's, as is the check
   // that `step` names a step of this workflow and `acceptedWhen` a persisted boolean field of it —
   // none of which a JSON Schema can express against another property's contents.
+  customerDeclaration: {
+    oneOf: [
+      {
+        type: 'object',
+        additionalProperties: false,
+        required: ['mode', 'step'],
+        properties: {
+          mode: { enum: [CUSTOMER_MODE.creates, CUSTOMER_MODE.either] },
+          step: { type: 'string', minLength: 1 },
+        },
+      },
+      {
+        type: 'object',
+        additionalProperties: false,
+        required: ['mode'],
+        properties: {
+          mode: { const: CUSTOMER_MODE.requiresExisting },
+        },
+      },
+    ],
+  },
   agreementDeclaration: {
     type: 'object',
     additionalProperties: false,
@@ -426,6 +448,7 @@ export const buildCompiledWorkflowJsonSchema = (
         minItems: 1,
         items: { $ref: '#/definitions/agreementDeclaration' },
       },
+      customer: { $ref: '#/definitions/customerDeclaration' },
       steps: {
         type: 'array',
         minItems: 1,

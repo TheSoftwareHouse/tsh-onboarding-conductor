@@ -5,6 +5,13 @@ import { WorkflowEvaluationResult } from '../workflows/domain/workflow';
 import { WorkflowNotFoundException } from '../workflows/errors/workflow-not-found.exception';
 import { ConnectorExecutionResult } from '../connectors/ports/connector-execution-result';
 import { ConnectorPayloadFieldNotFoundError } from '../connectors/errors/connector-payload-field-not-found.error';
+import { CustomerExternalIdTakenError } from '../customers/errors/customer-external-id-taken.error';
+import { CustomerExternalIdNotAcceptedException } from './errors/customer-external-id-not-accepted.exception';
+import { CustomerExternalIdTakenException } from './errors/customer-external-id-taken.exception';
+import { CreateOnboardingDto } from './dto/create-onboarding.dto';
+import { CustomerIdNotAcceptedException } from './errors/customer-id-not-accepted.exception';
+import { CustomerIdRequiredException } from './errors/customer-id-required.exception';
+import { CustomerNotFoundException } from './errors/customer-not-found.exception';
 import { ConnectorCallbackSupersededError } from '../connectors/errors/connector-callback-superseded.error';
 import {
   createAdminOnboardingsPage,
@@ -14,6 +21,8 @@ import {
   createListAdminOnboardingsQuery,
   createOnboarding,
   manager,
+  CREATED_CUSTOMER_ID,
+  DEFAULT_ORGANIZATION_ID,
   DEFAULT_WORKFLOW_VERSION_ID,
 } from './testing/onboardings-service.harness';
 import type { ConnectorExecutionAuditProjection } from './onboardings.service';
@@ -46,6 +55,7 @@ describe('OnboardingsService', () => {
           completedAt: rows[0].completedAt,
           rejectionReason: rows[0].rejectionReason,
           scores: {},
+          customerId: null,
           agreementStatus: 'not_accepted',
           pendingConnector: null,
         },
@@ -71,6 +81,7 @@ describe('OnboardingsService', () => {
       completedAt: row.completedAt,
       rejectionReason: row.rejectionReason,
       scores: {},
+      customerId: null,
       agreementStatus: 'not_accepted',
       pendingConnector: null,
     });
@@ -269,6 +280,7 @@ describe('OnboardingsService', () => {
           completedAt: entity.completedAt,
           rejectionReason: entity.rejectionReason,
           scores: {},
+          customerId: null,
           agreementStatus: 'not_accepted',
           pendingConnector: null,
         },
@@ -292,6 +304,7 @@ describe('OnboardingsService', () => {
       manager,
       expect.objectContaining({
         id: response.onboardingId,
+        organizationId: DEFAULT_ORGANIZATION_ID,
         workflowVersionId: DEFAULT_WORKFLOW_VERSION_ID,
         status: 'awaiting_user',
         currentStep: 'capture_alias',
@@ -722,6 +735,8 @@ describe('OnboardingsService', () => {
       onboardingContext: {},
       onboardingId: onboarding.id,
       onboardingScores: onboarding.scores,
+      customerId: null,
+      customerExternalId: null,
     });
     expect(harness.repository.findById).toHaveBeenCalledWith(manager, 'onboarding-id');
     expect(harness.repository.lockAndRefreshPreflight).toHaveBeenCalledWith(manager, onboarding);
@@ -782,6 +797,8 @@ describe('OnboardingsService', () => {
       onboardingContext: {},
       onboardingId: onboarding.id,
       onboardingScores: onboarding.scores,
+      customerId: null,
+      customerExternalId: null,
       continuation: {
         resolvedConnector: {
           connectorOrder: 1,
@@ -2450,6 +2467,663 @@ describe('OnboardingsService', () => {
         NotFoundException,
       );
       expect(harness.onboardingAgreementsRepository.acceptLink).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('the customer a workflow creates', () => {
+    const declaration = { mode: 'creates', step: 'capture_alias' } as const;
+    const PENDING_CONNECTOR = { connectorName: 'kyc', connectorId: 'kyc-1', connectorOrder: 0 };
+    const acceptedAt = (step: string) =>
+      WorkflowEvaluationResult.accepted(
+        {},
+        step,
+        {
+          context: {},
+          status: 'awaiting_user',
+          currentStep: 'confirm_identity',
+          completedAt: null,
+          rejectionReason: null,
+          scores: {},
+          pendingConnector: null,
+        },
+        { status: 'success', target: 'confirm_identity' },
+      );
+    const createSubmitHarness = (step: string, onboardingOverrides = {}) => {
+      const onboarding = createOnboarding({
+        customerExternalId: 'crm-1',
+        ...onboardingOverrides,
+      });
+      const harness = createHarness({
+        onboarding,
+        workflowOverrides: {
+          findCustomerDeclaration: jest.fn().mockReturnValue(declaration),
+          evaluate: jest.fn().mockResolvedValue(acceptedAt(step)),
+        },
+      });
+
+      return { onboarding, harness };
+    };
+
+    it('refuses a start that carries a customerId, before any lookup or write', async () => {
+      const harness = createHarness();
+
+      await expect(
+        harness.service.start({
+          workflowId: 'w',
+          customerId: '01912345-6789-7abc-8def-0123456789cc',
+          customerExternalId: 'crm-1',
+        }),
+      ).rejects.toBeInstanceOf(CustomerIdNotAcceptedException);
+
+      expect(harness.customersRepository.findByExternalId).not.toHaveBeenCalled();
+      expect(harness.repository.createInitial).not.toHaveBeenCalled();
+    });
+
+    describe('the customer modes at start', () => {
+      const EXISTING_ID = '01912345-6789-7abc-8def-0123456789cc';
+      const modes = {
+        creates: { mode: 'creates', step: 'capture_alias' },
+        either: { mode: 'either', step: 'capture_alias' },
+        requiresExisting: { mode: 'requires-existing' },
+        none: undefined,
+      } as const;
+      const startHarness = (declarationValue: unknown) => {
+        const harness = createHarness({
+          workflowOverrides: {
+            findCustomerDeclaration: jest.fn().mockReturnValue(declarationValue),
+          },
+        });
+        (harness.repository.createInitial as jest.Mock).mockImplementation(
+          async (_tx, data) => data,
+        );
+        (harness.customersRepository.findById as jest.Mock).mockResolvedValue({
+          id: EXISTING_ID,
+          externalId: 'linked-ref',
+        });
+
+        return harness;
+      };
+
+      it.each([['creates'], ['none']] as const)(
+        'refuses a customerId for mode %s, before any lookup or write',
+        async (mode) => {
+          const harness = startHarness(modes[mode]);
+
+          await expect(
+            harness.service.start({ workflowId: 'w', customerId: EXISTING_ID }),
+          ).rejects.toBeInstanceOf(CustomerIdNotAcceptedException);
+
+          expect(harness.customersRepository.findById).not.toHaveBeenCalled();
+          expect(harness.repository.createInitial).not.toHaveBeenCalled();
+        },
+      );
+
+      it.each([['either'], ['requiresExisting']] as const)(
+        'links the customer and copies its externalId for mode %s',
+        async (mode) => {
+          const harness = startHarness(modes[mode]);
+
+          await harness.service.start({ workflowId: 'w', customerId: EXISTING_ID });
+
+          expect(harness.customersRepository.findById).toHaveBeenCalledWith(
+            manager,
+            DEFAULT_ORGANIZATION_ID,
+            EXISTING_ID,
+          );
+          expect(harness.repository.createInitial).toHaveBeenCalledWith(
+            manager,
+            expect.objectContaining({
+              customerId: EXISTING_ID,
+              customerExternalId: 'linked-ref',
+            }),
+          );
+          expect(harness.customersRepository.create).not.toHaveBeenCalled();
+        },
+      );
+
+      it.each([['either'], ['requiresExisting']] as const)(
+        'refuses an externalId beside a customerId for mode %s',
+        async (mode) => {
+          const harness = startHarness(modes[mode]);
+
+          await expect(
+            harness.service.start({
+              workflowId: 'w',
+              customerId: EXISTING_ID,
+              customerExternalId: 'crm-1',
+            }),
+          ).rejects.toBeInstanceOf(CustomerExternalIdNotAcceptedException);
+
+          expect(harness.customersRepository.findById).not.toHaveBeenCalled();
+          expect(harness.repository.createInitial).not.toHaveBeenCalled();
+        },
+      );
+
+      it.each([['either'], ['requiresExisting']] as const)(
+        'answers not found for an id that is no customer of the organization, mode %s',
+        async (mode) => {
+          const harness = startHarness(modes[mode]);
+          (harness.customersRepository.findById as jest.Mock).mockResolvedValue(null);
+
+          await expect(
+            harness.service.start({ workflowId: 'w', customerId: EXISTING_ID }),
+          ).rejects.toBeInstanceOf(CustomerNotFoundException);
+
+          expect(harness.repository.createInitial).not.toHaveBeenCalled();
+        },
+      );
+
+      it('refuses a start without a customerId when the workflow requires an existing customer', async () => {
+        const harness = startHarness(modes.requiresExisting);
+
+        await expect(harness.service.start({ workflowId: 'w' })).rejects.toBeInstanceOf(
+          CustomerIdRequiredException,
+        );
+        await expect(
+          harness.service.start({
+            workflowId: 'w',
+            customerId: null,
+          } as unknown as CreateOnboardingDto),
+        ).rejects.toBeInstanceOf(CustomerIdRequiredException);
+
+        expect(harness.repository.createInitial).not.toHaveBeenCalled();
+      });
+
+      it.each([['creates'], ['either']] as const)(
+        'starts without a customer and keeps the externalId for mode %s',
+        async (mode) => {
+          const harness = startHarness(modes[mode]);
+
+          await harness.service.start({ workflowId: 'w', customerExternalId: 'crm-1' });
+
+          expect(harness.customersRepository.findById).not.toHaveBeenCalled();
+          expect(harness.repository.createInitial).toHaveBeenCalledWith(
+            manager,
+            expect.objectContaining({ customerId: null, customerExternalId: 'crm-1' }),
+          );
+        },
+      );
+
+      it('starts a workflow without a customer declaration as before', async () => {
+        const harness = startHarness(modes.none);
+
+        await harness.service.start({ workflowId: 'w' });
+
+        expect(harness.repository.createInitial).toHaveBeenCalledWith(
+          manager,
+          expect.objectContaining({ customerId: null, customerExternalId: null }),
+        );
+      });
+
+      it('creates nothing at the step for an either onboarding linked at start', async () => {
+        const onboarding = createOnboarding({
+          customerId: EXISTING_ID,
+          customerExternalId: 'linked-ref',
+        });
+        const harness = createHarness({
+          onboarding,
+          workflowOverrides: {
+            findCustomerDeclaration: jest.fn().mockReturnValue(modes.either),
+            evaluate: jest.fn().mockResolvedValue(
+              WorkflowEvaluationResult.accepted(
+                {},
+                'capture_alias',
+                {
+                  context: {},
+                  status: 'awaiting_user',
+                  currentStep: 'confirm_identity',
+                  completedAt: null,
+                  rejectionReason: null,
+                  scores: {},
+                  pendingConnector: null,
+                },
+                { status: 'success', target: 'confirm_identity' },
+              ),
+            ),
+          },
+        });
+
+        await harness.service.submit('onboarding-id', {});
+
+        expect(harness.customersRepository.create).not.toHaveBeenCalled();
+        expect(onboarding.customerId).toBe(EXISTING_ID);
+      });
+
+      it('creates nothing at any step for a requires-existing onboarding', async () => {
+        const onboarding = createOnboarding({ customerId: EXISTING_ID });
+        const harness = createHarness({
+          onboarding,
+          workflowOverrides: {
+            findCustomerDeclaration: jest.fn().mockReturnValue(modes.requiresExisting),
+          },
+        });
+
+        await harness.service.submit('onboarding-id', {});
+
+        expect(harness.customersRepository.create).not.toHaveBeenCalled();
+      });
+    });
+
+    it('refuses a customerExternalId for a workflow that declares no customer', async () => {
+      const harness = createHarness();
+
+      await expect(
+        harness.service.start({ workflowId: 'w', customerExternalId: 'crm-1' }),
+      ).rejects.toBeInstanceOf(CustomerExternalIdNotAcceptedException);
+
+      expect(harness.repository.createInitial).not.toHaveBeenCalled();
+    });
+
+    it('refuses a customerExternalId a customer of the default organization already holds', async () => {
+      const harness = createHarness({
+        workflowOverrides: { findCustomerDeclaration: jest.fn().mockReturnValue(declaration) },
+      });
+      (harness.customersRepository.findByExternalId as jest.Mock).mockResolvedValue({
+        id: CREATED_CUSTOMER_ID,
+      });
+
+      await expect(
+        harness.service.start({ workflowId: 'w', customerExternalId: 'crm-1' }),
+      ).rejects.toBeInstanceOf(CustomerExternalIdTakenException);
+
+      expect(harness.customersRepository.findByExternalId).toHaveBeenCalledWith(
+        manager,
+        DEFAULT_ORGANIZATION_ID,
+        'crm-1',
+      );
+      expect(harness.repository.createInitial).not.toHaveBeenCalled();
+    });
+
+    it('refuses a customerExternalId an unfinished onboarding without a customer already holds', async () => {
+      const harness = createHarness({
+        workflowOverrides: { findCustomerDeclaration: jest.fn().mockReturnValue(declaration) },
+      });
+      (harness.repository.existsOpenWithoutCustomer as jest.Mock).mockResolvedValue(true);
+
+      await expect(
+        harness.service.start({ workflowId: 'w', customerExternalId: 'crm-1' }),
+      ).rejects.toBeInstanceOf(CustomerExternalIdTakenException);
+
+      expect(harness.repository.existsOpenWithoutCustomer).toHaveBeenCalledWith(
+        manager,
+        DEFAULT_ORGANIZATION_ID,
+        'crm-1',
+      );
+      expect(harness.repository.createInitial).not.toHaveBeenCalled();
+    });
+
+    it('treats a null customerExternalId and a null customerId as absent', async () => {
+      const harness = createHarness();
+      (harness.repository.createInitial as jest.Mock).mockImplementation(async (_tx, data) => data);
+
+      await harness.service.start({
+        workflowId: 'w',
+        customerExternalId: null,
+        customerId: null,
+      } as unknown as CreateOnboardingDto);
+
+      expect(harness.customersRepository.findByExternalId).not.toHaveBeenCalled();
+      expect(harness.repository.existsOpenWithoutCustomer).not.toHaveBeenCalled();
+      expect(harness.repository.createInitial).toHaveBeenCalledWith(
+        manager,
+        expect.objectContaining({ customerExternalId: null }),
+      );
+    });
+
+    it('stores the customerExternalId on the onboarding at start', async () => {
+      const harness = createHarness({
+        workflowOverrides: { findCustomerDeclaration: jest.fn().mockReturnValue(declaration) },
+      });
+      (harness.repository.createInitial as jest.Mock).mockImplementation(async (_tx, data) => data);
+
+      await harness.service.start({ workflowId: 'w', customerExternalId: 'crm-1' });
+
+      expect(harness.repository.createInitial).toHaveBeenCalledWith(
+        manager,
+        expect.objectContaining({ customerExternalId: 'crm-1' }),
+      );
+    });
+
+    it('takes the external id lock before checking for a holder, then creates the onboarding', async () => {
+      const harness = createHarness({
+        workflowOverrides: { findCustomerDeclaration: jest.fn().mockReturnValue(declaration) },
+      });
+      const order: string[] = [];
+      (harness.customersRepository.lockExternalId as jest.Mock).mockImplementation(async () => {
+        order.push('lock');
+      });
+      (harness.customersRepository.findByExternalId as jest.Mock).mockImplementation(async () => {
+        order.push('findCustomer');
+        return null;
+      });
+      (harness.repository.existsOpenWithoutCustomer as jest.Mock).mockImplementation(async () => {
+        order.push('findOpenOnboarding');
+        return false;
+      });
+      (harness.repository.createInitial as jest.Mock).mockImplementation(async (_tx, data) => {
+        order.push('createInitial');
+        return data;
+      });
+
+      await harness.service.start({ workflowId: 'w', customerExternalId: 'crm-1' });
+
+      expect(order).toEqual(['lock', 'findCustomer', 'findOpenOnboarding', 'createInitial']);
+      expect(harness.customersRepository.lockExternalId).toHaveBeenCalledWith(
+        manager,
+        DEFAULT_ORGANIZATION_ID,
+        'crm-1',
+      );
+    });
+
+    it('takes no lock when a start carries no external id', async () => {
+      const harness = createHarness();
+      (harness.repository.createInitial as jest.Mock).mockImplementation(async (_tx, data) => data);
+
+      await harness.service.start({ workflowId: 'w' });
+
+      expect(harness.customersRepository.lockExternalId).not.toHaveBeenCalled();
+    });
+
+    it('takes the same lock, for the same key, before it creates the customer at the step', async () => {
+      const { harness } = createSubmitHarness('capture_alias', { organizationId: 'org_other' });
+      const order: string[] = [];
+      (harness.customersRepository.lockExternalId as jest.Mock).mockImplementation(async () => {
+        order.push('lock');
+      });
+      (harness.customersRepository.create as jest.Mock).mockImplementation(async () => {
+        order.push('create');
+        return { id: CREATED_CUSTOMER_ID };
+      });
+
+      await harness.service.submit('onboarding-id', {});
+
+      expect(order).toEqual(['lock', 'create']);
+      expect(harness.customersRepository.lockExternalId).toHaveBeenCalledWith(
+        manager,
+        'org_other',
+        'crm-1',
+      );
+    });
+
+    it('takes no lock when the onboarding carries no external id', async () => {
+      const { harness } = createSubmitHarness('capture_alias', { customerExternalId: null });
+
+      await harness.service.submit('onboarding-id', {});
+
+      expect(harness.customersRepository.lockExternalId).not.toHaveBeenCalled();
+      expect(harness.customersRepository.create).toHaveBeenCalledTimes(1);
+    });
+
+    describe('manual review', () => {
+      const manualAccepted = (step: string) =>
+        WorkflowEvaluationResult.accepted(
+          {},
+          step,
+          {
+            context: {},
+            status: 'approved',
+            currentStep: null,
+            completedAt: new Date('2026-07-20T10:00:00.000Z'),
+            rejectionReason: null,
+            scores: {},
+            pendingConnector: null,
+          },
+          { status: 'manual.approve', target: 'done' },
+        );
+      const createReviewHarness = (step: string, onboardingOverrides = {}) => {
+        const onboarding = createOnboarding({
+          status: 'awaiting_manual_review',
+          currentStep: step,
+          customerExternalId: 'crm-1',
+          ...onboardingOverrides,
+        });
+        const harness = createHarness({
+          onboarding,
+          workflowOverrides: {
+            findCustomerDeclaration: jest.fn().mockReturnValue(declaration),
+            evaluateManual: jest.fn().mockReturnValue(manualAccepted(step)),
+          },
+        });
+
+        return { onboarding, harness };
+      };
+
+      it('creates the declared customer when the review approves the declared step', async () => {
+        const { onboarding, harness } = createReviewHarness('capture_alias', {
+          organizationId: 'org_other',
+        });
+        const order: string[] = [];
+        (harness.customersRepository.lockExternalId as jest.Mock).mockImplementation(async () => {
+          order.push('lock');
+        });
+        (harness.customersRepository.create as jest.Mock).mockImplementation(async () => {
+          order.push('create');
+          return { id: CREATED_CUSTOMER_ID };
+        });
+        (harness.repository.saveLocked as jest.Mock).mockImplementation(async (_tx, entity) => {
+          order.push(`save:${entity.customerId}`);
+          return entity;
+        });
+
+        await harness.service.manualReview('onboarding-id', 'manual.approve');
+
+        expect(harness.customersRepository.create).toHaveBeenCalledTimes(1);
+        expect(harness.customersRepository.create).toHaveBeenCalledWith(manager, {
+          organizationId: 'org_other',
+          externalId: 'crm-1',
+        });
+        expect(onboarding.customerId).toBe(CREATED_CUSTOMER_ID);
+        expect(order).toEqual(['lock', 'create', `save:${CREATED_CUSTOMER_ID}`]);
+      });
+
+      it('creates nothing when the review approves another step', async () => {
+        const { onboarding, harness } = createReviewHarness('collect_profile');
+
+        await harness.service.manualReview('onboarding-id', 'manual.approve');
+
+        expect(harness.customersRepository.create).not.toHaveBeenCalled();
+        expect(onboarding.customerId).toBeNull();
+      });
+
+      it('creates nothing when the onboarding already holds its customer', async () => {
+        const { harness } = createReviewHarness('capture_alias', {
+          customerId: CREATED_CUSTOMER_ID,
+        });
+
+        await harness.service.manualReview('onboarding-id', 'manual.approve');
+
+        expect(harness.customersRepository.create).not.toHaveBeenCalled();
+      });
+
+      it.each(['manual.reject', 'manual.invalid'] as const)(
+        'creates nothing when the review answers %s at the declared step',
+        async (trigger) => {
+          const { onboarding, harness } = createReviewHarness('capture_alias');
+
+          await harness.service.manualReview('onboarding-id', trigger);
+
+          expect(harness.customersRepository.create).not.toHaveBeenCalled();
+          expect(harness.customersRepository.lockExternalId).not.toHaveBeenCalled();
+          expect(onboarding.customerId).toBeNull();
+        },
+      );
+
+      it('answers 409 and saves nothing when the external id is taken at the approval', async () => {
+        const { harness } = createReviewHarness('capture_alias');
+        (harness.customersRepository.create as jest.Mock).mockRejectedValue(
+          new CustomerExternalIdTakenError(),
+        );
+
+        await expect(
+          harness.service.manualReview('onboarding-id', 'manual.approve'),
+        ).rejects.toBeInstanceOf(CustomerExternalIdTakenException);
+
+        expect(harness.repository.saveLocked).not.toHaveBeenCalled();
+      });
+    });
+
+    it('stores no external id and looks nothing up when a start carries none', async () => {
+      const harness = createHarness();
+      (harness.repository.createInitial as jest.Mock).mockImplementation(async (_tx, data) => data);
+
+      await harness.service.start({ workflowId: 'w' });
+
+      expect(harness.customersRepository.findByExternalId).not.toHaveBeenCalled();
+      expect(harness.repository.createInitial).toHaveBeenCalledWith(
+        manager,
+        expect.objectContaining({ customerExternalId: null }),
+      );
+    });
+
+    it('creates the customer once at the declared step, in the onboarding organization, before saving', async () => {
+      const { onboarding, harness } = createSubmitHarness('capture_alias', {
+        organizationId: 'org_other',
+      });
+      const order: string[] = [];
+      (harness.customersRepository.create as jest.Mock).mockImplementation(async () => {
+        order.push('create');
+        return { id: CREATED_CUSTOMER_ID };
+      });
+      (harness.repository.saveLocked as jest.Mock).mockImplementation(async (_tx, entity) => {
+        order.push(`save:${entity.customerId}`);
+        return entity;
+      });
+
+      await harness.service.submit('onboarding-id', {});
+
+      expect(harness.customersRepository.create).toHaveBeenCalledTimes(1);
+      expect(harness.customersRepository.create).toHaveBeenCalledWith(manager, {
+        organizationId: 'org_other',
+        externalId: 'crm-1',
+      });
+      expect(onboarding.customerId).toBe(CREATED_CUSTOMER_ID);
+      expect(order).toEqual(['create', `save:${CREATED_CUSTOMER_ID}`]);
+    });
+
+    it('hands the onboarding customer to the evaluation', async () => {
+      const { harness } = createSubmitHarness('capture_alias', {
+        customerId: CREATED_CUSTOMER_ID,
+      });
+
+      await harness.service.submit('onboarding-id', {});
+
+      expect(harness.workflow.evaluate).toHaveBeenCalledWith(
+        expect.objectContaining({ customerId: CREATED_CUSTOMER_ID, customerExternalId: 'crm-1' }),
+      );
+    });
+
+    it('does not create a second customer when the step is taken again', async () => {
+      const { onboarding, harness } = createSubmitHarness('capture_alias', {
+        customerId: CREATED_CUSTOMER_ID,
+      });
+
+      await harness.service.submit('onboarding-id', {});
+
+      expect(harness.customersRepository.create).not.toHaveBeenCalled();
+      expect(onboarding.customerId).toBe(CREATED_CUSTOMER_ID);
+    });
+
+    it('creates no customer at any other step', async () => {
+      const { onboarding, harness } = createSubmitHarness('collect_profile');
+
+      await harness.service.submit('onboarding-id', {});
+
+      expect(harness.customersRepository.create).not.toHaveBeenCalled();
+      expect(onboarding.customerId).toBeNull();
+    });
+
+    it('creates no customer when the step parks on a connector', async () => {
+      const { onboarding, harness } = createSubmitHarness('capture_alias');
+      (harness.workflow.evaluate as jest.Mock).mockResolvedValue(
+        WorkflowEvaluationResult.parkedAsyncCallback(
+          {},
+          'capture_alias',
+          {
+            context: {},
+            status: 'awaiting_user',
+            currentStep: 'capture_alias',
+            completedAt: null,
+            rejectionReason: null,
+            scores: {},
+            pendingConnector: PENDING_CONNECTOR,
+          },
+          PENDING_CONNECTOR,
+        ),
+      );
+
+      await harness.service.submit('onboarding-id', {});
+
+      expect(harness.customersRepository.create).not.toHaveBeenCalled();
+      expect(onboarding.customerId).toBeNull();
+    });
+
+    it('creates no customer when a connector rejects the step', async () => {
+      const { onboarding, harness } = createSubmitHarness('capture_alias');
+      (harness.workflow.evaluate as jest.Mock).mockResolvedValue(
+        WorkflowEvaluationResult.rejected(
+          {},
+          'capture_alias',
+          {
+            context: {},
+            status: 'rejected',
+            currentStep: null,
+            completedAt: new Date(),
+            rejectionReason: 'CONNECTOR_REJECTED',
+            scores: {},
+            pendingConnector: null,
+          },
+          'CONNECTOR_REJECTED',
+        ),
+      );
+
+      await harness.service.submit('onboarding-id', {});
+
+      expect(harness.customersRepository.create).not.toHaveBeenCalled();
+      expect(onboarding.customerId).toBeNull();
+    });
+
+    it('creates no customer when the step ends invalid through a failure', async () => {
+      const { onboarding, harness } = createSubmitHarness('capture_alias');
+      (harness.workflow.evaluate as jest.Mock).mockResolvedValue(
+        WorkflowEvaluationResult.terminalInvalid('UNKNOWN_STATE', {
+          appliedStep: 'capture_alias',
+          nextState: {
+            context: {},
+            status: 'invalid',
+            currentStep: null,
+            completedAt: new Date(),
+            rejectionReason: null,
+            scores: {},
+            pendingConnector: null,
+          },
+        }),
+      );
+
+      await harness.service.submit('onboarding-id', {});
+
+      expect(harness.customersRepository.create).not.toHaveBeenCalled();
+      expect(onboarding.customerId).toBeNull();
+    });
+
+    it('creates no customer when the workflow declares none', async () => {
+      const harness = createHarness({ onboarding: createOnboarding() });
+
+      await harness.service.submit('onboarding-id', {});
+
+      expect(harness.customersRepository.create).not.toHaveBeenCalled();
+    });
+
+    it('answers 409 and saves nothing when the external id is taken between start and creation', async () => {
+      const { harness } = createSubmitHarness('capture_alias');
+      (harness.customersRepository.create as jest.Mock).mockRejectedValue(
+        new CustomerExternalIdTakenError(),
+      );
+
+      await expect(harness.service.submit('onboarding-id', {})).rejects.toBeInstanceOf(
+        CustomerExternalIdTakenException,
+      );
+
+      expect(harness.repository.saveLocked).not.toHaveBeenCalled();
     });
   });
 });

@@ -63,7 +63,12 @@ const createInput = (
   } = {},
 ): ConnectorExecutionInput => ({
   declaration: { order: 1, config: overrides.config ?? VALID_CONFIG },
-  execution: { onboardingId: 'onboarding-1', stepName: 'kyc' },
+  execution: {
+    onboardingId: 'onboarding-1',
+    stepName: 'kyc',
+    customerId: null,
+    customerExternalId: null,
+  },
   context: {},
   payload: overrides.payload ?? VALID_PAYLOAD,
   payloadFieldSources: overrides.payloadFieldSources ?? {},

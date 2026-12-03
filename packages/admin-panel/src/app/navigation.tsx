@@ -1,17 +1,26 @@
 import type { ComponentType, ReactElement } from 'react';
 import type { AdminPageProps } from '@/lib/admin-page';
+import type { AccessRequirement } from '@/lib/use-access';
 import { ADMIN_ROUTES } from '@/constants/routes';
 import {
   AccountTree,
   AssignmentTurnedIn,
   Cable,
+  CorporateFare,
+  Group,
+  Lock,
+  ManageAccounts,
   ReceiptLong,
   VpnKey,
   type IconComponent,
 } from '@/components/ui/icons';
+import { AccountPage } from './account/AccountPage';
 import { AuditPage } from './audit/AuditPage';
 import { ConnectorsPage } from './connectors/ConnectorsPage';
 import { EncryptionPage } from './encryption/EncryptionPage';
+import { OrganizationsPage } from './platform/organizations/OrganizationsPage';
+import { UsersPage } from './platform/users/UsersPage';
+import { OrganizationPage } from './organization/OrganizationPage';
 import { OnboardingDetailsPage } from './onboardings/details/OnboardingDetailsPage';
 import { OnboardingsPage } from './onboardings/OnboardingsPage';
 import { WorkflowDetailsPage } from './workflows/details/WorkflowDetailsPage';
@@ -28,6 +37,8 @@ export interface AdminSection {
   icon: IconComponent;
   /** Page rendered inside the admin layout for this path, headed by its own `PageHeader`. */
   Component: ComponentType<AdminPageProps>;
+  /** What the operator needs to see the section; none means everyone signed in. The engine refuses the rest regardless. */
+  requires?: AccessRequirement;
 }
 
 /**
@@ -41,6 +52,7 @@ export const ADMIN_SECTIONS: readonly AdminSection[] = [
     group: 'Monitor',
     icon: AssignmentTurnedIn,
     Component: OnboardingsPage,
+    requires: 'onboarding:read',
   },
   {
     path: ADMIN_ROUTES.audit.root,
@@ -48,6 +60,7 @@ export const ADMIN_SECTIONS: readonly AdminSection[] = [
     group: 'Monitor',
     icon: ReceiptLong,
     Component: AuditPage,
+    requires: 'audit:read',
   },
   {
     path: ADMIN_ROUTES.workflows.root,
@@ -55,6 +68,7 @@ export const ADMIN_SECTIONS: readonly AdminSection[] = [
     group: 'Build',
     icon: AccountTree,
     Component: WorkflowsPage,
+    requires: 'workflow:read',
   },
   {
     path: ADMIN_ROUTES.connectors.root,
@@ -62,6 +76,7 @@ export const ADMIN_SECTIONS: readonly AdminSection[] = [
     group: 'Build',
     icon: Cable,
     Component: ConnectorsPage,
+    requires: 'connector:read',
   },
   {
     path: ADMIN_ROUTES.encryption.root,
@@ -69,6 +84,37 @@ export const ADMIN_SECTIONS: readonly AdminSection[] = [
     group: 'Build',
     icon: VpnKey,
     Component: EncryptionPage,
+    requires: 'encryption:read',
+  },
+  {
+    path: ADMIN_ROUTES.organization.root,
+    label: 'Organization',
+    group: 'Admin',
+    icon: Group,
+    Component: OrganizationPage,
+  },
+  {
+    path: ADMIN_ROUTES.platform.users,
+    label: 'Users',
+    group: 'Admin',
+    icon: ManageAccounts,
+    Component: UsersPage,
+    requires: 'superadmin',
+  },
+  {
+    path: ADMIN_ROUTES.platform.organizations,
+    label: 'Organizations',
+    group: 'Admin',
+    icon: CorporateFare,
+    Component: OrganizationsPage,
+    requires: 'superadmin',
+  },
+  {
+    path: ADMIN_ROUTES.account.root,
+    label: 'Account',
+    group: 'Account',
+    icon: Lock,
+    Component: AccountPage,
   },
 ];
 

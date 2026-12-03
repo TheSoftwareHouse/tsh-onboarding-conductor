@@ -36,6 +36,11 @@ export type ConnectorSettingView = Readonly<{
   value?: string;
 }>;
 
+/** What a workflow editor needs to name a connector: identity and whether it can run, never a setting. */
+export type ConnectorOptionView = Readonly<
+  Pick<ConnectorSettingsView, 'id' | 'name' | 'type' | 'configured'>
+>;
+
 export type ConnectorSettingsView = Readonly<{
   /** The connector's own identifier, e.g. `twilio_sms_otp`. */
   id: string;
@@ -118,6 +123,12 @@ export class ConnectorSettingsAdminService {
 
       return this.buildView(adapter, stored.settings, stored.updatedAt, stored.updatedBy);
     });
+  }
+
+  async listOptions(): Promise<readonly ConnectorOptionView[]> {
+    const views = await this.listSettings();
+
+    return views.map(({ id, name, type, configured }) => ({ id, name, type, configured }));
   }
 
   async replaceSettings(

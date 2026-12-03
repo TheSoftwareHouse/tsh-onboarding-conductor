@@ -1,4 +1,4 @@
-import { EntityManager, In, Repository } from 'typeorm';
+import { EntityManager, In, IsNull, Not, Repository } from 'typeorm';
 import { OnboardingAgreementStatusView } from './entity/onboarding-agreement-status.view';
 import { OnboardingEntity } from './entity/onboarding.entity';
 import { ListAdminOnboardingsQueryDto } from './dto/list-admin-onboardings.query.dto';
@@ -42,6 +42,7 @@ describe('OnboardingsRepository', () => {
     const repositoryMock = {
       find: jest.fn().mockResolvedValue([]),
       findOne: jest.fn(),
+      exists: jest.fn().mockResolvedValue(false),
       create: jest.fn(),
       save: jest.fn(),
       createQueryBuilder: jest.fn().mockReturnValue(queryBuilder),
@@ -130,6 +131,51 @@ describe('OnboardingsRepository', () => {
       await harness.sut.findForAdmin(harness.manager, createQuery({ status: 'approved' }));
 
       expect(findStatusFilter(harness.queryBuilder)).toBeUndefined();
+    });
+  });
+
+  describe('findForAdmin customer filter', () => {
+    const customerFilterCalls = (queryBuilder: ReturnType<typeof createQueryBuilderMock>) =>
+      queryBuilder.andWhere.mock.calls.filter(([condition]) =>
+        String(condition).includes('customerId'),
+      );
+
+    it('narrows to the customer with a bound parameter', async () => {
+      const harness = createHarness();
+
+      await harness.sut.findForAdmin(harness.manager, createQuery({ customerId: 'customer-1' }));
+
+      expect(customerFilterCalls(harness.queryBuilder)).toEqual([
+        ['onboarding.customerId = :customerId', { customerId: 'customer-1' }],
+      ]);
+    });
+
+    it('leaves the filter off when the query names no customer', async () => {
+      const harness = createHarness();
+
+      await harness.sut.findForAdmin(harness.manager, createQuery({ status: 'approved' }));
+
+      expect(customerFilterCalls(harness.queryBuilder)).toEqual([]);
+    });
+  });
+
+  describe('existsOpenWithoutCustomer', () => {
+    it('looks for an unfinished onboarding of the organization that holds the id with no customer', async () => {
+      const harness = createHarness();
+      (harness.repositoryMock.exists as jest.Mock).mockResolvedValue(true);
+
+      await expect(
+        harness.sut.existsOpenWithoutCustomer(harness.manager, 'org-1', 'crm-1'),
+      ).resolves.toBe(true);
+
+      expect(harness.repositoryMock.exists).toHaveBeenCalledWith({
+        where: {
+          organizationId: 'org-1',
+          customerExternalId: 'crm-1',
+          customerId: IsNull(),
+          status: Not(In(['approved', 'rejected', 'invalid'])),
+        },
+      });
     });
   });
 
@@ -380,6 +426,7 @@ describe('OnboardingsRepository', () => {
       const harness = createHarness();
       const data = {
         id: 'onboarding-1',
+        organizationId: 'org_default',
         workflowVersionId: '01912345-6789-7abc-8def-00000000f001',
         status: 'awaiting_user',
         currentStep: 'collect_profile',
@@ -389,6 +436,8 @@ describe('OnboardingsRepository', () => {
         rejectionReason: null,
         scores: {},
         pendingConnector: null,
+        customerId: null,
+        customerExternalId: null,
       } as const;
       (harness.repositoryMock.create as jest.Mock).mockReturnValue(data);
       (harness.repositoryMock.save as jest.Mock).mockResolvedValue(data);

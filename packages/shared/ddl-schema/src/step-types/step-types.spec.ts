@@ -870,7 +870,11 @@ describe('http-call', () => {
         request: {
           method: 'POST',
           url: 'https://accounts.example.internal/v1/accounts',
-          headers: { 'Idempotency-Key': '{{execution.onboardingId}}' },
+          headers: {
+            'Idempotency-Key': '{{execution.onboardingId}}',
+            'X-Customer': '{{execution.customerId}}',
+            'X-Customer-External': '{{execution.customerExternalId}}',
+          },
           body: { firstName: '{{payload.firstName}}', town: '{{payload.town}}' },
         },
       },
@@ -1357,5 +1361,150 @@ describe('manual-review, given no invalid edge', () => {
       { status: 'manual.approve', target: 'done' },
       { status: 'manual.reject', target: 'refused' },
     ]);
+  });
+});
+
+describe('create-customer', () => {
+  const terminals = [
+    terminal('done'),
+    terminal('refused', 'rejected'),
+    terminal('void', 'invalid'),
+  ];
+  const createCustomer = (name: string, to = 'done'): RawWorkflowStep => ({
+    name,
+    type: 'create-customer',
+    edges: { success: to },
+  });
+  const workflow = (steps: RawWorkflowStep[], customer?: unknown): unknown => ({
+    id: 'customer',
+    version: 1,
+    ...(customer === undefined ? {} : { customer }),
+    steps: [...steps, ...terminals],
+  });
+
+  it('compiles to one step with no fields and a success transition', () => {
+    const compiled = compileWorkflow(workflow([createCustomer('register')]));
+    const step = compiled.steps.find((candidate) => candidate.name === 'register');
+
+    expect(step).toEqual({
+      name: 'register',
+      status: 'awaiting_user',
+      data: {},
+      transitions: [{ status: 'success', target: 'done' }],
+    });
+  });
+
+  it('publishes a root customer declaration naming the step', () => {
+    const compiled = compileWorkflow(workflow([createCustomer('register')]));
+
+    expect(compiled.customer).toEqual({ mode: 'creates', step: 'register' });
+    expect(validateAndNormalizeWorkflow(workflow([createCustomer('register')])).customer).toEqual({
+      mode: 'creates',
+      step: 'register',
+    });
+  });
+
+  it('declares no customer when no step creates one', () => {
+    expect(compileWorkflow(workflow([])).customer).toBeUndefined();
+  });
+
+  it('refuses two steps that create the customer', () => {
+    expect(() =>
+      compileWorkflow(workflow([createCustomer('first', 'second'), createCustomer('second')])),
+    ).toThrow('WORKFLOW_INVALID');
+  });
+
+  it('accepts a hand-written root declaration naming the publishing step', () => {
+    const compiled = compileWorkflow(
+      workflow([createCustomer('register')], { mode: 'creates', step: 'register' }),
+    );
+
+    expect(compiled.customer).toEqual({ mode: 'creates', step: 'register' });
+  });
+
+  it('refuses a hand-written root declaration naming a different step', () => {
+    expect(() =>
+      compileWorkflow(workflow([createCustomer('register')], { mode: 'creates', step: 'done' })),
+    ).toThrow('WORKFLOW_INVALID');
+  });
+
+  it('publishes either when the step accepts an existing customer', () => {
+    const step: RawWorkflowStep = {
+      ...createCustomer('register'),
+      config: { acceptExisting: true },
+    };
+    const compiled = compileWorkflow(workflow([step]));
+
+    expect(compiled.customer).toEqual({ mode: 'either', step: 'register' });
+    expect(validateAndNormalizeWorkflow(workflow([step])).customer).toEqual({
+      mode: 'either',
+      step: 'register',
+    });
+  });
+
+  it('publishes creates when acceptExisting is false', () => {
+    const step: RawWorkflowStep = {
+      ...createCustomer('register'),
+      config: { acceptExisting: false },
+    };
+
+    expect(compileWorkflow(workflow([step])).customer).toEqual({
+      mode: 'creates',
+      step: 'register',
+    });
+  });
+
+  it('refuses a non-boolean acceptExisting', () => {
+    const step = { ...createCustomer('register'), config: { acceptExisting: 'yes' } };
+
+    expect(() => compileWorkflow(workflow([step]))).toThrow('WORKFLOW_INVALID');
+  });
+
+  it('refuses a hand-written root whose mode disagrees with the publication', () => {
+    const accepting: RawWorkflowStep = {
+      ...createCustomer('register'),
+      config: { acceptExisting: true },
+    };
+
+    expect(() =>
+      compileWorkflow(workflow([accepting], { mode: 'creates', step: 'register' })),
+    ).toThrow('WORKFLOW_INVALID');
+    expect(() =>
+      compileWorkflow(workflow([createCustomer('register')], { mode: 'either', step: 'register' })),
+    ).toThrow('WORKFLOW_INVALID');
+  });
+
+  it('refuses a root requires-existing beside a create-customer step', () => {
+    expect(() =>
+      compileWorkflow(workflow([createCustomer('register')], { mode: 'requires-existing' })),
+    ).toThrow('WORKFLOW_INVALID');
+  });
+
+  it('accepts a hand-written requires-existing alone', () => {
+    const collect: RawWorkflowStep = {
+      name: 'collect',
+      type: 'form',
+      config: { fields: { name: { type: 'text', required: true } } },
+      edges: { success: 'done' },
+    };
+    const document = workflow([collect], { mode: 'requires-existing' });
+
+    expect(compileWorkflow(document).customer).toEqual({ mode: 'requires-existing' });
+    expect(validateAndNormalizeWorkflow(document).customer).toEqual({
+      mode: 'requires-existing',
+    });
+  });
+
+  it('refuses requires-existing with a step and creates without one', () => {
+    expect(() =>
+      compileWorkflow(workflow([], { mode: 'requires-existing', step: 'done' })),
+    ).toThrow('WORKFLOW_INVALID');
+    expect(() => compileWorkflow(workflow([], { mode: 'creates' }))).toThrow('WORKFLOW_INVALID');
+  });
+
+  it('refuses a hand-written root declaration naming an unknown step', () => {
+    expect(() => compileWorkflow(workflow([], { mode: 'creates', step: 'nowhere' }))).toThrow(
+      'WORKFLOW_INVALID',
+    );
   });
 });

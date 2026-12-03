@@ -42,6 +42,17 @@ describe('parseHttpConnectorConfig', () => {
     });
   });
 
+  it('validates a url whose path holds an execution value', () => {
+    expect(() =>
+      parse({
+        request: {
+          method: 'GET',
+          url: '{{secrets.kycProvider.baseUrl}}/customers/{{execution.customerExternalId}}',
+        },
+      }),
+    ).not.toThrow();
+  });
+
   it('applies defaults for the optional sections', () => {
     const config = parse({
       request: { method: 'GET', url: 'https://api.example.com/v1/status' },

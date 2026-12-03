@@ -169,7 +169,7 @@ describe('WorkflowCompilationService', () => {
     const { service } = createService();
     const { stepTypes } = service.listStepTypes();
 
-    expect(stepTypes).toHaveLength(20);
+    expect(stepTypes).toHaveLength(21);
     expect(stepTypes.find((stepType) => stepType.type === 'address')).toMatchObject({
       category: 'collect',
       composable: true,

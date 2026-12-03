@@ -825,6 +825,39 @@ describe('AuditService', () => {
       });
     });
 
+    it('writes a better-auth permission refusal with the operator identity and the permission', async () => {
+      const { sut, repository, manager, dataSource } = createSut();
+
+      await sut.logAdminAccess(dataSource, {
+        action: 'auth.permission_missing',
+        actorType: 'operator',
+        actorId: 'user-1',
+        resourceId: '/v1/workflows',
+        metadata: {
+          method: 'POST',
+          email: 'anna@tsh.io',
+          platformRole: null,
+          organizationId: 'org-1',
+          requiredPermission: 'workflow:write',
+          smuggledField: 'should-not-surface',
+        } as never,
+      });
+
+      expect(repository.insert).toHaveBeenCalledWith(
+        manager,
+        expect.objectContaining({
+          action: 'auth.permission_missing',
+          entryType: 'rejected',
+          metadata: {
+            method: 'POST',
+            email: 'anna@tsh.io',
+            organizationId: 'org-1',
+            requiredPermission: 'workflow:write',
+          },
+        }),
+      );
+    });
+
     it('leaves the operator fields off a refusal rather than storing empty ones', async () => {
       // A null upn on a denial row would read as though an identity had been established.
       const { sut, repository, manager } = createSut();
@@ -895,6 +928,9 @@ describe('AuditService', () => {
     it.each([
       ['auth.access_granted', 'anonymous'],
       ['auth.role_missing', 'anonymous'],
+      ['auth.permission_missing', 'anonymous'],
+      ['auth.two_factor_required', 'anonymous'],
+      ['auth.session_missing', 'operator'],
       ['auth.token_rejected', 'operator'],
       ['auth.verification_unavailable', 'operator'],
       ['auth.access_unauthenticated', 'operator'],
@@ -2664,6 +2700,155 @@ describe('AuditService', () => {
       const result = await sut.list(createManager());
 
       expect(result.items[0].metadata).toEqual({ keyId: KEY_ID });
+    });
+  });
+
+  describe('auth changes', () => {
+    function createSut() {
+      const repository = {
+        insertMany: jest.fn(),
+        findByFilters: jest.fn(),
+      } as unknown as jest.Mocked<Pick<AuditRepository, 'insertMany' | 'findByFilters'>>;
+      const manager = createManager();
+      const dataSource = { manager } as unknown as DataSource;
+
+      return {
+        repository,
+        manager,
+        dataSource,
+        sut: new AuditService(repository as unknown as AuditRepository),
+      };
+    }
+
+    it('writes a success row against the operator', async () => {
+      const { sut, repository, manager, dataSource } = createSut();
+
+      await sut.logAuthChange(dataSource, {
+        action: 'auth.member_role_changed',
+        actorId: 'operator-id',
+        resourceType: 'operator',
+        resourceId: 'target-user-id',
+        metadata: { role: 'admin', organizationId: 'org-id' },
+      });
+
+      expect(repository.insertMany).toHaveBeenCalledWith(manager, [
+        {
+          actorType: 'operator',
+          actorId: 'operator-id',
+          action: 'auth.member_role_changed',
+          entryType: 'success',
+          resourceType: 'operator',
+          resourceId: 'target-user-id',
+          metadata: { role: 'admin', organizationId: 'org-id' },
+          before: null,
+          after: null,
+          hashPrev: null,
+          hashSelf: null,
+        },
+      ]);
+    });
+
+    it.each(['auth.superadmin_membership_granted', 'auth.superadmin_membership_revoked'] as const)(
+      'writes %s as a success row naming the operator',
+      async (action) => {
+        const { sut, repository, manager, dataSource } = createSut();
+
+        await sut.logAuthChange(dataSource, {
+          action,
+          actorId: 'operator-id',
+          resourceType: 'operator',
+          resourceId: 'target-user-id',
+          metadata: { email: 'a@example.com', role: 'admin', organizationId: 'org-id' },
+        });
+
+        expect(repository.insertMany).toHaveBeenCalledWith(manager, [
+          expect.objectContaining({
+            actorId: 'operator-id',
+            action,
+            entryType: 'success',
+            metadata: { email: 'a@example.com', role: 'admin', organizationId: 'org-id' },
+          }),
+        ]);
+      },
+    );
+
+    it('writes a list of changes in one insert', async () => {
+      const { sut, repository, dataSource } = createSut();
+      const change = (resourceId: string) => ({
+        action: 'auth.user_role_change_reverted' as const,
+        actorId: 'operator-id',
+        resourceType: 'operator' as const,
+        resourceId,
+        metadata: { email: 'a@example.com', role: 'user' },
+      });
+
+      await sut.logAuthChange(dataSource, [change('u1'), change('u2')]);
+
+      expect(repository.insertMany).toHaveBeenCalledTimes(1);
+      expect(repository.insertMany).toHaveBeenCalledWith(expect.anything(), [
+        expect.objectContaining({ resourceId: 'u1', entryType: 'success' }),
+        expect.objectContaining({ resourceId: 'u2', entryType: 'success' }),
+      ]);
+    });
+
+    it('stores the unknown actor when none was established', async () => {
+      const { sut, repository, manager, dataSource } = createSut();
+
+      await sut.logAuthChange(dataSource, {
+        action: 'auth.password_reset',
+        actorId: '',
+        resourceType: 'operator',
+        resourceId: 'unknown',
+        metadata: {},
+      });
+
+      expect(repository.insertMany).toHaveBeenCalledWith(manager, [
+        expect.objectContaining({ actorId: 'unknown', metadata: {} }),
+      ]);
+    });
+
+    it('drops any metadata key outside the allowlist, so a secret cannot reach the trail', async () => {
+      const { sut, repository, manager, dataSource } = createSut();
+
+      await sut.logAuthChange(dataSource, {
+        action: 'auth.user_password_set',
+        actorId: 'operator-id',
+        resourceType: 'operator',
+        resourceId: 'target-user-id',
+        metadata: {
+          email: 'a@example.com',
+          newPassword: 'hunter2',
+          token: 'secret-token',
+        } as never,
+      });
+
+      expect(repository.insertMany).toHaveBeenCalledWith(manager, [
+        expect.objectContaining({ metadata: { email: 'a@example.com' } }),
+      ]);
+    });
+
+    it('refuses an action or resource type outside the auth change vocabulary', async () => {
+      const { sut, repository, dataSource } = createSut();
+
+      await expect(
+        sut.logAuthChange(dataSource, {
+          action: 'auth.access_granted' as never,
+          actorId: 'operator-id',
+          resourceType: 'operator',
+          resourceId: 'x',
+          metadata: {},
+        }),
+      ).rejects.toThrow('Unsupported auth change audit action');
+      await expect(
+        sut.logAuthChange(dataSource, {
+          action: 'auth.user_removed',
+          actorId: 'operator-id',
+          resourceType: 'admin_endpoint' as never,
+          resourceId: 'x',
+          metadata: {},
+        }),
+      ).rejects.toThrow('Unsupported auth change audit resource type');
+      expect(repository.insertMany).not.toHaveBeenCalled();
     });
   });
 

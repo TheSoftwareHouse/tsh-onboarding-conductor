@@ -58,8 +58,20 @@ Each of these produces a document that compiles, and most of them one that boots
   `retry.SELFIE` and `retry.QUESTIONNAIRE` do return to the step that owns the data.
 - **A document holds at most one `kyc-identity-verification` step.** It declares the five callback
   fields (`kycOutcome`, `kycAttemptCount` and the rest) the adapter emits, and field names are unique document-wide.
-- **`decision` and `risk-score` cost the customer an empty POST.** They collect nothing and the
-  engine advances only on a submit. Prefer a specialized step's own ports, or a conditional edge.
+- **`decision`, `risk-score` and `create-customer` cost the customer an empty POST.** They collect
+  nothing and the engine advances only on a submit. Prefer a specialized step's own ports, or a conditional edge.
+- **A document holds at most one `create-customer` step.** Its one optional config key is
+  `acceptExisting`. The engine creates the onboarding's customer when a submit at it is accepted, so
+  place it where the customer should exist; it stays if the onboarding later ends `rejected` or
+  `invalid`. A start may carry `customerExternalId` only for a workflow that has the step.
+- **A workflow's customer has three modes.** A `create-customer` step alone is `creates`: a start
+  with a `customerId` is refused. With `acceptExisting: true` it is `either`: a start with a
+  `customerId` links that customer and the step creates nothing, and one without creates it at the
+  step. A workflow that always starts for an existing customer has no such step and declares
+  `"customer": { "mode": "requires-existing" }` at the root; its start without a `customerId` is
+  refused. Never write that root beside a `create-customer` step, and never give it a `step`: the
+  compile fails with `INVALID_VALUE`. The compiler derives `creates` and `either` from the step, so
+  do not hand-write them.
 - **`otp-verify` sends to a canonical field, not a configured one.** `sms` resolves
   `phoneNumber`, `email` resolves `email`; if no ancestor publishes it the document fails at load.
   Set `recipientField` when the value lives under another name.

@@ -100,10 +100,16 @@ export type WebhookAction = (typeof WEBHOOK_ACTIONS)[number];
  */
 export const ADMIN_ACCESS_ACTIONS = [
   'auth.access_granted',
-  'auth.token_rejected',
-  'auth.role_missing',
+  'auth.origin_refused',
+  'auth.session_missing',
+  'auth.permission_missing',
   'auth.verification_unavailable',
   'auth.access_unauthenticated',
+  // Outcomes of the retired bearer-token guard. No longer written, kept so rows already in the trail still list and render.
+  'auth.token_rejected',
+  'auth.role_missing',
+  // Written while TOTP was mandatory; it is now opt-in, so no admin route refuses for it.
+  'auth.two_factor_required',
 ] as const;
 
 export type AdminAccessAction = (typeof ADMIN_ACCESS_ACTIONS)[number];
@@ -238,6 +244,37 @@ export const ENCRYPTION_ACTIONS = [
 
 export type EncryptionAuditAction = (typeof ENCRYPTION_ACTIONS)[number];
 
+/** Changes to operators, invitations, memberships and organizations made through better-auth. */
+export const AUTH_CHANGE_ACTIONS = [
+  'auth.invitation_created',
+  'auth.invitation_canceled',
+  'auth.invitation_accepted',
+  'auth.invitation_rejected',
+  'auth.member_role_changed',
+  'auth.member_removed',
+  'auth.member_left',
+  'auth.organization_updated',
+  'auth.user_created',
+  'auth.user_role_changed',
+  'auth.user_banned',
+  'auth.user_unbanned',
+  'auth.user_removed',
+  'auth.user_password_set',
+  'auth.user_session_revoked',
+  'auth.user_sessions_revoked',
+  'auth.password_changed',
+  'auth.password_reset',
+  'auth.two_factor_enrollment_started',
+  'auth.two_factor_enabled',
+  'auth.two_factor_backup_codes_generated',
+  'auth.two_factor_disabled',
+  'auth.superadmin_membership_granted',
+  'auth.superadmin_membership_revoked',
+  'auth.user_role_change_reverted',
+] as const;
+
+export type AuthChangeAction = (typeof AUTH_CHANGE_ACTIONS)[number];
+
 /** Every action any part of the engine may write, as one literal union. */
 export type AuditAction =
   | OnboardingTransitionAction
@@ -253,7 +290,8 @@ export type AuditAction =
   | AgreementAuditAction
   | WorkflowDraftAuditAction
   | PendingConnectorAuditAction
-  | EncryptionAuditAction;
+  | EncryptionAuditAction
+  | AuthChangeAction;
 
 /**
  * The entry type each action writes, for every action there is.
@@ -302,6 +340,10 @@ export const AUDIT_ACTION_ENTRY_TYPES: Record<AuditAction, AuditEntryType> = {
 
   // Admin access decisions.
   'auth.access_granted': 'success',
+  'auth.origin_refused': 'rejected',
+  'auth.session_missing': 'rejected',
+  'auth.two_factor_required': 'rejected',
+  'auth.permission_missing': 'rejected',
   'auth.token_rejected': 'rejected',
   'auth.role_missing': 'rejected',
   'auth.verification_unavailable': 'failed',
@@ -367,6 +409,33 @@ export const AUDIT_ACTION_ENTRY_TYPES: Record<AuditAction, AuditEntryType> = {
   // A row the sweep could not move to the chosen state is an incident, not a routine step.
   'encryption.reencryption_failed': 'failed',
   'encryption.decryption_failed': 'failed',
+
+  // User changes made through better-auth: each call went through.
+  'auth.invitation_created': 'success',
+  'auth.invitation_canceled': 'success',
+  'auth.invitation_accepted': 'success',
+  'auth.invitation_rejected': 'success',
+  'auth.member_role_changed': 'success',
+  'auth.member_removed': 'success',
+  'auth.member_left': 'success',
+  'auth.organization_updated': 'success',
+  'auth.user_created': 'success',
+  'auth.user_role_changed': 'success',
+  'auth.user_banned': 'success',
+  'auth.user_unbanned': 'success',
+  'auth.user_removed': 'success',
+  'auth.user_password_set': 'success',
+  'auth.user_session_revoked': 'success',
+  'auth.user_sessions_revoked': 'success',
+  'auth.password_changed': 'success',
+  'auth.password_reset': 'success',
+  'auth.two_factor_enrollment_started': 'success',
+  'auth.two_factor_enabled': 'success',
+  'auth.two_factor_backup_codes_generated': 'success',
+  'auth.two_factor_disabled': 'success',
+  'auth.superadmin_membership_granted': 'success',
+  'auth.superadmin_membership_revoked': 'success',
+  'auth.user_role_change_reverted': 'success',
 };
 
 /** The entry type an action writes. Total over {@link AuditAction}, so it never returns nothing. */
@@ -485,6 +554,14 @@ export const ADMIN_ACCESS_UNKNOWN_ACTOR = 'unknown';
 
 export type AdminAccessAuditMetadata = {
   method: string;
+  email?: string | null;
+  platformRole?: string | null;
+  organizationId?: string | null;
+  /** The `resource:action` the route demanded, on a `permission_missing` row. */
+  requiredPermission?: string;
+  /** The page's origin, on an `origin_refused` row. */
+  origin?: string;
+  // Keys of the retired bearer-token guard, present only on rows written before better-auth.
   tenantId?: string | null;
   userPrincipalName?: string | null;
   grantedRoles?: readonly string[];
@@ -813,4 +890,26 @@ export type EncryptionAuditInput = {
   actorId: string;
   resourceId: string;
   metadata: EncryptionAuditMetadata;
+};
+
+export const AUTH_CHANGE_RESOURCE_TYPES = ['invitation', 'operator', 'organization'] as const;
+
+export type AuthChangeResourceType = (typeof AUTH_CHANGE_RESOURCE_TYPES)[number];
+
+/** Never a password, token, TOTP secret or backup code - the type has no slot for one. */
+export type AuthChangeAuditMetadata = {
+  /** The target's email. */
+  email?: string;
+  /** The role the change set. */
+  role?: string;
+  organizationId?: string;
+};
+
+export type AuthChangeAuditInput = {
+  action: AuthChangeAction;
+  /** The operator who made the change, or the unknown-actor constant. */
+  actorId: string;
+  resourceType: AuthChangeResourceType;
+  resourceId: string;
+  metadata: AuthChangeAuditMetadata;
 };

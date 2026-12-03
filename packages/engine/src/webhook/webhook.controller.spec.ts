@@ -416,6 +416,8 @@ describe('WebhookController', () => {
       {
         onboardingId: 'onboarding-42',
         stepName: 'collect_identity',
+        customerId: null,
+        customerExternalId: null,
       },
     );
 

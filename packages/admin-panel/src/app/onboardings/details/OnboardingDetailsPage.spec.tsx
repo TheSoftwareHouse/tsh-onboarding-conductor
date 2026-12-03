@@ -23,6 +23,7 @@ import {
   fetchWorkflowDefinition,
   type WorkflowDefinition,
 } from '@/api/workflows/workflow-definitions';
+import { AccessContext, type Access } from '@/lib/use-access';
 import { Toaster } from '@/components/ui/Toast/Toaster';
 import { OnboardingDetailsPage } from './OnboardingDetailsPage';
 
@@ -215,7 +216,21 @@ function createTestQueryClient(): QueryClient {
  * `BrowserRouter` reads and writes the same `window.history` the nuqs react-router adapter does,
  * so seeding the path (the id, the list's filters and `tab`) is a single write before render.
  */
-function renderPage(search = ''): void {
+/** An access holding exactly `permissions`, for specs; everything by default. */
+function accessWith(permissions?: string[]): Access {
+  const allowed = (permission: string): boolean =>
+    permissions === undefined || permissions.includes(permission);
+
+  return {
+    can: allowed,
+    canInOrganization: allowed,
+    isSuperadmin: false,
+    organizationRole: null,
+    platformRole: null,
+  };
+}
+
+function renderPage(search = '', permissions?: string[]): void {
   window.history.replaceState(
     {},
     '',
@@ -223,20 +238,22 @@ function renderPage(search = ''): void {
   );
 
   render(
-    <BrowserRouter>
-      <NuqsAdapter>
-        <QueryClientProvider client={createTestQueryClient()}>
-          <Toaster>
-            <Routes>
-              <Route
-                path={ADMIN_ROUTES.onboardings.detailsPattern}
-                element={<OnboardingDetailsPage />}
-              />
-            </Routes>
-          </Toaster>
-        </QueryClientProvider>
-      </NuqsAdapter>
-    </BrowserRouter>,
+    <AccessContext.Provider value={accessWith(permissions)}>
+      <BrowserRouter>
+        <NuqsAdapter>
+          <QueryClientProvider client={createTestQueryClient()}>
+            <Toaster>
+              <Routes>
+                <Route
+                  path={ADMIN_ROUTES.onboardings.detailsPattern}
+                  element={<OnboardingDetailsPage />}
+                />
+              </Routes>
+            </Toaster>
+          </QueryClientProvider>
+        </NuqsAdapter>
+      </BrowserRouter>
+    </AccessContext.Provider>,
   );
 }
 
@@ -289,38 +306,33 @@ describe('OnboardingDetailsPage', () => {
     expect(mockedFetchTransitions).toHaveBeenCalledWith(ONBOARDING_ID);
   });
 
-  it('renders the status line inside the header band rather than as a band of its own', () => {
+  it('keeps the header on screen and shows one loader in the body while the reads are pending', () => {
     mockedFetchOnboarding.mockReturnValue(new Promise(() => {}));
     mockedFetchTransitions.mockReturnValue(new Promise(() => {}));
 
     renderPage();
 
-    const header = screen.getByRole('status').closest('header');
-    expect(header).not.toBeNull();
-    expect(within(header as HTMLElement).getByRole('heading', { level: 1 })).toBeInTheDocument();
+    const header = screen.getByRole('banner');
+    expect(within(header).getByRole('heading', { level: 1 })).toBeInTheDocument();
+    expect(within(header).queryByRole('status')).not.toBeInTheDocument();
+    expect(screen.getByRole('status')).toHaveTextContent('Loading onboarding…');
+    expect(screen.getByRole('button', { name: 'Reload' })).toBeDisabled();
+    expect(screen.queryByRole('heading', { name: 'Path taken' })).not.toBeInTheDocument();
   });
 
-  it('reports nothing once the page is read, leaving each band to describe what it holds', async () => {
+  it('drops the loader and puts no status line in the header once the page is read', async () => {
     mockedFetchOnboarding.mockResolvedValue(SUMMARY);
     mockedFetchTransitions.mockResolvedValue(trail(TRAIL));
 
     renderPage();
 
     expect(await screen.findByRole('heading', { name: 'Path taken' })).toBeInTheDocument();
-    await waitFor(() => {
-      expect(screen.queryByRole('status')).not.toBeInTheDocument();
-    });
-  });
-
-  it('shows a loading status and an inert Reload while the reads are pending', () => {
-    mockedFetchOnboarding.mockReturnValue(new Promise(() => {}));
-    mockedFetchTransitions.mockReturnValue(new Promise(() => {}));
-
-    renderPage();
-
-    expect(screen.getByRole('status')).toHaveTextContent('Loading onboarding…');
-    expect(screen.getByRole('button', { name: 'Reload' })).toBeDisabled();
-    expect(screen.queryByRole('heading', { name: 'Path taken' })).not.toBeInTheDocument();
+    expect(screen.queryByText('Loading onboarding…')).not.toBeInTheDocument();
+    expect(
+      within(
+        screen.getByRole('heading', { level: 1 }).closest('header') as HTMLElement,
+      ).queryByRole('status'),
+    ).not.toBeInTheDocument();
   });
 
   it('defaults to the History tab, showing the path taken', async () => {
@@ -407,9 +419,14 @@ describe('OnboardingDetailsPage', () => {
 
     renderPage();
 
-    await waitFor(() => {
-      expect(screen.getByRole('status')).toHaveTextContent('No onboarding matches this ID.');
-    });
+    expect(
+      await screen.findByRole('heading', { name: 'Onboarding not found' }),
+    ).toBeInTheDocument();
+    expect(screen.getByRole('status')).toHaveTextContent('No onboarding matches this ID.');
+    expect(screen.getByRole('link', { name: 'Back to onboardings' })).toHaveAttribute(
+      'href',
+      '/onboardings',
+    );
     expect(screen.queryByRole('heading', { name: 'Path taken' })).not.toBeInTheDocument();
   });
 
@@ -418,9 +435,9 @@ describe('OnboardingDetailsPage', () => {
     mockedFetchTransitions.mockResolvedValue(trail([]));
 
     renderPage();
-    await waitFor(() => {
-      expect(screen.getByRole('status')).toHaveTextContent('No onboarding matches this ID.');
-    });
+    expect(
+      await screen.findByRole('heading', { name: 'Onboarding not found' }),
+    ).toBeInTheDocument();
 
     await userEvent.click(screen.getByRole('button', { name: 'Reload' }));
 
@@ -450,16 +467,36 @@ describe('OnboardingDetailsPage', () => {
     ).toBeInTheDocument();
   });
 
-  it('surfaces the failure message when a read is refused', async () => {
-    mockedFetchOnboarding.mockRejectedValue(new Error('Request failed with status 403.'));
+  it('shows the no-access state, without Retry, when a read is refused', async () => {
+    mockedFetchOnboarding.mockRejectedValue(
+      new ApiError('Request failed with status 403.', { status: 403 }),
+    );
     mockedFetchTransitions.mockResolvedValue(trail(TRAIL));
 
     renderPage();
 
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent('No access to onboarding');
+    expect(alert).toHaveTextContent('Request failed with status 403.');
+    expect(screen.queryByRole('button', { name: 'Retry' })).not.toBeInTheDocument();
+  });
+
+  it('shows the failure with Retry, which reloads the page reads', async () => {
+    mockedFetchOnboarding.mockRejectedValue(
+      new ApiError('Request failed with status 500.', { status: 500 }),
+    );
+    mockedFetchTransitions.mockResolvedValue(trail(TRAIL));
+
+    renderPage();
+
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent('Unable to load onboarding');
+    expect(alert).toHaveTextContent('Request failed with status 500.');
+
+    await userEvent.click(screen.getByRole('button', { name: 'Retry' }));
+
     await waitFor(() => {
-      expect(screen.getByRole('status')).toHaveTextContent(
-        'Unable to load onboarding: Request failed with status 403.',
-      );
+      expect(mockedFetchOnboarding).toHaveBeenCalledTimes(2);
     });
   });
 
@@ -609,6 +646,27 @@ describe('OnboardingDetailsPage', () => {
 
     expect(await screen.findByRole('button', { name: 'Check provider' })).toBeEnabled();
     expect(screen.getByText('Parked on Veriff')).toBeInTheDocument();
+  });
+
+  it('hides the activity log and never reads the audit trail without audit:read', async () => {
+    mockedFetchOnboarding.mockResolvedValue(SUMMARY);
+    mockedFetchTransitions.mockResolvedValue(trail(TRAIL));
+
+    renderPage('', ['onboarding:read']);
+
+    await screen.findByRole('heading', { name: 'Path taken' });
+    expect(screen.queryByRole('heading', { name: 'Activity log' })).not.toBeInTheDocument();
+    expect(mockedFetchActivity).not.toHaveBeenCalled();
+  });
+
+  it('shows the activity log and reads the audit trail with audit:read', async () => {
+    mockedFetchOnboarding.mockResolvedValue(SUMMARY);
+    mockedFetchTransitions.mockResolvedValue(trail(TRAIL));
+
+    renderPage('', ['onboarding:read', 'audit:read']);
+
+    expect(await screen.findByRole('heading', { name: 'Activity log' })).toBeInTheDocument();
+    await waitFor(() => expect(mockedFetchActivity).toHaveBeenCalledTimes(1));
   });
 
   it('offers no provider check for an onboarding that is not parked', async () => {

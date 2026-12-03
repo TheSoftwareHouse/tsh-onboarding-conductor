@@ -4,6 +4,13 @@ import { AgreementsService } from '../agreements/agreements.service';
 import { AgreementVersionEntity } from '../agreements/entity/agreement-version.entity';
 import { AgreementNotFoundException } from '../agreements/errors/agreement-not-found.exception';
 import { AgreementNotPublishedException } from '../agreements/errors/agreement-not-published.exception';
+import { CustomersRepository } from '../customers/customers.repository';
+import { CustomerExternalIdTakenError } from '../customers/errors/customer-external-id-taken.error';
+import { CustomerExternalIdNotAcceptedException } from './errors/customer-external-id-not-accepted.exception';
+import { CustomerExternalIdTakenException } from './errors/customer-external-id-taken.exception';
+import { CustomerIdNotAcceptedException } from './errors/customer-id-not-accepted.exception';
+import { CustomerIdRequiredException } from './errors/customer-id-required.exception';
+import { CustomerNotFoundException } from './errors/customer-not-found.exception';
 import { AdminOnboardingSummaryResponseDto } from './dto/admin-onboarding-summary.response.dto';
 import { CreateOnboardingDto } from './dto/create-onboarding.dto';
 import { CreateOnboardingResponseDto } from './dto/create-onboarding.response.dto';
@@ -18,7 +25,7 @@ import {
   toOnboardingAgreementsResponse,
 } from './dto/onboarding-agreements.response.dto';
 import { generateUuidV7 } from '../utils/uuid.util';
-import type { WorkflowManualTransitionStatus } from '@tsh/ddl-schema';
+import { CUSTOMER_MODE, type WorkflowManualTransitionStatus } from '@tsh/ddl-schema';
 import {
   ConnectorExecutionResult,
   type ConnectorExecutionStatus,
@@ -36,6 +43,7 @@ import { AuditService, RejectedAttemptOutcome } from '../audit/audit.service';
 import type { AuditOnboardingSnapshot } from '../audit/audit.types';
 import { markAuditRecorded } from '../audit/audit-recorded.marker';
 import { toPaginatedMeta } from '../pagination';
+import { OrganizationsRepository } from '../organizations/organizations.repository';
 import { OnboardingAgreementsRepository } from './onboarding-agreements.repository';
 import { OnboardingsRepository } from './onboardings.repository';
 import type { Workflow } from '../workflows/domain/workflow';
@@ -81,6 +89,8 @@ export class OnboardingsService {
     private readonly auditService: AuditService,
     private readonly agreementsService: AgreementsService,
     private readonly onboardingAgreementsRepository: OnboardingAgreementsRepository,
+    private readonly organizationsRepository: OrganizationsRepository,
+    private readonly customersRepository: CustomersRepository,
   ) {}
 
   async start(dto: CreateOnboardingDto): Promise<CreateOnboardingResponseDto> {
@@ -88,6 +98,30 @@ export class OnboardingsService {
       dto.workflowId,
     );
     const initialState = workflow.initialize();
+
+    const declaration = workflow.findCustomerDeclaration();
+    // A null key is an absent one.
+    const existingCustomerId = dto.customerId ?? null;
+    const externalId = dto.customerExternalId ?? null;
+
+    if (existingCustomerId !== null) {
+      // Refused before any lookup, so the key cannot be used to probe customers.
+      if (
+        declaration?.mode !== CUSTOMER_MODE.either &&
+        declaration?.mode !== CUSTOMER_MODE.requiresExisting
+      ) {
+        throw new CustomerIdNotAcceptedException();
+      }
+
+      // The linked customer's own external id is the one the onboarding carries.
+      if (externalId !== null) {
+        throw new CustomerExternalIdNotAcceptedException();
+      }
+    } else if (declaration?.mode === CUSTOMER_MODE.requiresExisting) {
+      throw new CustomerIdRequiredException();
+    } else if (externalId !== null && declaration === undefined) {
+      throw new CustomerExternalIdNotAcceptedException();
+    }
 
     const onboardingId = generateUuidV7();
 
@@ -100,8 +134,45 @@ export class OnboardingsService {
         workflow.getDeclaredAgreementKeys(),
       );
 
+      const organizationId = await this.organizationsRepository.getDefaultId(manager);
+
+      let customerId: string | null = null;
+      let customerExternalId = externalId;
+
+      if (existingCustomerId !== null) {
+        // No advisory lock: linking claims no external id, the customer's own is only copied.
+        const customer = await this.customersRepository.findById(
+          manager,
+          organizationId,
+          existingCustomerId,
+        );
+
+        if (customer === null) {
+          throw new CustomerNotFoundException();
+        }
+
+        customerId = customer.id;
+        customerExternalId = customer.externalId;
+      } else if (externalId !== null) {
+        // Before the checks, so a concurrent start with the same id waits for this one to commit
+        // and then sees the onboarding that holds it.
+        await this.customersRepository.lockExternalId(manager, organizationId, externalId);
+
+        if (
+          (await this.customersRepository.findByExternalId(manager, organizationId, externalId)) ||
+          (await this.onboardingsRepository.existsOpenWithoutCustomer(
+            manager,
+            organizationId,
+            externalId,
+          ))
+        ) {
+          throw new CustomerExternalIdTakenException();
+        }
+      }
+
       const createdOnboarding = await this.onboardingsRepository.createInitial(manager, {
         id: onboardingId,
+        organizationId,
         workflowVersionId: versionId,
         status: initialState.status,
         currentStep: initialState.currentStep,
@@ -111,6 +182,8 @@ export class OnboardingsService {
         rejectionReason: null,
         scores: initialState.scores,
         pendingConnector: null,
+        customerId,
+        customerExternalId,
       });
 
       // `createInitial` returns a freshly saved row, not a joined read, so the relation
@@ -374,6 +447,7 @@ export class OnboardingsService {
       completedAt: onboarding.completedAt,
       rejectionReason: onboarding.rejectionReason,
       scores: onboarding.scores,
+      customerId: onboarding.customerId,
       agreementStatus: onboarding.getAgreementStatus(),
       pendingConnector: onboarding.pendingConnector
         ? {
@@ -458,6 +532,12 @@ export class OnboardingsService {
         onboarding.setLifecycleTakenTransition(result.getTakenTransition());
 
         Object.assign(onboarding, nextState);
+
+        // Only an approval accepts the step; a rejection or an invalid verdict creates nothing.
+        if (trigger === 'manual.approve') {
+          await this.createDeclaredCustomer(manager, workflow, appliedStep ?? null, onboarding);
+        }
+
         await this.onboardingsRepository.saveLocked(manager, onboarding);
         await this.auditService.log(manager, {
           action: 'onboarding.manual_review_decision',
@@ -549,6 +629,8 @@ export class OnboardingsService {
           onboardingContext: onboarding.context,
           onboardingId: onboarding.id,
           onboardingScores: onboarding.scores,
+          customerId: onboarding.customerId,
+          customerExternalId: onboarding.customerExternalId,
           continuation:
             continuation?.resolvedConnector !== undefined
               ? { resolvedConnector: continuation.resolvedConnector }
@@ -571,6 +653,12 @@ export class OnboardingsService {
         onboarding.setLifecycleTakenTransition(evaluationResult.getTakenTransition());
 
         Object.assign(onboarding, nextState);
+
+        // Only an accepted step takes one of its declared transitions: a park, a connector
+        // rejection or a failure-made invalid outcome leaves the step unfinished.
+        if (evaluationResult.isAccepted()) {
+          await this.createDeclaredCustomer(manager, workflow, appliedStep ?? null, onboarding);
+        }
 
         await this.onboardingsRepository.saveLocked(manager, onboarding);
         await this.auditService.log(manager, {
@@ -752,6 +840,52 @@ export class OnboardingsService {
 
       return agreement;
     });
+  }
+
+  /**
+   * Creates the customer the workflow's declaration stands for, in the onboarding's own
+   * organization, once: an onboarding that already holds one (a loop back to the step) keeps it.
+   * Called when the declared step is accepted: by a submit, or by a manual review that approves it.
+   */
+  private async createDeclaredCustomer(
+    manager: EntityManager,
+    workflow: Workflow,
+    appliedStep: string | null,
+    onboarding: OnboardingEntity,
+  ): Promise<void> {
+    const declaration = workflow.findCustomerDeclaration();
+
+    if (
+      declaration === undefined ||
+      declaration.mode === CUSTOMER_MODE.requiresExisting ||
+      appliedStep !== declaration.step ||
+      onboarding.customerId !== null
+    ) {
+      return;
+    }
+
+    try {
+      if (onboarding.customerExternalId !== null) {
+        await this.customersRepository.lockExternalId(
+          manager,
+          onboarding.organizationId,
+          onboarding.customerExternalId,
+        );
+      }
+
+      const customer = await this.customersRepository.create(manager, {
+        organizationId: onboarding.organizationId,
+        externalId: onboarding.customerExternalId,
+      });
+
+      onboarding.customerId = customer.id;
+    } catch (error: unknown) {
+      if (error instanceof CustomerExternalIdTakenError) {
+        throw new CustomerExternalIdTakenException();
+      }
+
+      throw error;
+    }
   }
 
   /**

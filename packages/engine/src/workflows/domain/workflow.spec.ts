@@ -359,6 +359,8 @@ describe('Workflow', () => {
           onboardingContext: {},
           onboardingId: 'onboarding-1',
           onboardingScores: {},
+          customerId: null,
+          customerExternalId: null,
         });
 
         const [declarations] = (port.execute as jest.Mock).mock.calls[0];
@@ -494,6 +496,20 @@ describe('Workflow', () => {
         expect(
           new Workflow(normalizeUntypedSteps(withoutAgreements)).getDeclaredAgreementKeys(),
         ).toEqual([]);
+      });
+    });
+
+    describe('findCustomerDeclaration', () => {
+      it('returns the root customer declaration', () => {
+        const customer = { mode: 'creates', step: 'accept_terms' } as const;
+
+        expect(new Workflow({ ...declaring, customer }).findCustomerDeclaration()).toEqual(
+          customer,
+        );
+      });
+
+      it('returns undefined when the workflow declares no customer', () => {
+        expect(new Workflow(declaring).findCustomerDeclaration()).toBeUndefined();
       });
     });
 
@@ -812,6 +828,8 @@ describe('Workflow', () => {
       onboardingContext: {},
       onboardingId: 'onboarding-123',
       onboardingScores: {},
+      customerId: null,
+      customerExternalId: null,
       continuation,
     });
 
@@ -867,6 +885,8 @@ describe('Workflow', () => {
       onboardingContext,
       onboardingId: 'onboarding-123',
       onboardingScores: {},
+      customerId: null,
+      customerExternalId: null,
     });
 
     expect(result).toEqual({
@@ -888,7 +908,12 @@ describe('Workflow', () => {
     expect(connectorExecutionPort.execute).toHaveBeenCalledWith(
       definition.stepsByName.collect_email.connectors,
       { firstName: 'Ada', email: 'person@example.com' },
-      { onboardingId: 'onboarding-123', stepName: 'collect_email' },
+      {
+        onboardingId: 'onboarding-123',
+        stepName: 'collect_email',
+        customerId: null,
+        customerExternalId: null,
+      },
     );
     expect((connectorExecutionPort.execute as jest.Mock).mock.calls[0][1]).not.toBe(data);
     expect((connectorExecutionPort.execute as jest.Mock).mock.calls[0][1]).not.toBe(
@@ -903,6 +928,29 @@ describe('Workflow', () => {
     }
     expect(data).toEqual({ email: 'person@example.com' });
     expect(onboardingContext).toEqual({ firstName: 'Ada' });
+  });
+
+  it('passes the onboarding customer to connector execution', async () => {
+    await workflow.evaluate({
+      currentStep: 'collect_email',
+      submittedData: { email: 'person@example.com' },
+      onboardingContext: {},
+      onboardingId: 'onboarding-123',
+      customerId: 'customer-1',
+      customerExternalId: 'ext-1',
+      onboardingScores: {},
+    });
+
+    expect(connectorExecutionPort.execute).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.anything(),
+      {
+        onboardingId: 'onboarding-123',
+        stepName: 'collect_email',
+        customerId: 'customer-1',
+        customerExternalId: 'ext-1',
+      },
+    );
   });
 
   it('returns invalid UNKNOWN_STATE for a file step when connector execution rejects the reference', async () => {
@@ -953,6 +1001,8 @@ describe('Workflow', () => {
       onboardingContext: { persisted: 'value' },
       onboardingId: 'onboarding-123',
       onboardingScores: {},
+      customerId: null,
+      customerExternalId: null,
     });
 
     expect(result.isTerminalInvalid()).toBe(true);
@@ -1021,6 +1071,8 @@ describe('Workflow', () => {
         onboardingContext: {},
         onboardingId: 'onboarding-123',
         onboardingScores: {},
+        customerId: null,
+        customerExternalId: null,
       }),
     ).resolves.toEqual({
       acceptedData: { identityDocument: 'document-123', documentLabel: 'passport' },
@@ -1046,6 +1098,8 @@ describe('Workflow', () => {
         onboardingContext: { email: 'person@example.com' },
         onboardingId: 'onboarding-123',
         onboardingScores: {},
+        customerId: null,
+        customerExternalId: null,
       }),
     ).resolves.toMatchObject({
       appliedStep: 'accept_terms',
@@ -1062,6 +1116,8 @@ describe('Workflow', () => {
       onboardingContext: { email: 'person@example.com' },
       onboardingId: 'onboarding-123',
       onboardingScores: {},
+      customerId: null,
+      customerExternalId: null,
     });
     expect(evaluation?.getNextState()?.completedAt).toBeInstanceOf(Date);
     expect((evaluation?.getNextState()?.completedAt as Date).getTime()).toBeGreaterThanOrEqual(
@@ -1070,7 +1126,12 @@ describe('Workflow', () => {
     expect(connectorExecutionPort.execute).toHaveBeenCalledWith(
       definition.stepsByName.accept_terms.connectors,
       { email: 'person@example.com', acceptedTerms: true },
-      { onboardingId: 'onboarding-123', stepName: 'accept_terms' },
+      {
+        onboardingId: 'onboarding-123',
+        stepName: 'accept_terms',
+        customerId: null,
+        customerExternalId: null,
+      },
     );
   });
 
@@ -1132,6 +1193,8 @@ describe('Workflow', () => {
         onboardingContext: {},
         onboardingId: '01912345-6789-7abc-8def-0123456789ab',
         onboardingScores: {},
+        customerId: null,
+        customerExternalId: null,
       }),
     ).resolves.toEqual({
       acceptedData: { email: 'person@example.com' },
@@ -1247,6 +1310,8 @@ describe('Workflow', () => {
         onboardingContext: { persisted: true },
         onboardingId: 'onboarding-123',
         onboardingScores: {},
+        customerId: null,
+        customerExternalId: null,
       });
 
       expect(result.isRetryableInvalidData()).toBe(true);
@@ -1264,6 +1329,8 @@ describe('Workflow', () => {
       onboardingContext: { persisted: true },
       onboardingId: 'onboarding-123',
       onboardingScores: {},
+      customerId: null,
+      customerExternalId: null,
     });
 
     expect(result.isTerminalInvalid()).toBe(true);
@@ -1346,6 +1413,8 @@ describe('Workflow', () => {
       onboardingContext: {},
       onboardingId: 'onboarding-123',
       onboardingScores: {},
+      customerId: null,
+      customerExternalId: null,
     });
 
     expect(result).toEqual({
@@ -1431,6 +1500,8 @@ describe('Workflow', () => {
       onboardingContext: {},
       onboardingId: 'onboarding-123',
       onboardingScores: {},
+      customerId: null,
+      customerExternalId: null,
     });
 
     expect(result).toEqual({
@@ -1541,6 +1612,8 @@ describe('Workflow', () => {
       onboardingContext: { source: 'api' },
       onboardingId: 'onboarding-123',
       onboardingScores: {},
+      customerId: null,
+      customerExternalId: null,
     });
 
     expect(result).toEqual({
@@ -1583,7 +1656,12 @@ describe('Workflow', () => {
           links: ['https://tsh.io/docs'],
         },
       },
-      { onboardingId: 'onboarding-123', stepName: 'collect' },
+      {
+        onboardingId: 'onboarding-123',
+        stepName: 'collect',
+        customerId: null,
+        customerExternalId: null,
+      },
     );
   });
 
@@ -1674,6 +1752,8 @@ describe('Workflow', () => {
         onboardingContext: { source: 'api' },
         onboardingId: 'onboarding-123',
         onboardingScores: {},
+        customerId: null,
+        customerExternalId: null,
       }),
     ).resolves.toEqual({
       acceptedData: {
@@ -1731,7 +1811,12 @@ describe('Workflow', () => {
           profileId: '550e8400-e29b-41d4-a716-446655440000',
         },
       },
-      { onboardingId: 'onboarding-123', stepName: 'collect' },
+      {
+        onboardingId: 'onboarding-123',
+        stepName: 'collect',
+        customerId: null,
+        customerExternalId: null,
+      },
     );
   });
 
@@ -1748,6 +1833,8 @@ describe('Workflow', () => {
       onboardingContext: {},
       onboardingId: 'onboarding-123',
       onboardingScores: {},
+      customerId: null,
+      customerExternalId: null,
     });
 
     expect(fileWorkflow.getActiveFileFieldMetadata('collect_data')).toEqual({
@@ -1802,6 +1889,8 @@ describe('Workflow', () => {
         onboardingContext: {},
         onboardingId: 'onboarding-123',
         onboardingScores: {},
+        customerId: null,
+        customerExternalId: null,
       });
       expect(result.isRetryableInvalidData()).toBe(true);
       expect(result.getAppliedStep()).toBe('collect_data');
@@ -1819,6 +1908,8 @@ describe('Workflow', () => {
       onboardingContext: { persisted: true },
       onboardingId: 'onboarding-123',
       onboardingScores: {},
+      customerId: null,
+      customerExternalId: null,
     });
 
     expect(result.isTerminalInvalid()).toBe(true);
@@ -1847,6 +1938,8 @@ describe('Workflow', () => {
       onboardingContext: { firstName: 'Ada' },
       onboardingId: 'onboarding-123',
       onboardingScores: {},
+      customerId: null,
+      customerExternalId: null,
     });
 
     expect(result.isTerminalInvalid()).toBe(true);
@@ -1863,7 +1956,12 @@ describe('Workflow', () => {
     expect(connectorExecutionPort.execute).toHaveBeenCalledWith(
       definition.stepsByName.collect_email.connectors,
       { firstName: 'Ada', email: 'person@example.com' },
-      { onboardingId: 'onboarding-123', stepName: 'collect_email' },
+      {
+        onboardingId: 'onboarding-123',
+        stepName: 'collect_email',
+        customerId: null,
+        customerExternalId: null,
+      },
     );
   });
 
@@ -1883,6 +1981,8 @@ describe('Workflow', () => {
         onboardingContext: { alias: 'legacy' },
         onboardingId: 'onboarding-123',
         onboardingScores: {},
+        customerId: null,
+        customerExternalId: null,
       })
       .then((value) => {
         settled = true;
@@ -1925,6 +2025,8 @@ describe('Workflow', () => {
       onboardingContext: { existing: 'value' },
       onboardingId: 'onboarding-123',
       onboardingScores: {},
+      customerId: null,
+      customerExternalId: null,
     });
 
     expect(result.isParkedAsyncCallback()).toBe(true);
@@ -2005,6 +2107,8 @@ describe('Workflow', () => {
       onboardingContext: { email: 'person@example.com' },
       onboardingId: 'onboarding-123',
       onboardingScores: {},
+      customerId: null,
+      customerExternalId: null,
     });
 
     expect(result.isRetryableInvalidData()).toBe(true);
@@ -2072,6 +2176,8 @@ describe('Workflow', () => {
         },
         onboardingId: 'onboarding-123',
         onboardingScores: {},
+        customerId: null,
+        customerExternalId: null,
       }),
     ).resolves.toEqual({
       acceptedData: { notes: 'keep-this' },
@@ -2101,7 +2207,12 @@ describe('Workflow', () => {
         verificationCode: '123456',
         notes: 'keep-this',
       },
-      { onboardingId: 'onboarding-123', stepName: 'verify_code' },
+      {
+        onboardingId: 'onboarding-123',
+        stepName: 'verify_code',
+        customerId: null,
+        customerExternalId: null,
+      },
     );
 
     const acceptedResult = await otpWorkflow.evaluate({
@@ -2114,6 +2225,8 @@ describe('Workflow', () => {
       },
       onboardingId: 'onboarding-123',
       onboardingScores: {},
+      customerId: null,
+      customerExternalId: null,
     });
     expect(acceptedResult.getNextState()?.context.verificationCode).toBeUndefined();
   });
@@ -2180,6 +2293,8 @@ describe('Workflow', () => {
       },
       onboardingId: 'onboarding-123',
       onboardingScores: {},
+      customerId: null,
+      customerExternalId: null,
     });
 
     expect(result).toEqual({
@@ -2258,6 +2373,8 @@ describe('Workflow', () => {
       onboardingContext: {},
       onboardingId: 'onboarding-123',
       onboardingScores: {},
+      customerId: null,
+      customerExternalId: null,
     });
 
     expect(result.isRejected()).toBe(true);
@@ -2324,6 +2441,8 @@ describe('Workflow', () => {
       onboardingContext: {},
       onboardingId: 'onboarding-123',
       onboardingScores: {},
+      customerId: null,
+      customerExternalId: null,
     });
 
     expect(result.getNextState()).toMatchObject({
@@ -2384,6 +2503,8 @@ describe('Workflow', () => {
       onboardingContext: { onboardingSource: 'test' },
       onboardingId: 'onboarding-123',
       onboardingScores: {},
+      customerId: null,
+      customerExternalId: null,
     });
 
     expect(result).toEqual({
@@ -2453,6 +2574,8 @@ describe('Workflow', () => {
       onboardingContext: {},
       onboardingId: 'onboarding-123',
       onboardingScores: {},
+      customerId: null,
+      customerExternalId: null,
     });
 
     expect(conditionalResult.getTakenTransition()?.target).toBe('us_review');
@@ -2467,6 +2590,8 @@ describe('Workflow', () => {
       onboardingContext: {},
       onboardingId: 'onboarding-123',
       onboardingScores: {},
+      customerId: null,
+      customerExternalId: null,
     });
 
     expect(fallbackResult.getTakenTransition()?.target).toBe('standard_review');
@@ -2535,6 +2660,8 @@ describe('Workflow', () => {
         onboardingContext: { country: 'CA' },
         onboardingId: 'onboarding-123',
         onboardingScores: {},
+        customerId: null,
+        customerExternalId: null,
       }),
     ).rejects.toBeInstanceOf(ConnectorPayloadFieldNotFoundError);
 
@@ -2558,7 +2685,12 @@ describe('Workflow', () => {
         },
       ],
       { country: 'CA', acceptedTerms: true },
-      { onboardingId: 'onboarding-123', stepName: 'verify_identity' },
+      {
+        onboardingId: 'onboarding-123',
+        stepName: 'verify_identity',
+        customerId: null,
+        customerExternalId: null,
+      },
     );
     expect(execute.mock.calls[0]).toHaveLength(3);
   });
@@ -2601,6 +2733,8 @@ describe('Workflow', () => {
       onboardingContext: { existing: 'value' },
       onboardingId: 'onboarding-123',
       onboardingScores: {},
+      customerId: null,
+      customerExternalId: null,
     });
 
     expect(result.getTakenTransition()?.target).toBe('approved');
@@ -2664,6 +2798,8 @@ describe('Workflow', () => {
       onboardingContext: { persisted: 'state' },
       onboardingId: 'onboarding-123',
       onboardingScores: {},
+      customerId: null,
+      customerExternalId: null,
     });
 
     expect(connectorResult.isRejected()).toBe(true);
@@ -2744,6 +2880,8 @@ describe('Workflow', () => {
       onboardingContext: { persisted: true },
       onboardingId: 'onboarding-123',
       onboardingScores: {},
+      customerId: null,
+      customerExternalId: null,
     });
 
     expect(result.isRetryableInvalidData()).toBe(true);
@@ -2811,6 +2949,8 @@ describe('Workflow', () => {
       onboardingContext: { email: 'person@example.com' },
       onboardingId: 'onboarding-123',
       onboardingScores: {},
+      customerId: null,
+      customerExternalId: null,
     });
 
     expect(result.isRetryableInvalidData()).toBe(true);
@@ -2873,6 +3013,8 @@ describe('Workflow', () => {
       onboardingContext: { email: 'person@example.com' },
       onboardingId: 'onboarding-123',
       onboardingScores: {},
+      customerId: null,
+      customerExternalId: null,
     });
 
     expect(result.isTerminalInvalid()).toBe(true);
@@ -2940,6 +3082,8 @@ describe('Workflow', () => {
       onboardingContext: { email: 'person@example.com' },
       onboardingId: 'onboarding-123',
       onboardingScores: {},
+      customerId: null,
+      customerExternalId: null,
     });
 
     expect(result.isRejected()).toBe(true);
@@ -2985,6 +3129,8 @@ describe('Workflow', () => {
         onboardingContext: {},
         onboardingId: 'onboarding-123',
         onboardingScores: {},
+        customerId: null,
+        customerExternalId: null,
       }),
     ).rejects.toThrow('connector exploded');
   });
@@ -3024,6 +3170,8 @@ describe('Workflow', () => {
       onboardingContext: { persisted: true },
       onboardingId: 'onboarding-123',
       onboardingScores: {},
+      customerId: null,
+      customerExternalId: null,
     });
 
     expect(result.isTerminalInvalid()).toBe(true);
@@ -3075,6 +3223,8 @@ describe('Workflow', () => {
       onboardingContext: { persisted: true },
       onboardingId: 'onboarding-123',
       onboardingScores: {},
+      customerId: null,
+      customerExternalId: null,
     });
 
     expect(result.isTerminalInvalid()).toBe(true);
@@ -3145,6 +3295,8 @@ describe('Workflow', () => {
         onboardingContext: { email: 'person@example.com' },
         onboardingId: 'onboarding-123',
         onboardingScores: {},
+        customerId: null,
+        customerExternalId: null,
         continuation: {
           resolvedConnector: {
             connectorOrder: 1,
@@ -3157,7 +3309,12 @@ describe('Workflow', () => {
       expect(resume).toHaveBeenCalledWith(
         expect.any(Array),
         { email: 'person@example.com', acceptedTerms: true },
-        { onboardingId: 'onboarding-123', stepName: 'accept_terms' },
+        {
+          onboardingId: 'onboarding-123',
+          stepName: 'accept_terms',
+          customerId: null,
+          customerExternalId: null,
+        },
         1,
         resolvedResult,
       );
@@ -3178,6 +3335,8 @@ describe('Workflow', () => {
         onboardingContext: {},
         onboardingId: 'onboarding-123',
         onboardingScores: {},
+        customerId: null,
+        customerExternalId: null,
       });
 
       expect(execute).toHaveBeenCalledTimes(1);
@@ -3288,6 +3447,8 @@ describe('Workflow', () => {
         onboardingContext: {},
         onboardingId: 'onboarding-scoring',
         onboardingScores: { risk: 0 },
+        customerId: null,
+        customerExternalId: null,
       });
 
       // RU (+40) + highRiskChannel (+20) + unconditional (+5) = 65, past the gte: 60 threshold.
@@ -3305,6 +3466,8 @@ describe('Workflow', () => {
         onboardingContext: {},
         onboardingId: 'onboarding-scoring',
         onboardingScores: { risk: 0 },
+        customerId: null,
+        customerExternalId: null,
       });
 
       // PL (-10) + unconditional (+5) = -5, clamped once to the declared min of 0.
@@ -3322,6 +3485,8 @@ describe('Workflow', () => {
         onboardingContext: {},
         onboardingId: 'onboarding-scoring',
         onboardingScores: { risk: 0 },
+        customerId: null,
+        customerExternalId: null,
       });
 
       // PL (-10) + highRiskChannel (+20) + unconditional (+5) = 15, driven by a field the rules
@@ -3407,6 +3572,8 @@ describe('Workflow', () => {
         onboardingContext: {},
         onboardingId: 'onboarding-scoring-async',
         onboardingScores: { risk: 0 },
+        customerId: null,
+        customerExternalId: null,
       });
 
       expect(parkedResult.isParkedAsyncCallback()).toBe(true);
@@ -3418,6 +3585,8 @@ describe('Workflow', () => {
         onboardingContext: {},
         onboardingId: 'onboarding-scoring-async',
         onboardingScores: { risk: 0 },
+        customerId: null,
+        customerExternalId: null,
         continuation: {
           resolvedConnector: {
             connectorOrder: 1,

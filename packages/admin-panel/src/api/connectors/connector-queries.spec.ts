@@ -1,13 +1,15 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { connectorQueries } from './connector-queries';
-import { fetchConnectors, type Connector } from './connectors';
+import { fetchConnectorOptions, fetchConnectors, type Connector } from './connectors';
 
 vi.mock('./connectors', async (importOriginal) => ({
   ...(await importOriginal<typeof import('./connectors')>()),
   fetchConnectors: vi.fn(),
+  fetchConnectorOptions: vi.fn(),
 }));
 
 const mockedFetchConnectors = vi.mocked(fetchConnectors);
+const mockedFetchConnectorOptions = vi.mocked(fetchConnectorOptions);
 
 const CONNECTORS: Connector[] = [
   {
@@ -33,8 +35,8 @@ afterEach(() => {
 describe('connectorQueries', () => {
   it('builds the key hierarchy exactly as pinned', () => {
     expect(connectorQueries.all()).toEqual(['connectors']);
-    expect(connectorQueries.lists()).toEqual(['connectors', 'list']);
     expect(connectorQueries.list().queryKey).toEqual(['connectors', 'list']);
+    expect(connectorQueries.options().queryKey).toEqual(['connectors', 'options']);
   });
 
   it('fetches the connector list across the module boundary', async () => {
@@ -48,5 +50,19 @@ describe('connectorQueries', () => {
     });
 
     expect(mockedFetchConnectors).toHaveBeenCalledWith();
+  });
+
+  it('fetches the connector options across the module boundary', async () => {
+    mockedFetchConnectorOptions.mockResolvedValue([]);
+    const options = connectorQueries.options();
+
+    await options.queryFn?.({
+      queryKey: options.queryKey,
+      signal: new AbortController().signal,
+      meta: undefined,
+      client: undefined as never,
+    });
+
+    expect(mockedFetchConnectorOptions).toHaveBeenCalledWith();
   });
 });

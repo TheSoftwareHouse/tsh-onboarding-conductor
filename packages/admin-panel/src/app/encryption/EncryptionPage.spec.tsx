@@ -6,6 +6,7 @@ import { QueryClientProvider } from '@tanstack/react-query';
 import { createQueryClient } from '@/services/query-client/create-query-client';
 import { ApiError } from '@/services/api/api-error';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { AccessContext, type Access } from '@/lib/use-access';
 import { Toaster } from '@/components/ui/Toast/Toaster';
 import { EncryptionPage } from './EncryptionPage';
 import {
@@ -82,6 +83,21 @@ function deferred<T>(): { promise: Promise<T>; resolve: (value: T) => void } {
   return { promise, resolve };
 }
 
+const ALL_ACCESS: Access = {
+  can: () => true,
+  canInOrganization: () => true,
+  isSuperadmin: false,
+  organizationRole: 'admin',
+  platformRole: null,
+};
+
+const READ_ONLY_ACCESS: Access = {
+  ...ALL_ACCESS,
+  can: (permission) => permission.endsWith(':read'),
+};
+
+let access: Access = ALL_ACCESS;
+
 function renderPage(): ReturnType<typeof render> {
   const client = createQueryClient();
 
@@ -89,7 +105,9 @@ function renderPage(): ReturnType<typeof render> {
     <MemoryRouter initialEntries={['/encryption']}>
       <QueryClientProvider client={client}>
         <Toaster>
-          <EncryptionPage eyebrow="Build" title="Encryption" />
+          <AccessContext.Provider value={access}>
+            <EncryptionPage eyebrow="Build" title="Encryption" />
+          </AccessContext.Provider>
         </Toaster>
       </QueryClientProvider>
     </MemoryRouter>,
@@ -137,16 +155,38 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  access = ALL_ACCESS;
 });
 
 describe('EncryptionPage', () => {
+  it('hides every write control without encryption:write but still shows the state and keys', async () => {
+    access = READ_ONLY_ACCESS;
+
+    await renderReady();
+
+    for (const name of [/turn encryption/i, 'Add key', 'Re-encrypt all']) {
+      expect(screen.queryByRole('button', { name })).not.toBeInTheDocument();
+    }
+    expect(screen.queryByRole('region', { name: 'Key rotation schedule' })).not.toBeInTheDocument();
+    expect(screen.getByRole('region', { name: 'Encryption status' })).toBeInTheDocument();
+  });
+
+  it('shows the write controls with encryption:write', async () => {
+    await renderReady();
+
+    expect(screen.getByRole('button', { name: /turn encryption off/i })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Add key' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Re-encrypt all' })).toBeInTheDocument();
+    expect(screen.getByRole('region', { name: 'Key rotation schedule' })).toBeInTheDocument();
+  });
+
   it('shows a loading status and nothing else while the state is being fetched', () => {
     const { promise } = deferred<EncryptionState>();
     mockedFetchEncryptionState.mockReturnValueOnce(promise);
 
     renderPage();
 
-    expect(statusLine()).toHaveTextContent('Loading encryption settings…');
+    expect(screen.getByRole('status')).toHaveTextContent('Loading encryption settings…');
     expect(screen.queryByRole('button')).not.toBeInTheDocument();
     expect(screen.queryByRole('region', { name: 'Encryption status' })).not.toBeInTheDocument();
   });
@@ -158,11 +198,24 @@ describe('EncryptionPage', () => {
 
     renderPage();
 
-    await waitFor(() => {
-      expect(statusLine()).toHaveTextContent(
-        'Unable to load encryption settings: Request failed with status 500.',
-      );
-    });
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent('Unable to load encryption settings');
+    expect(alert).toHaveTextContent('Request failed with status 500.');
+    expect(screen.queryByText(/Showing \d+ encryption key/)).not.toBeInTheDocument();
+  });
+
+  it('retries a failed request from the failure state', async () => {
+    mockedFetchEncryptionState.mockRejectedValueOnce(
+      new ApiError('Request failed with status 500.', { status: 500 }),
+    );
+    renderPage();
+    await screen.findByRole('alert');
+    mockedFetchEncryptionState.mockResolvedValueOnce(OFF_STATE);
+
+    await userEvent.click(screen.getByRole('button', { name: 'Retry' }));
+
+    expect(await screen.findByRole('region', { name: 'Encryption status' })).toBeInTheDocument();
+    expect(mockedFetchEncryptionState).toHaveBeenCalledTimes(2);
   });
 
   it('summarises the state and renders one card per key, in each of the three chip states', async () => {
@@ -201,9 +254,7 @@ describe('EncryptionPage', () => {
     await renderReady(OFF_STATE);
 
     expect(statusLine()).toHaveTextContent('Encryption is off. Showing 0 encryption keys.');
-    expect(
-      screen.getByText('No encryption keys yet. Turn encryption on to create the first one.'),
-    ).toBeInTheDocument();
+    expect(screen.getByText('No encryption keys yet')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Turn encryption on' })).toBeEnabled();
     expect(screen.queryByRole('button', { name: 'Add key' })).not.toBeInTheDocument();
   });
@@ -217,9 +268,7 @@ describe('EncryptionPage', () => {
         'The engine has no ENCRYPTION_KEY configured, so encryption cannot be turned on. Set it and restart the engine.',
       ),
     ).toBeInTheDocument();
-    expect(
-      screen.getByText('No encryption keys yet. Turn encryption on to create the first one.'),
-    ).toBeInTheDocument();
+    expect(screen.getByText('No encryption keys yet')).toBeInTheDocument();
   });
 
   it('also disables Add key when encryption is on but the key-encryption key has gone missing', async () => {
