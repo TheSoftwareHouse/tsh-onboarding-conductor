@@ -77,6 +77,15 @@ One product version covers the whole monorepo. Every pull request adds its line 
 
 ### Changed
 
+- **Breaking:** Admin API — Publishing a workflow draft that declares an agreement `key` with no
+  published version now answers `503 AGREEMENT_NOT_PUBLISHED` with the `key` and stores nothing;
+  publish the agreement, then the draft. The admin panel's toast names the key, and the engine logs
+  a warning at boot for each such key of a published workflow and still starts.
+- **Breaking:** Agreements — `agreements.workflow_id` and `fk_agreements_workflow` are dropped
+  (migration `0007`; [ADR 0059](docs/decisions/0059-agreements-unlinked-from-workflows.md)):
+  agreements are organisation-wide and workflows reference them by `key` alone. Stop every replica
+  of the previous version before upgrading: once migration `0007` runs, their agreement reads fail
+  on the missing column. The migration refuses to run if any row holds a `workflow_id`.
 - **Breaking:** Customers — `POST /v1/onboardings` now refuses a body with a `customerId` unless
   the workflow accepts an existing customer (`400 CUSTOMER_ID_NOT_ACCEPTED`; see Added) and a
   `customerExternalId` sent to a workflow without a `create-customer` step

@@ -128,6 +128,33 @@ export class WorkflowRegistryService implements OnModuleInit {
     }
   }
 
+  /** Distinct agreement keys declared by published (non-draft, non-retired) workflows, each with the workflow ids declaring it. */
+  async listDeclaredAgreementKeys(): Promise<ReadonlyMap<string, readonly string[]>> {
+    const storedWorkflows = await this.workflowsRepository.findAll(
+      this.dataSource.manager,
+      this.getActiveScopes(),
+    );
+    const declaredKeys = new Map<string, string[]>();
+
+    for (const storedWorkflow of storedWorkflows) {
+      if (storedWorkflow.status !== PUBLISHED_WORKFLOW_STATUS) {
+        continue;
+      }
+
+      const workflowId = storedWorkflow.workflow.key;
+
+      for (const { key } of this.normalizeDefinition(storedWorkflow.definition).agreements) {
+        const workflowIds = declaredKeys.get(key) ?? [];
+
+        if (!workflowIds.includes(workflowId)) {
+          declaredKeys.set(key, [...workflowIds, workflowId]);
+        }
+      }
+    }
+
+    return declaredKeys;
+  }
+
   /**
    * Resolves the revision an onboarding start runs — identical resolution to `getById` — and
    * hands back the version row's own uuid alongside it, which the caller is about to store on the

@@ -15,4 +15,11 @@ export const DRAFT_ERROR_MESSAGES: Record<WorkflowDraftErrorCode, string> = {
   WORKFLOW_CONNECTOR_DECLARATION_INVALID: 'A connector declaration in the document is invalid.',
   WORKFLOW_SOURCE_KEY_CONFLICT: 'Another workflow already uses one of this document’s source keys.',
   WORKFLOW_NOT_FOUND: 'This workflow no longer exists.',
+  AGREEMENT_NOT_PUBLISHED:
+    'An agreement this workflow uses has no published version. Publish it, then publish this workflow.',
 };
+
+/** The publish refusal's copy once the engine has named the agreement. */
+export function agreementNotPublishedMessage(key: string): string {
+  return `Agreement “${key}” has no published version. Publish it, then publish this workflow.`;
+}

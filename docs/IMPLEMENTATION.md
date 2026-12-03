@@ -459,7 +459,7 @@ onboarding holds against them are rows in `onboarding_agreements`; and the whole
 `current` / `outdated` / `not_accepted` label is derived by a view, never stored. Decision record
 [0013](decisions/0013-versioned-agreements.md) records the reasoning.
 
-At runtime the declaration drives three things:
+At runtime the declaration drives five things:
 
 - **Start.** `OnboardingsService.start` collects every declared key
   (`Workflow.getDeclaredAgreementKeys`), resolves each to the family's highest published
@@ -472,6 +472,16 @@ At runtime the declaration drives three things:
   context is recorded as accepted, in the
   same transaction as the state write. The version recorded is the family's **latest published**
   one, resolved at acceptance time — see the trade-off in `0010`.
+- **Draft publish.** `WorkflowDraftsService.publish` refuses a draft declaring a key with no
+  published version: `503 AGREEMENT_NOT_PUBLISHED` with the first missing `key` in declaration order,
+  nothing stored, the draft still a draft (see "Publishing" in §7). The workflows module asks
+  through `AgreementKeyCatalog`, exported by `AgreementKeyCatalogModule` — the agreement families'
+  repository and that lookup, importing only `OrganizationsModule` — so it never imports
+  `AgreementsModule` and its webhook → onboardings ring. `AgreementsModule` imports the same module.
+- **Boot.** After startup `AgreementsService.onApplicationBootstrap` logs one warning per key a published workflow declares
+  with no published version, in the form
+  `AGREEMENT_NOT_PUBLISHED key=<key> workflows=<id1,id2>: onboarding starts of these workflows fail until a version is published`.
+  It never refuses the boot, and a failure of the check is logged at `error`.
 - **Nothing else.** A declaration does not gate the step, block a transition, or reach the
   `/state` descriptor. An onboarding owing a new version still progresses.
 
@@ -1005,8 +1015,10 @@ transaction:
    instead, since skipping it could let a shadowed version through.
 5. The stored document goes through the compile route's full compile on the transaction's snapshot,
    including the `sourceKey` sweep over non-draft rows: `400 WORKFLOW_INVALID`,
-   `400 WORKFLOW_CONNECTOR_DECLARATION_INVALID` or `409 WORKFLOW_SOURCE_KEY_CONFLICT`. The row stays
-   a draft.
+   `400 WORKFLOW_CONNECTOR_DECLARATION_INVALID` or `409 WORKFLOW_SOURCE_KEY_CONFLICT`. Then every
+   declared agreement `key` must have a published version, or the publish answers
+   `503 AGREEMENT_NOT_PUBLISHED` with `key` (`{"code":"AGREEMENT_NOT_PUBLISHED","message":"AGREEMENT_NOT_PUBLISHED","key":"..."}`).
+   Publish the agreement and retry. In both cases the row stays a draft.
 6. The row flips to `published`. A root `name` of 1–200 characters is written to the family's label
    unless a non-draft version above this one exists.
 7. `workflow_draft.published` is audited with `workflowId` and `version` only.
@@ -2661,7 +2673,7 @@ so a version is a row rather than half of a composite key — decision record
 | `workflows`                     | the identity row: uuid `workflow_id` primary key, `key` unique (the document's `id`), nullable `name` (the root `name` of the highest stored version that declares one), `scope` (`built-in` \| `fixtures` \| `users`, fixed by the file that created the family), timestamps. No `version`, `status` or `definition` — those live below, `organization_id` (same)                                                                                                                                                                                                                                                                                                                                     |
 | `workflow_versions`             | one row per revision: uuid `workflow_version_id` primary key, `workflow_id` FK, `version`, `status` (default `published`), `definition` json, timestamps; `UNIQUE (workflow_id, version)`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
 | `workflow_connector_selections` | the operator's connector choice per workflow version and step: composite PK `(workflow_id, version, step_name)`, `version` checked `> 0`, `workflow_id` FK to `workflows` (`ON DELETE CASCADE`, `fk_workflow_connector_selections_workflow`), `connector_id` (checked against `^[a-z0-9_]+$`), `updated_at`, `updated_by`. `step_name` is not a foreign key — it names a step inside the versions' JSON                                                                                                                                                                                                                                                                                                |
-| `agreements`                    | the family row: uuid `id` primary key, nullable `workflow_id` FK (declared, unpopulated — see below), `key` unique, `type`, `current_version_id` FK, `created_at`. No `name`, `organization_id` (same)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
+| `agreements`                    | the family row: uuid `id` primary key, `key` unique, `type`, `current_version_id` FK, `created_at`. No `name`, `organization_id` (same)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
 | `agreement_versions`            | one row per published version: uuid `agreement_version_id` primary key, `agreement_id` FK, `version`, `published_at`, `created_at`; `UNIQUE (agreement_id, version)`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
 | `onboarding_agreements`         | the links: composite PK `(onboarding_id, agreement_version_id)`, `status` (`pending` \| `accepted`), `accepted_at`, `created_at`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
 | `encryption_keys`               | history of data keys that have wrapped `onboardings.context`: `id`, `wrapped_key`, `created_at`, `created_by`, `activated_at`, `deleted_at`, `rotation_interval` — `deleted_at IS NULL` marks the single active key, enforced by a partial unique index, and carries the automatic-rotation schedule                                                                                                                                                                                                                                                                                                                                                                                                   |
@@ -2675,10 +2687,10 @@ next request rather than the next boot, so a workflow's current revision is stil
 it always was, by querying `workflow_versions` for the highest `published` version (unpinned) or a
 specific pinned one, never by following a stored pointer.
 
-`agreements.workflow_id` exists, is nullable, carries `fk_agreements_workflow`
-(`ON DELETE SET NULL`), and is **null on every row** — nothing populates it yet. Scoping an
-agreement family to one workflow needs a new field on `PublishAgreementRequestDto`, which would
-change the HTTP contract, so it is left declared and unused rather than half-built.
+`agreements` has no `workflow_id`: migration `0007` dropped the column and `fk_agreements_workflow`
+([0059](decisions/0059-agreements-unlinked-from-workflows.md)). A family is organisation-wide and a
+workflow names it by `key` alone. The migration refuses to run if any row held a value; `down`
+restores the nullable column and the foreign key.
 
 One view, `onboarding_agreement_statuses`, sits over `agreements`, `agreement_versions` and
 `onboarding_agreements`: it reports

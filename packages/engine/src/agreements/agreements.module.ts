@@ -8,14 +8,13 @@ import { OnboardingAgreementEntity } from '../onboardings/entity/onboarding-agre
 import { OnboardingAgreementsRepository } from '../onboardings/onboarding-agreements.repository';
 import { WebhookModule } from '../webhook/webhook.module';
 import { WorkflowsModule } from '../workflows/workflows.module';
+import { AgreementKeyCatalogModule } from './agreement-key-catalog.module';
 import { AgreementsController } from './agreements.controller';
-import { AgreementsRepository } from './agreements.repository';
 import { AgreementsService } from './agreements.service';
-import { AgreementEntity } from './entity/agreement.entity';
-import { AgreementVersionEntity } from './entity/agreement-version.entity';
 
 @Module({
   imports: [
+    AgreementKeyCatalogModule,
     AuditModule,
     AuthModule,
     OrganizationsModule,
@@ -23,17 +22,12 @@ import { AgreementVersionEntity } from './entity/agreement-version.entity';
     // The publish fan-out notifies through the webhook module, which reaches back into the
     // onboardings module, which reaches here. Every side of that ring defers the same way.
     forwardRef(() => WebhookModule),
-    // `autoLoadEntities` only picks up what a `forFeature` names, and these are the feature's
-    // own: the families, their versions, the links, and the view the derived status is read from.
-    TypeOrmModule.forFeature([
-      AgreementEntity,
-      AgreementVersionEntity,
-      OnboardingAgreementEntity,
-      OnboardingAgreementStatusView,
-    ]),
+    // `autoLoadEntities` only picks up what a `forFeature` names: the links and the view the derived
+    // status is read from here, the families and their versions in `AgreementKeyCatalogModule`.
+    TypeOrmModule.forFeature([OnboardingAgreementEntity, OnboardingAgreementStatusView]),
   ],
   controllers: [AgreementsController],
-  providers: [AgreementsRepository, OnboardingAgreementsRepository, AgreementsService],
+  providers: [OnboardingAgreementsRepository, AgreementsService],
   exports: [AgreementsService, OnboardingAgreementsRepository],
 })
 export class AgreementsModule {}

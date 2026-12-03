@@ -1,4 +1,4 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable, Logger, OnApplicationBootstrap } from '@nestjs/common';
 import { DataSource, EntityManager } from 'typeorm';
 import { AuditService } from '../audit/audit.service';
 import { type AgreementLinkOrigin } from '../audit/audit.types';
@@ -11,6 +11,7 @@ import { type PaginatedResult } from '../pagination';
 import { WebhookService } from '../webhook/webhook.service';
 import { Workflow } from '../workflows/domain/workflow';
 import { WorkflowRegistryService } from '../workflows/workflow-registry.service';
+import { AgreementKeyCatalog } from './agreement-key-catalog';
 import { type AgreementType } from './agreement.types';
 import { AgreementsRepository } from './agreements.repository';
 import { ListAgreementsQueryDto } from './dto/list-agreements.query.dto';
@@ -43,7 +44,7 @@ type PendingAgreementNotification = {
  * must accompany a link cannot be forgotten at a call site.
  */
 @Injectable()
-export class AgreementsService {
+export class AgreementsService implements OnApplicationBootstrap {
   private readonly logger = new Logger(AgreementsService.name);
 
   constructor(
@@ -53,7 +54,30 @@ export class AgreementsService {
     private readonly workflowRegistryService: WorkflowRegistryService,
     private readonly webhookService: WebhookService,
     private readonly auditService: AuditService,
+    private readonly agreementKeyCatalog: AgreementKeyCatalog,
   ) {}
+
+  /** Warns about each declared agreement key with no published version; a diagnostic, so it never fails the boot. */
+  async onApplicationBootstrap(): Promise<void> {
+    try {
+      const declaredKeys = await this.workflowRegistryService.listDeclaredAgreementKeys();
+      const unpublished = new Set(
+        await this.agreementKeyCatalog.findUnpublished(this.dataSource.manager, [
+          ...declaredKeys.keys(),
+        ]),
+      );
+
+      for (const [key, workflowIds] of declaredKeys) {
+        if (unpublished.has(key)) {
+          this.logger.warn(
+            `AGREEMENT_NOT_PUBLISHED key=${key} workflows=${workflowIds.join(',')}: onboarding starts of these workflows fail until a version is published`,
+          );
+        }
+      }
+    } catch (error) {
+      this.logger.error('Could not check declared agreements at boot', error);
+    }
+  }
 
   /**
    * Publishes the next version of a family and links it, as `pending`, to every onboarding whose

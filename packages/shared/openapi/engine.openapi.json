@@ -2824,7 +2824,7 @@
     },
     "/v1/admin/workflows/{workflowId}/versions/{version}/publish": {
       "post": {
-        "description": "Compiles the stored draft exactly as the compile route does and, when it passes, makes it published. Publishing is permanent: a published version can no longer be edited or deleted. Unpinned starts are served the new version at once. A root `name` of 1 to 200 characters in the document relabels the family unless a higher non-draft version exists. It never retires another version. A draft below or at a published version of the family answers `409 WORKFLOW_VERSION_NOT_LATEST`, and one whose id and version a workflow file also declares answers `409 WORKFLOW_VERSION_EXISTS`.",
+        "description": "Compiles the stored draft exactly as the compile route does and, when it passes, makes it published. Publishing is permanent: a published version can no longer be edited or deleted. Unpinned starts are served the new version at once. A root `name` of 1 to 200 characters in the document relabels the family unless a higher non-draft version exists. It never retires another version. A draft below or at a published version of the family answers `409 WORKFLOW_VERSION_NOT_LATEST`, and one whose id and version a workflow file also declares answers `409 WORKFLOW_VERSION_EXISTS`. A draft declaring an agreement `key` with no published version answers `503 AGREEMENT_NOT_PUBLISHED`; publish the agreement and retry.",
         "operationId": "publishWorkflowDraft",
         "parameters": [
           {
@@ -2999,7 +2999,7 @@
             }
           },
           "503": {
-            "description": "`AUTH_UNAVAILABLE`: The auth store could not be reached, so the session was never judged. Retry.",
+            "description": "`AGREEMENT_NOT_PUBLISHED`: The workflow declares an agreement family nobody has published a version of; `key` names it. An operator publishes one and the same request then succeeds.\n\n`AUTH_UNAVAILABLE`: The auth store could not be reached, so the session was never judged. Retry.",
             "content": {
               "application/json": {
                 "schema": {
