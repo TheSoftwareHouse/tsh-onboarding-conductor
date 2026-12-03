@@ -14,7 +14,7 @@ import type {
   WorkflowStepTypeDefinition,
 } from '../step-type.port';
 
-type CreateCustomerStepConfig = Record<string, never>;
+type CreateCustomerStepConfig = { acceptExisting?: boolean };
 
 /**
  * Where the onboarding's customer is created. The step collects nothing and calls nothing: it
@@ -25,15 +25,29 @@ export const createCustomerStepTypeDefinition = {
   type: 'create-customer',
   category: 'integrate',
   buildConfigSchema(): JsonSchemaFragment {
-    return { type: 'object', additionalProperties: false, properties: {} };
+    return {
+      type: 'object',
+      additionalProperties: false,
+      properties: {
+        acceptExisting: { type: 'boolean', description: 'Also accept an existing customer' },
+      },
+    };
   },
   parseConfig(config, fail): CreateCustomerStepConfig {
-    asConfigObject(config, fail);
+    const object = asConfigObject(config, fail);
 
-    return {};
+    if (object.acceptExisting !== undefined && typeof object.acceptExisting !== 'boolean') {
+      fail('INVALID_VALUE');
+    }
+
+    return object.acceptExisting === undefined
+      ? {}
+      : { acceptExisting: object.acceptExisting as boolean };
   },
-  publish(): StepPublication {
-    return { createsCustomer: true };
+  publish(config): StepPublication {
+    return config.acceptExisting === true
+      ? { createsCustomer: true, acceptsExistingCustomer: true }
+      : { createsCustomer: true };
   },
   listPorts(): readonly WorkflowStepPort[] {
     return SINGLE_OUTCOME_PORTS;

@@ -9,8 +9,8 @@ import { failWorkflow } from '../workflow-invalid.error';
 
 /**
  * Normalizes a workflow's root `customer`: how it obtains the customer an onboarding belongs to.
- * `step` must name a step of this workflow — the one whose accepted submit creates the customer —
- * and `mode` must be one the engine implements.
+ * `creates` and `either` carry a `step` naming a step of this workflow — the one whose accepted
+ * submit creates the customer; `requires-existing` carries none.
  */
 export const normalizeWorkflowCustomer = (
   definition: CompiledWorkflowDefinition,
@@ -28,7 +28,15 @@ export const normalizeWorkflowCustomer = (
 
   const { mode, step } = customer as Record<string, unknown>;
 
-  if (mode !== CUSTOMER_MODE.creates) {
+  if (mode === CUSTOMER_MODE.requiresExisting) {
+    if (step !== undefined) {
+      failWorkflow('INVALID_VALUE', 'customer.step');
+    }
+
+    return { mode: CUSTOMER_MODE.requiresExisting };
+  }
+
+  if (mode !== CUSTOMER_MODE.creates && mode !== CUSTOMER_MODE.either) {
     failWorkflow('INVALID_VALUE', 'customer.mode');
   }
 
@@ -40,5 +48,8 @@ export const normalizeWorkflowCustomer = (
     failWorkflow('UNKNOWN_TARGET', 'customer.step');
   }
 
-  return { mode: CUSTOMER_MODE.creates, step: step as string };
+  return {
+    mode: mode as typeof CUSTOMER_MODE.creates | typeof CUSTOMER_MODE.either,
+    step: step as string,
+  };
 };

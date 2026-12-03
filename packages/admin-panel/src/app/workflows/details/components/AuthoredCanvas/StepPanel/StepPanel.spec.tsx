@@ -322,6 +322,23 @@ describe('StepPanel field rename', () => {
   });
 });
 
+describe('StepPanel create-customer', () => {
+  it('renders the schema-generated acceptExisting control behind the unset-settings toggle', async () => {
+    const user = userEvent.setup();
+    render(
+      <Harness
+        stepName="customer"
+        initial={{ steps: [{ name: 'customer', type: 'create-customer', config: {} }] }}
+        onChange={vi.fn()}
+      />,
+    );
+
+    await user.click(screen.getByRole('button', { name: 'Show 1 more setting' }));
+
+    expect(screen.getByRole('combobox', { name: /accept existing/i })).toBeInTheDocument();
+  });
+});
+
 describe('StepPanel scoring', () => {
   const scored: AuthoredDocument = {
     scoring: { risk: { min: 0, max: 100 }, trust: { min: 0, max: 10 } },

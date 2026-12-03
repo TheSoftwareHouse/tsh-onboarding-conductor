@@ -332,13 +332,25 @@ export const buildSharedDefinitions = (): Record<string, JsonSchemaFragment> => 
   // that `step` names a step of this workflow and `acceptedWhen` a persisted boolean field of it —
   // none of which a JSON Schema can express against another property's contents.
   customerDeclaration: {
-    type: 'object',
-    additionalProperties: false,
-    required: ['mode', 'step'],
-    properties: {
-      mode: { enum: Object.values(CUSTOMER_MODE) },
-      step: { type: 'string', minLength: 1 },
-    },
+    oneOf: [
+      {
+        type: 'object',
+        additionalProperties: false,
+        required: ['mode', 'step'],
+        properties: {
+          mode: { enum: [CUSTOMER_MODE.creates, CUSTOMER_MODE.either] },
+          step: { type: 'string', minLength: 1 },
+        },
+      },
+      {
+        type: 'object',
+        additionalProperties: false,
+        required: ['mode'],
+        properties: {
+          mode: { const: CUSTOMER_MODE.requiresExisting },
+        },
+      },
+    ],
   },
   agreementDeclaration: {
     type: 'object',

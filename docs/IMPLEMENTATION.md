@@ -485,47 +485,64 @@ engine API only.
 
 ### Customers
 
-A workflow that creates a customer declares it at its root, beside `agreements`:
+A workflow declares how it gets its customer at its root, beside `agreements`. There are three
+modes:
 
-```jsonc
-"customer": { "mode": "creates", "step": "register" }
-```
+| Mode                | Authored as                                          | Compiled root                               | Start without `customerId`    | Start with `customerId`                           |
+| ------------------- | ---------------------------------------------------- | ------------------------------------------- | ----------------------------- | ------------------------------------------------- |
+| `creates`           | a `create-customer` step                             | `{ "mode": "creates", "step": "register" }` | the step creates the customer | `400 CUSTOMER_ID_NOT_ACCEPTED`                    |
+| `either`            | a `create-customer` step with `acceptExisting: true` | `{ "mode": "either", "step": "register" }`  | the step creates the customer | the onboarding links it; the step creates nothing |
+| `requires-existing` | a root `"customer": { "mode": "requires-existing" }` | the same, with no `step`                    | `400 CUSTOMER_ID_REQUIRED`    | the onboarding links it                           |
 
-Authors do not write it. A `create-customer` step marks itself through its `publish` hook
-(`createsCustomer`), and the compiler turns that publication into the root declaration, rewriting
-`step` to the step's compiled entry step. The step takes no config, collects nothing, calls nothing
-and has one `success` port. `mode` is `creates`, the only one the engine implements.
+A workflow with no declaration takes no customer: a `customerId` is refused with
+`400 CUSTOMER_ID_NOT_ACCEPTED`.
+
+Authors write the root only for `requires-existing`. A `create-customer` step marks itself through
+its `publish` hook (`createsCustomer`, plus `acceptsExistingCustomer` when `acceptExisting` is
+`true`), and the compiler turns that publication into `creates` or `either`, rewriting `step` to the
+step's compiled entry step. The step has one optional config key, `acceptExisting`; it collects
+nothing, calls nothing and has one `success` port.
 
 The compiler and the normalizer refuse:
 
-- two `create-customer` steps in one document, and a hand-written root `customer` whose `step`
-  disagrees with the publishing step — `INVALID_VALUE`;
-- a root `customer` whose `step` names no step of the workflow — `UNKNOWN_TARGET` at
+- two `create-customer` steps in one document — `INVALID_VALUE`;
+- a hand-written root `customer` beside a `create-customer` step whose `step` or `mode` disagrees
+  with the publication — `INVALID_VALUE` at `customer.step` or `customer.mode`;
+- a root `requires-existing` beside a `create-customer` step — `INVALID_VALUE` at `customer.mode`;
+- a `creates` or `either` root whose `step` names no step of the workflow — `UNKNOWN_TARGET` at
   `customer.step`;
-- a `mode` other than `creates` — `INVALID_VALUE` at `customer.mode`.
+- a `requires-existing` root that carries a `step` — `INVALID_VALUE` at `customer.step`;
+- any other `mode` — `INVALID_VALUE` at `customer.mode`.
 
-A hand-written root `customer` on any step works without a `create-customer` step.
+A hand-written `creates` or `either` root on any step works without a `create-customer` step.
 
 At runtime the declaration drives two things:
 
-- **Start.** `POST /v1/onboardings` accepts `customerExternalId`, the consumer's own reference for the
-  customer. The start is refused with `400 CUSTOMER_ID_NOT_ACCEPTED` when the body carries a
-  `customerId` (no mode accepts an existing customer yet; the check runs before any lookup), with
-  `400 CUSTOMER_EXTERNAL_ID_NOT_ACCEPTED` when the workflow has no declaration, and with
-  `409 CUSTOMER_EXTERNAL_ID_TAKEN` when a customer of the organization already has that
-  `customerExternalId`, or an unfinished onboarding of the organization (status not `approved`,
-  `rejected` or `invalid`) that has no customer yet already holds it. A `null`
-  `customerExternalId` or `customerId` is an absent key. The id is stored on the onboarding as
-  `customer_external_id`; no customer exists yet. Inside the start transaction, before those two
-  checks, `CustomersRepository.lockExternalId` takes `pg_advisory_xact_lock(hashtextextended(
+- **Start.** `POST /v1/onboardings` accepts `customerId` and `customerExternalId`. A `null` counts
+  as an absent key. The checks run in this order:
+  1. `customerId` present: the workflow's mode must be `either` or `requires-existing`, else
+     `400 CUSTOMER_ID_NOT_ACCEPTED` (the check runs before any lookup); a `customerExternalId`
+     beside it is `400 CUSTOMER_EXTERNAL_ID_NOT_ACCEPTED`; a customer that does not exist in the
+     onboarding's organization (another organization's id included) is `404 CUSTOMER_NOT_FOUND`.
+     Otherwise the onboarding stores `customer_id` and copies the customer's `externalId` into
+     `customer_external_id`. No advisory lock is taken: no external id is being claimed.
+  2. `customerId` absent: a `requires-existing` workflow answers `400 CUSTOMER_ID_REQUIRED`. A
+     `customerExternalId` is the consumer's own reference for the customer to create. It is refused
+     with `400 CUSTOMER_EXTERNAL_ID_NOT_ACCEPTED` unless the mode is `creates` or `either`, and with
+     `409 CUSTOMER_EXTERNAL_ID_TAKEN` when a customer of the organization already has it, or an
+     unfinished onboarding of the organization (status not `approved`, `rejected` or `invalid`)
+     that has no customer yet already holds it. The id is stored on the onboarding as
+     `customer_external_id`; no customer exists yet. Inside the start transaction, before those two
+     checks, `CustomersRepository.lockExternalId` takes `pg_advisory_xact_lock(hashtextextended(
 'customer-external-id:<organization id>:<id>', 0))`, so two concurrent starts with one id
-  serialise: the second waits for the first to commit and then finds its onboarding. The partial
-  index `idx_onboardings_organization_customer_external_id` on `onboardings (organization_id,
+     serialise: the second waits for the first to commit and then finds its onboarding. The partial
+     index `idx_onboardings_organization_customer_external_id` on `onboardings (organization_id,
 customer_external_id) WHERE customer_id IS NULL` serves the second check.
 - **Submit.** When the declared step is accepted and took one of its declared transitions (even
   one that leads into a `rejected` or `invalid` terminal) and the onboarding holds no customer,
   `OnboardingsService` creates one in the onboarding's organization, with the stored external id,
-  and sets `onboardings.customer_id`, in the same transaction as the state write (§3). A submit
+  and sets `onboardings.customer_id`, in the same transaction as the state write (§3). An onboarding
+  that linked a customer at start holds one, so the step creates nothing. A submit
   that parks on a connector, is rejected by one, or ends `invalid` through a failure creates
   nothing. A loop back to the step keeps the first customer. An id taken between start and
   creation (the unique index is the last line of defence) is `409 CUSTOMER_EXTERNAL_ID_TAKEN`.
@@ -537,9 +554,11 @@ customer_external_id) WHERE customer_id IS NULL` serves the second check.
 The customer is not undone when the onboarding later ends `rejected` or `invalid`. Because the
 step collects nothing and the engine advances only on a submit, it costs the applicant one empty
 `POST /submit`. The admin onboarding summary carries `customerId` (`null` until the customer
-exists), `GET /v1/onboardings?customerId=<uuid>` lists that customer's onboardings with their
-statuses (and so their outcomes), and an HTTP connector reads both values through `execution` (§4). Decision record
-[0057](decisions/0057-customers-created-by-a-root-declaration.md) has the reasoning.
+exists; set from the start for a linked one), `GET /v1/onboardings?customerId=<uuid>` lists that
+customer's onboardings with their statuses (and so their outcomes), and an HTTP connector reads both
+values through `execution` (§4). Decision records
+[0057](decisions/0057-customers-created-by-a-root-declaration.md) and
+[0058](decisions/0058-customer-modes-for-existing-customers.md) have the reasoning.
 
 ### Two registries instead of a checked-in schema
 
@@ -2925,7 +2944,7 @@ values; it renders them into the panel's `/config.js` (§12).
 | Method | Path                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
 | ------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | GET    | `/v1/health/live`                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
-| POST   | `/v1/onboardings` — body `{ workflowId, customerExternalId?, customerId? }` — `customerExternalId` (1 to 255 characters) is accepted only by a workflow with a `create-customer` step; a `customerId` is always refused (see "Customers")                                                                                                                                                                                                                                                 |
+| POST   | `/v1/onboardings` — body `{ workflowId, customerExternalId?, customerId? }` — `customerExternalId` (1 to 255 characters) is accepted by a `creates` or `either` workflow; `customerId` (a UUID) by an `either` or `requires-existing` one, which links that customer of the organization (see "Customers")                                                                                                                                                                                |
 | GET    | `/v1/onboardings` — filters `status`, `workflowId`, `workflowVersion`, `currentStep`, `onboardingId`, `customerId` (a UUID), `agreementStatus` (`current` \| `outdated` \| `not_accepted`), `parked` (`true` \| `false`), `pendingConnectorId`, `parkedBefore` (ISO-8601, against the park's `parkedAt`)                                                                                                                                                                                  |
 | GET    | `/v1/onboardings/export` — the same filters without `page` and `limit`; every match as `text/csv`, streamed                                                                                                                                                                                                                                                                                                                                                                               |
 | GET    | `/v1/onboardings/:id` — the admin record for one onboarding                                                                                                                                                                                                                                                                                                                                                                                                                               |
@@ -3083,8 +3102,8 @@ enum:
 
 | Code                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       | Status    |
 | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------- |
-| `ONBOARDING_NOT_FOUND`, `WORKFLOW_NOT_FOUND`, `WORKFLOW_STEP_NOT_FOUND` (carries `stepName`), `DOCUMENT_UPLOAD_NOT_FOUND`, `CLIENT_WEBHOOK_OUTBOX_NOT_FOUND`, `CONNECTOR_NOT_FOUND`, `AGREEMENT_NOT_FOUND`                                                                                                                                                                                                                                                                                                                                                                                                                 | 404       |
-| `INVALID_STEP_DATA` (carries the field-error map), `INVALID_DOCUMENT_UPLOAD`, `CONNECTOR_SETTINGS_INVALID` (carries every offending key), `AGREEMENT_TYPE_MISMATCH` (publishing under an existing `key` with a different `type`), `CUSTOMER_ID_NOT_ACCEPTED` (a start body with a `customerId`), `CUSTOMER_EXTERNAL_ID_NOT_ACCEPTED` (a `customerExternalId` on a workflow without a `create-customer` step)                                                                                                                                                                                                               | 400       |
+| `ONBOARDING_NOT_FOUND`, `WORKFLOW_NOT_FOUND`, `WORKFLOW_STEP_NOT_FOUND` (carries `stepName`), `DOCUMENT_UPLOAD_NOT_FOUND`, `CLIENT_WEBHOOK_OUTBOX_NOT_FOUND`, `CONNECTOR_NOT_FOUND`, `AGREEMENT_NOT_FOUND`, `CUSTOMER_NOT_FOUND` (a start `customerId` that no customer of the organization has)                                                                                                                                                                                                                                                                                                                           | 404       |
+| `INVALID_STEP_DATA` (carries the field-error map), `INVALID_DOCUMENT_UPLOAD`, `CONNECTOR_SETTINGS_INVALID` (carries every offending key), `AGREEMENT_TYPE_MISMATCH` (publishing under an existing `key` with a different `type`), `CUSTOMER_ID_NOT_ACCEPTED` (a start body with a `customerId` for a workflow that is not `either` or `requires-existing`), `CUSTOMER_ID_REQUIRED` (a `requires-existing` workflow started without a `customerId`), `CUSTOMER_EXTERNAL_ID_NOT_ACCEPTED` (a `customerExternalId` on a workflow that is not `creates` or `either`, or beside a `customerId`)                                 | 400       |
 | `WORKFLOW_INVALID` (carries `reason` and, when known, `path`), `WORKFLOW_CONNECTOR_DECLARATION_INVALID` (carries `stepName` and the adapter's `detail`), `WORKFLOW_CONNECTOR_SELECTION_INVALID` (carries `reason` — the table in §2 — `stepName`, `connectorId`, the refusing `workflowVersion` and, when there is one, `detail`)                                                                                                                                                                                                                                                                                          | 400       |
 | `WORKFLOW_SOURCE_KEY_CONFLICT` (carries `sourceKey` and `conflictingWorkflowId`), `WORKFLOW_VERSION_EXISTS` (carries `workflowId` and `version`), `WORKFLOW_DRAFT_EXISTS` (carries `workflowId` and `draftVersion`), `WORKFLOW_SCOPE_CONFLICT` (carries `workflowId` and `scope`), `WORKFLOW_DRAFT_IN_USE` (carries `workflowId` and `version`), `WORKFLOW_VERSION_NOT_DRAFT` (carries `workflowId`, `version` and `status`), `WORKFLOW_VERSION_NOT_LATEST` (carries `workflowId`, `version` and `latestPublishedVersion`), `WORKFLOW_VERSION_NOT_PUBLISHED` (carries `workflowId` and `version`; reached by no route yet) | 409       |
 | `ONBOARDING_COMPLETED`, `MANUAL_TRANSITION_NOT_AVAILABLE`, `UNKNOWN_WORKFLOW_EVALUATION`, `DOCUMENT_UPLOAD_CONFLICT`, `DOCUMENT_UPLOAD_EXPIRED`, `AGREEMENT_VERSION_CONFLICT` (two concurrent publishes on one family; the `UNIQUE (key, version)` loser), `CUSTOMER_EXTERNAL_ID_TAKEN` (a customer of the organization already has the `customerExternalId`, at start or when the step creates the customer)                                                                                                                                                                                                              | 409       |
@@ -4303,6 +4322,10 @@ document", its body the reason followed by " Fix it in the JSON tab." instead.
   step lists `agreement <key>: <field> is not a stored yes/no field` — judged by the engine's rule,
   not the narrower offer. Removing the last agreement
   removes the `agreements` key (`setAgreements`).
+- **Customer.** Workflow settings has a Customer `Select` with "Set by the steps" and "Requires an
+  existing customer" (`setRootKeys` writes or removes the root `customer`). It is disabled, with
+  `Set by the step "<name>".` beneath, while the document has a `create-customer` step, whose
+  publication decides the mode; `acceptExisting` is that step's own setting.
 - **Ports and fields come from ddl-schema.** `authored-projection.ts` and `compiled-preview.ts`
   call `tryResolveStep` and `tryCompileStep` from `@tsh/ddl-schema/step-types`, per step and in the
   browser, so one broken step blanks only its own preview. The authored JSON Schema comes from

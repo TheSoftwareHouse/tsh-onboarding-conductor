@@ -17,7 +17,8 @@ export class CreateOnboardingDto {
     maxLength: 255,
     description:
       "The consumer's own reference for the customer the onboarding creates. Accepted only by a " +
-      "workflow that has a create-customer step, and unique among the organization's customers.",
+      "workflow that has a create-customer step, and unique among the organization's customers. " +
+      'Refused beside a `customerId`: a linked customer keeps its own external id.',
     example: 'crm-1',
   })
   @IsOptional()
@@ -28,7 +29,9 @@ export class CreateOnboardingDto {
   @ApiPropertyOptional({
     format: 'uuid',
     description:
-      'Id of an existing customer. No workflow accepts one yet: a start that carries it is refused.',
+      'Id of an existing customer of the organization, to link the onboarding to. Accepted by a ' +
+      'workflow that accepts either a new or an existing customer, and required by one that ' +
+      'requires an existing customer; refused by any other. An unknown id answers 404.',
   })
   @IsOptional()
   @IsUUID()

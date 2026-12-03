@@ -4823,7 +4823,7 @@
             }
           },
           "400": {
-            "description": "The body or query violates its declared shape; `message` names each violated rule.\n\n`CUSTOMER_ID_NOT_ACCEPTED`: The start body carries a `customerId`, and no workflow mode accepts an existing customer yet.\n\n`CUSTOMER_EXTERNAL_ID_NOT_ACCEPTED`: The start body carries a `customerExternalId`, but the workflow declares no step that creates a customer.",
+            "description": "The body or query violates its declared shape; `message` names each violated rule.\n\n`CUSTOMER_ID_NOT_ACCEPTED`: The start body carries a `customerId`, and no workflow mode accepts an existing customer yet.\n\n`CUSTOMER_ID_REQUIRED`: The workflow requires an existing customer, and the start body carries no `customerId`.\n\n`CUSTOMER_EXTERNAL_ID_NOT_ACCEPTED`: The start body carries a `customerExternalId`, but the workflow declares no step that creates a customer.",
             "content": {
               "application/json": {
                 "schema": {
@@ -4843,6 +4843,7 @@
                               "type": "string",
                               "enum": [
                                 "CUSTOMER_ID_NOT_ACCEPTED",
+                                "CUSTOMER_ID_REQUIRED",
                                 "CUSTOMER_EXTERNAL_ID_NOT_ACCEPTED"
                               ]
                             }
@@ -4856,7 +4857,7 @@
             }
           },
           "404": {
-            "description": "`WORKFLOW_NOT_FOUND`: No published workflow has this id, or no revision of it carries the pinned version.",
+            "description": "`WORKFLOW_NOT_FOUND`: No published workflow has this id, or no revision of it carries the pinned version.\n\n`CUSTOMER_NOT_FOUND`: No customer with the `customerId` in the start body exists in the onboarding's organization.",
             "content": {
               "application/json": {
                 "schema": {
@@ -4870,7 +4871,8 @@
                         "code": {
                           "type": "string",
                           "enum": [
-                            "WORKFLOW_NOT_FOUND"
+                            "WORKFLOW_NOT_FOUND",
+                            "CUSTOMER_NOT_FOUND"
                           ]
                         }
                       }
@@ -8982,13 +8984,13 @@
             "type": "string",
             "minLength": 1,
             "maxLength": 255,
-            "description": "The consumer's own reference for the customer the onboarding creates. Accepted only by a workflow that has a create-customer step, and unique among the organization's customers.",
+            "description": "The consumer's own reference for the customer the onboarding creates. Accepted only by a workflow that has a create-customer step, and unique among the organization's customers. Refused beside a `customerId`: a linked customer keeps its own external id.",
             "example": "crm-1"
           },
           "customerId": {
             "type": "string",
             "format": "uuid",
-            "description": "Id of an existing customer. No workflow accepts one yet: a start that carries it is refused."
+            "description": "Id of an existing customer of the organization, to link the onboarding to. Accepted by a workflow that accepts either a new or an existing customer, and required by one that requires an existing customer; refused by any other. An unknown id answers 404."
           }
         },
         "required": [
@@ -10815,23 +10817,40 @@
         }
       },
       "WorkflowDocument_customerDeclaration": {
-        "type": "object",
-        "additionalProperties": false,
-        "required": [
-          "mode",
-          "step"
-        ],
-        "properties": {
-          "mode": {
-            "enum": [
-              "creates"
-            ]
+        "oneOf": [
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "mode",
+              "step"
+            ],
+            "properties": {
+              "mode": {
+                "enum": [
+                  "creates",
+                  "either"
+                ]
+              },
+              "step": {
+                "type": "string",
+                "minLength": 1
+              }
+            }
           },
-          "step": {
-            "type": "string",
-            "minLength": 1
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "mode"
+            ],
+            "properties": {
+              "mode": {
+                "const": "requires-existing"
+              }
+            }
           }
-        }
+        ]
       },
       "WorkflowDocument_agreementDeclaration": {
         "type": "object",
@@ -13222,7 +13241,12 @@
                 "config": {
                   "type": "object",
                   "additionalProperties": false,
-                  "properties": {}
+                  "properties": {
+                    "acceptExisting": {
+                      "type": "boolean",
+                      "description": "Also accept an existing customer"
+                    }
+                  }
                 }
               }
             }
@@ -14237,23 +14261,40 @@
         }
       },
       "CompiledWorkflowDocument_customerDeclaration": {
-        "type": "object",
-        "additionalProperties": false,
-        "required": [
-          "mode",
-          "step"
-        ],
-        "properties": {
-          "mode": {
-            "enum": [
-              "creates"
-            ]
+        "oneOf": [
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "mode",
+              "step"
+            ],
+            "properties": {
+              "mode": {
+                "enum": [
+                  "creates",
+                  "either"
+                ]
+              },
+              "step": {
+                "type": "string",
+                "minLength": 1
+              }
+            }
           },
-          "step": {
-            "type": "string",
-            "minLength": 1
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "mode"
+            ],
+            "properties": {
+              "mode": {
+                "const": "requires-existing"
+              }
+            }
           }
-        }
+        ]
       },
       "CompiledWorkflowDocument_agreementDeclaration": {
         "type": "object",

@@ -376,21 +376,31 @@ export type RawWorkflowAgreementDeclaration = {
   acceptedWhen: string;
 };
 
-/** How a workflow obtains the customer an onboarding belongs to. Story 2.2 adds the other modes. */
-export const CUSTOMER_MODE = { creates: 'creates' } as const;
+/**
+ * How a workflow obtains the customer an onboarding belongs to: a step creates it (`creates`), a
+ * step creates it unless the start names an existing one (`either`), or the start must name one
+ * (`requires-existing`).
+ */
+export const CUSTOMER_MODE = {
+  creates: 'creates',
+  either: 'either',
+  requiresExisting: 'requires-existing',
+} as const;
 
 export type WorkflowCustomerMode = (typeof CUSTOMER_MODE)[keyof typeof CUSTOMER_MODE];
 
 /**
- * The customer an onboarding creates, declared at the root like an agreement: the step whose
+ * The customer an onboarding creates or requires, declared at the root like an agreement: the step whose
  * accepted submit creates it is named rather than implied. A `create-customer` step publishes the
  * declaration, so an author seldom writes one; a compiled document carries it.
  */
-export type WorkflowCustomerDeclaration = {
-  readonly mode: typeof CUSTOMER_MODE.creates;
-  /** The step whose accepted submit creates the customer. */
-  readonly step: string;
-};
+export type WorkflowCustomerDeclaration =
+  | {
+      readonly mode: typeof CUSTOMER_MODE.creates | typeof CUSTOMER_MODE.either;
+      /** The step whose accepted submit creates the customer. */
+      readonly step: string;
+    }
+  | { readonly mode: typeof CUSTOMER_MODE.requiresExisting };
 
 /**
  * One step as an author writes it: an instance of a step type. It compiles to one or more of the
@@ -447,7 +457,10 @@ export type RawWorkflowDefinition = {
    * names the step whose submit observes it.
    */
   agreements?: RawWorkflowAgreementDeclaration[];
-  /** Published by a `create-customer` step; a hand-written one must name that same step. */
+  /**
+   * Published by a `create-customer` step (a hand-written one must agree with it), or written
+   * alone as `requires-existing`.
+   */
   customer?: WorkflowCustomerDeclaration;
   meta?: RawWorkflowMeta;
   steps: RawWorkflowStep[];
@@ -574,6 +587,6 @@ export type NormalizedWorkflowDefinition = {
   scores: Readonly<Record<string, NormalizedWorkflowScore>>;
   /** Empty on a workflow declaring none, so every consumer reads one shape. */
   agreements: readonly NormalizedWorkflowAgreementDeclaration[];
-  /** Absent on a workflow that creates no customer. */
+  /** Absent on a workflow that declares no customer. */
   customer?: WorkflowCustomerDeclaration;
 };

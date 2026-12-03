@@ -20,6 +20,7 @@ export interface InitialOnboardingData {
   rejectionReason: OnboardingEntity['rejectionReason'];
   scores: Record<string, number>;
   pendingConnector: OnboardingEntity['pendingConnector'];
+  customerId: string | null;
   customerExternalId: string | null;
 }
 
