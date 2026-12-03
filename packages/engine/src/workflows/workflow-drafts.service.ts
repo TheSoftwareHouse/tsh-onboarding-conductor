@@ -1,5 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { DataSource, EntityManager } from 'typeorm';
+import { AgreementKeyCatalog } from '../agreements/agreement-key-catalog';
+import { AgreementNotPublishedException } from '../agreements/errors/agreement-not-published.exception';
 import { AuditService } from '../audit/audit.service';
 import { isUniqueViolation } from '../database/unique-violation';
 import type { AdminWorkflowDraftResponseDto } from './dto/admin-workflow-draft.response.dto';
@@ -53,6 +55,7 @@ export class WorkflowDraftsService {
     private readonly workflowCompilationService: WorkflowCompilationService,
     private readonly workflowFileLoaderService: WorkflowFileLoaderService,
     private readonly auditService: AuditService,
+    private readonly agreementKeyCatalog: AgreementKeyCatalog,
   ) {}
 
   async create(document: unknown, operator: string): Promise<AdminWorkflowDraftResponseDto> {
@@ -197,7 +200,15 @@ export class WorkflowDraftsService {
         throw new WorkflowVersionExistsException(workflowId, version);
       }
 
-      await this.workflowCompilationService.compile(draft.definition, manager);
+      const { definition } = await this.workflowCompilationService.compile(
+        draft.definition,
+        manager,
+      );
+
+      await this.assertAgreementsPublished(
+        manager,
+        (definition.agreements ?? []).map(({ key }) => key),
+      );
 
       const published = await this.workflowsRepository.publishDraft(
         manager,
@@ -219,6 +230,22 @@ export class WorkflowDraftsService {
 
       return { ...this.toResponse(published), name: label ?? published.workflow.name ?? null };
     });
+  }
+
+  /** Refuses with the first declared key that has no published version, as an onboarding start does. */
+  private async assertAgreementsPublished(
+    manager: EntityManager,
+    keys: readonly string[],
+  ): Promise<void> {
+    if (keys.length === 0) {
+      return;
+    }
+
+    const [missing] = await this.agreementKeyCatalog.findUnpublished(manager, keys);
+
+    if (missing !== undefined) {
+      throw new AgreementNotPublishedException(missing);
+    }
   }
 
   /** Writes the document's `name` to the family unless a non-draft revision outranks this one; returns what it wrote. */

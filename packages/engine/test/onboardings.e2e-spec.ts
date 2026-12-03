@@ -3848,7 +3848,7 @@ describe('OnboardingsController (e2e)', () => {
     );
 
     // The schema up to the fold is one migration: the incremental history was folded into it
-    // before anything was deployed. Later migrations are additive.
+    // before anything was deployed. Later migrations follow it in order.
     expect(migrations).toEqual([
       { name: '0001_initial_schema_1735689600000' },
       { name: '0002_create_otp_challenges_2053382400000' },
@@ -3856,6 +3856,7 @@ describe('OnboardingsController (e2e)', () => {
       { name: '0004_organization_ownership_2056147200000' },
       { name: '0005_single_admin_role_and_superadmin_membership_2056233600000' },
       { name: '0006_customers_2056320000000' },
+      { name: '0007_drop_agreements_workflow_id_2056406400000' },
     ]);
 
     const tables = await dataSource.query(

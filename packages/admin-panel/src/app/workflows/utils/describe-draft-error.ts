@@ -1,12 +1,16 @@
 import { readDraftError } from '@/api/workflows/workflow-drafts';
 import type { ApiError } from '@/services/api/api-error';
-import { DRAFT_ERROR_MESSAGES } from '../constants/draft-messages';
+import { agreementNotPublishedMessage, DRAFT_ERROR_MESSAGES } from '../constants/draft-messages';
 
 /** The operator-facing text for a failed draft write: the code's own copy, plus where the engine located it. */
 export function describeDraftError(error: ApiError): string {
   const draftError = readDraftError(error);
   if (draftError === null) {
     return error.message;
+  }
+
+  if (draftError.code === 'AGREEMENT_NOT_PUBLISHED' && draftError.key !== undefined) {
+    return agreementNotPublishedMessage(draftError.key);
   }
 
   const location = [draftError.reason, draftError.path]
