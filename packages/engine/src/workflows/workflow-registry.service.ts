@@ -53,6 +53,12 @@ type SourceKeyDeclaration = { readonly workflowId: string; readonly sourceKey: s
  */
 export type ResolvedWorkflow = { readonly workflow: Workflow; readonly versionId: string };
 
+export interface AgreementReference {
+  workflowId: string;
+  name: string | null;
+  revisions: { version: number; status: 'draft' | 'published'; step: string | null }[];
+}
+
 @Injectable()
 export class WorkflowRegistryService implements OnModuleInit {
   private readonly logger = new Logger(WorkflowRegistryService.name);
@@ -153,6 +159,52 @@ export class WorkflowRegistryService implements OnModuleInit {
     }
 
     return declaredKeys;
+  }
+
+  /** Every non-retired revision in the active scopes declaring an agreement key, read raw so drafts count, grouped by key then workflow. */
+  async listAgreementReferences(): Promise<ReadonlyMap<string, readonly AgreementReference[]>> {
+    const storedWorkflows = await this.workflowsRepository.findAll(
+      this.dataSource.manager,
+      this.getActiveScopes(),
+    );
+    const references = new Map<string, AgreementReference[]>();
+
+    for (const { workflow, version, status, definition } of storedWorkflows) {
+      if (status === RETIRED_WORKFLOW_STATUS) {
+        continue;
+      }
+
+      const declared = Array.isArray(definition.agreements) ? definition.agreements : [];
+
+      for (const entry of declared) {
+        if (typeof entry?.key !== 'string') {
+          continue;
+        }
+
+        const family = references.get(entry.key) ?? [];
+        let reference = family.find(({ workflowId }) => workflowId === workflow.key);
+
+        if (!reference) {
+          reference = { workflowId: workflow.key, name: workflow.name, revisions: [] };
+          family.push(reference);
+          references.set(entry.key, family);
+        }
+
+        if (!reference.revisions.some((revision) => revision.version === version)) {
+          reference.revisions.push({
+            version,
+            status: status as AgreementReference['revisions'][number]['status'],
+            step: typeof entry.step === 'string' ? entry.step : null,
+          });
+        }
+      }
+    }
+
+    for (const family of references.values()) {
+      family.sort((left, right) => left.workflowId.localeCompare(right.workflowId));
+    }
+
+    return references;
   }
 
   /**

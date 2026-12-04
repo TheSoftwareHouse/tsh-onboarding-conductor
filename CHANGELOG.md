@@ -11,6 +11,11 @@ One product version covers the whole monorepo. Every pull request adds its line 
 
 ### Added
 
+- Admin API and panel — `GET /v1/admin/agreements/:key/workflows` lists the workflows whose non-retired
+  revisions, drafts included, declare an agreement key. The admin panel gains an Agreements page under
+  Build (`agreement:read`): a list of families with Search and Type filters, and a details page per
+  family with Versions and Workflows tabs
+  ([ADR 0060](docs/decisions/0060-agreement-family-routes.md)).
 - Organization ownership — Agreements, workflows and onboardings belong to an organization
   (`organization_id`, a foreign key to better-auth's `auth."organization"` with `ON DELETE RESTRICT`).
   Migration `0004` creates a `Default organisation` when none exists, or adopts the oldest, and
@@ -71,6 +76,10 @@ One product version covers the whole monorepo. Every pull request adds its line 
 
 ### Changed
 
+- **Breaking:** Admin API — `GET /v1/admin/agreements` now lists agreement families (`key`, `type`,
+  `currentVersion`, `versionCount`, `usedByCount`, `lastPublishedAt`; filters `search` and `type`) instead of
+  every published version. Read versions from `GET /v1/admin/agreements/:key/versions`, which answers
+  `404 AGREEMENT_FAMILY_NOT_FOUND` for a key nobody has published; the `key` filter is gone.
 - **Breaking:** Admin API — Publishing a workflow draft that declares an agreement `key` with no
   published version now answers `503 AGREEMENT_NOT_PUBLISHED` with the `key` and stores nothing;
   publish the agreement, then the draft. The admin panel's toast names the key, and the engine logs

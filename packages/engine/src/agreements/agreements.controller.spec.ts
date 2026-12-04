@@ -1,6 +1,7 @@
 import { GUARDS_METADATA } from '@nestjs/common/constants';
 import { BadRequestException, ValidationPipe } from '@nestjs/common';
 import type { ArgumentMetadata } from '@nestjs/common';
+import { PaginationQueryDto } from '../pagination';
 import { ADMIN_ACCESS_UNKNOWN_ACTOR } from '../audit/audit.types';
 import {
   ADMIN_PERMISSION_METADATA,
@@ -9,7 +10,10 @@ import {
 } from '../auth/admin-session.guard';
 import { AgreementsController } from './agreements.controller';
 import type { AgreementsService, PublishedAgreement } from './agreements.service';
-import { ListAgreementsQueryDto } from './dto/list-agreements.query.dto';
+import {
+  AgreementFamilyParamsDto,
+  ListAgreementFamiliesQueryDto,
+} from './dto/list-agreement-families.query.dto';
 import { PublishAgreementRequestDto } from './dto/publish-agreement.request.dto';
 import { AgreementEntity } from './entity/agreement.entity';
 import { AgreementVersionEntity } from './entity/agreement-version.entity';
@@ -33,7 +37,9 @@ const createAgreement = (version: number) =>
 const createServiceStub = (): jest.Mocked<AgreementsService> =>
   ({
     publish: jest.fn(),
-    list: jest.fn(),
+    listFamilies: jest.fn(),
+    listVersions: jest.fn(),
+    listWorkflows: jest.fn(),
     getById: jest.fn(),
     findLatestForKeys: jest.fn(),
     linkPending: jest.fn(),
@@ -51,7 +57,9 @@ const validate = async (dto: object, metatype: ArgumentMetadata['metatype']) =>
 describe('AgreementsController', () => {
   it.each([
     ['publish', 'write'],
-    ['list', 'read'],
+    ['listFamilies', 'read'],
+    ['listVersions', 'read'],
+    ['listWorkflows', 'read'],
   ] as const)('guards %s with the agreement:%s permission', (method, action) => {
     const handler = AgreementsController.prototype[method];
 
@@ -128,33 +136,139 @@ describe('AgreementsController', () => {
     });
   });
 
-  describe('list', () => {
-    it('reports one page of published versions with the shared meta envelope', async () => {
+  describe('listFamilies', () => {
+    it('reports one page of families with the shared meta envelope', async () => {
       const service = createServiceStub();
-      service.list.mockResolvedValue({
-        items: [createAgreement(2), createAgreement(1)],
+      service.listFamilies.mockResolvedValue({
+        items: [
+          {
+            key: KEY,
+            type: 'terms_and_conditions',
+            currentVersion: 2,
+            versionCount: 2,
+            usedByCount: 3,
+            lastPublishedAt: new Date('2026-02-01T00:00:00.000Z'),
+          },
+          {
+            key: 'unpublished',
+            type: 'privacy_notice',
+            currentVersion: null,
+            versionCount: 0,
+            usedByCount: 0,
+            lastPublishedAt: null,
+          },
+        ],
         total: 2,
         page: 1,
         limit: 20,
         totalPages: 1,
       });
       const controller = new AgreementsController(service);
-      const query = Object.assign(new ListAgreementsQueryDto(), { key: KEY });
+      const query = Object.assign(new ListAgreementFamiliesQueryDto(), { search: 'eu' });
 
-      const response = await controller.list(query);
+      const response = await controller.listFamilies(query);
 
-      expect(service.list).toHaveBeenCalledWith(query);
-      expect(response.items.map((item) => item.version)).toEqual([2, 1]);
+      expect(service.listFamilies).toHaveBeenCalledWith(query);
+      expect(response.items[0]).toEqual({
+        key: KEY,
+        type: 'terms_and_conditions',
+        currentVersion: 2,
+        versionCount: 2,
+        usedByCount: 3,
+        lastPublishedAt: '2026-02-01T00:00:00.000Z',
+      });
+      expect(response.items[1].lastPublishedAt).toBeNull();
       expect(response.meta).toEqual({
         pagination: { page: 1, limit: 20, total: 2, totalPages: 1 },
       });
     });
 
-    it('rejects a type filter outside the declared classifications', async () => {
+    it('trims the search term', async () => {
+      const dto = await new ValidationPipe({ whitelist: true, transform: true }).transform(
+        { search: '  terms ' },
+        { type: 'query', metatype: ListAgreementFamiliesQueryDto },
+      );
+
+      expect(dto).toMatchObject({ search: 'terms' });
+    });
+
+    it.each([
+      ['a type outside the declared classifications', { type: 'marketing_consent' }],
+      ['a blank search', { search: '   ' }],
+    ])('rejects %s', async (_case, query) => {
+      await expect(
+        new ValidationPipe({ whitelist: true, transform: true }).transform(query, {
+          type: 'query',
+          metatype: ListAgreementFamiliesQueryDto,
+        }),
+      ).rejects.toThrow(BadRequestException);
+    });
+  });
+
+  describe('listVersions', () => {
+    it('marks the current version and reports the meta envelope', async () => {
+      const service = createServiceStub();
+      service.listVersions.mockResolvedValue({
+        items: [
+          { agreement: createAgreement(2), current: true },
+          { agreement: createAgreement(1), current: false },
+        ],
+        total: 2,
+        page: 1,
+        limit: 20,
+        totalPages: 1,
+      });
+      const controller = new AgreementsController(service);
+      const query = Object.assign(new PaginationQueryDto(), { page: 1, limit: 20 });
+
+      const response = await controller.listVersions({ key: KEY }, query);
+
+      expect(service.listVersions).toHaveBeenCalledWith(KEY, query);
+      expect(response.items.map(({ version, current }) => [version, current])).toEqual([
+        [2, true],
+        [1, false],
+      ]);
+      expect(response.meta.pagination.total).toBe(2);
+    });
+  });
+
+  describe('listWorkflows', () => {
+    it('maps each referencing workflow with its revisions', async () => {
+      const service = createServiceStub();
+      service.listWorkflows.mockResolvedValue({
+        items: [
+          {
+            workflowId: 'kyc',
+            name: 'KYC',
+            revisions: [{ version: 1, status: 'published', step: 'terms' }],
+          },
+        ],
+        total: 1,
+        page: 1,
+        limit: 20,
+        totalPages: 1,
+      });
+      const controller = new AgreementsController(service);
+
+      const response = await controller.listWorkflows({ key: KEY }, new PaginationQueryDto());
+
+      expect(service.listWorkflows).toHaveBeenCalledWith(KEY, expect.any(PaginationQueryDto));
+      expect(response.items).toEqual([
+        {
+          workflowId: 'kyc',
+          name: 'KYC',
+          revisions: [{ version: 1, status: 'published', step: 'terms' }],
+        },
+      ]);
+    });
+  });
+
+  describe('family key parameter', () => {
+    it('rejects a key outside the identifier shape', async () => {
       await expect(
         new ValidationPipe({ whitelist: true, transform: true }).transform(
-          { type: 'marketing_consent' },
-          { type: 'query', metatype: ListAgreementsQueryDto },
+          { key: 'EU B2C' },
+          { type: 'param', metatype: AgreementFamilyParamsDto },
         ),
       ).rejects.toThrow(BadRequestException);
     });

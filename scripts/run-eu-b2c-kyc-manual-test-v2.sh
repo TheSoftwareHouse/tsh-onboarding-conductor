@@ -299,11 +299,11 @@ start_stub() {
 ensure_agreement_published() {
   local key=$1 type=$2 status
 
-  status=$(curl -sS -o "$tmp_agreement" -w '%{http_code}' -G "$API/v1/admin/agreements" \
-    --data-urlencode "key=$key" --data-urlencode 'limit=1')
+  status=$(curl -sS -o "$tmp_agreement" -w '%{http_code}' -G "$API/v1/admin/agreements/$key/versions" \
+    --data-urlencode 'limit=1')
 
   case "$status" in
-    200) ;;
+    200 | 404) ;; # 404: the family has no published version
     401 | 403 | 503)
       info "admin auth is on (HTTP $status) — cannot publish $key; call 1 will tell"
 
@@ -314,7 +314,7 @@ ensure_agreement_published() {
       ;;
   esac
 
-  if [[ "$(jq -r '.meta.pagination.total // 0' "$tmp_agreement")" != 0 ]]; then
+  if [[ "$status" == 200 ]]; then
     ok "$key is published (version $(jq -r '.items[0].version' "$tmp_agreement"))"
 
     return 0

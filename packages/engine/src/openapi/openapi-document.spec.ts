@@ -121,6 +121,8 @@ describe('OpenAPI document', () => {
         'DELETE /v1/admin/workflows/{workflowId}/steps/{stepName}/connector',
         'DELETE /v1/admin/workflows/{workflowId}/versions/{version}',
         'GET /v1/admin/agreements',
+        'GET /v1/admin/agreements/{key}/versions',
+        'GET /v1/admin/agreements/{key}/workflows',
         'GET /v1/admin/audit',
         'GET /v1/admin/connectors',
         'GET /v1/admin/connectors/options',

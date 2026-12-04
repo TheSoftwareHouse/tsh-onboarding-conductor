@@ -49,10 +49,16 @@ export class PublishAgreementResponseDto extends AgreementResponseDto {
   linkedOnboardings!: number;
 }
 
-/** One page of published versions. Mirrors the envelope every other paginated admin list uses. */
-export class ListAgreementsResponseDto {
-  @ApiProperty({ type: () => AgreementResponseDto, isArray: true })
-  items!: AgreementResponseDto[];
+/** One published version of a family, with whether it is the family's current one. */
+export class AgreementVersionResponseDto extends AgreementResponseDto {
+  @ApiProperty({ description: "Whether this is the family's current (highest) version." })
+  current!: boolean;
+}
+
+/** One page of a family's versions. */
+export class ListAgreementVersionsResponseDto {
+  @ApiProperty({ type: () => AgreementVersionResponseDto, isArray: true })
+  items!: AgreementVersionResponseDto[];
 
   @ApiProperty({ type: () => PaginatedMetaResponseDto })
   meta!: PaginatedMetaResponseDto;
@@ -79,4 +85,11 @@ export function toPublishAgreementResponse(
     ...toAgreementResponse(published.agreement),
     linkedOnboardings: published.linkedOnboardings,
   };
+}
+
+export function toAgreementVersionResponse(
+  agreement: AgreementVersionEntity,
+  current: boolean,
+): AgreementVersionResponseDto {
+  return { ...toAgreementResponse(agreement), current };
 }
