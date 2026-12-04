@@ -11,6 +11,10 @@ One product version covers the whole monorepo. Every pull request adds its line 
 
 ### Added
 
+- Documentation — A guide, "Announcing a new customer", shows how an `http-call` step placed after
+  `create-customer` sends the consumer's endpoint the customer ID, the onboarding ID and the
+  external ID (`null` when none was set). An e2e spec checks the sent body against the stored
+  customer.
 - Organization ownership — Agreements, workflows and onboardings belong to an organization
   (`organization_id`, a foreign key to better-auth's `auth."organization"` with `ON DELETE RESTRICT`).
   Migration `0004` creates a `Default organisation` when none exists, or adopts the oldest, and
