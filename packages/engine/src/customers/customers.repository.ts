@@ -1,5 +1,7 @@
+import { isUUID } from 'class-validator';
 import { EntityManager, In, IsNull, Not } from 'typeorm';
-import { TERMINAL_WORKFLOW_STATUSES } from '@tsh/ddl-schema';
+import { TERMINAL_WORKFLOW_STATUSES, type WorkflowStatus } from '@tsh/ddl-schema';
+import { escapeLikeValue } from '../database/escape-like-value';
 import { isUniqueViolation } from '../database/unique-violation';
 import { OnboardingEntity } from '../onboardings/entity/onboarding.entity';
 import { paginateQueryBuilder, resolvePaginationWindow, type PaginatedResult } from '../pagination';
@@ -18,8 +20,15 @@ export type CreateCustomerInput = {
 
 export type ListCustomersFilters = {
   externalId?: string;
+  search?: string;
   page?: number;
   limit?: number;
+};
+
+export type LatestOnboarding = {
+  id: string;
+  status: WorkflowStatus;
+  createdAt: Date;
 };
 
 export class CustomersRepository {
@@ -174,6 +183,48 @@ export class CustomersRepository {
       });
     }
 
+    if (filters.search !== undefined) {
+      const matchesId = isUUID(filters.search);
+
+      queryBuilder.andWhere(
+        `(customer.externalId ILIKE :pattern ESCAPE '\\'${matchesId ? ' OR customer.id = :search' : ''})`,
+        {
+          pattern: `%${escapeLikeValue(filters.search)}%`,
+          ...(matchesId && { search: filters.search }),
+        },
+      );
+    }
+
     return paginateQueryBuilder(queryBuilder, resolvePaginationWindow(filters));
+  }
+
+  /** The newest onboarding of each given customer, whatever its status. */
+  async findLatestOnboardings(
+    manager: EntityManager,
+    organizationId: string,
+    customerIds: string[],
+  ): Promise<Map<string, LatestOnboarding>> {
+    if (customerIds.length === 0) {
+      return new Map();
+    }
+
+    const rows = await manager
+      .getRepository(OnboardingEntity)
+      .createQueryBuilder('onboarding')
+      .select('onboarding.customerId', 'customerId')
+      .addSelect('onboarding.id', 'id')
+      .addSelect('onboarding.status', 'status')
+      .addSelect('onboarding.createdAt', 'createdAt')
+      .distinctOn(['onboarding.customerId'])
+      .where('onboarding.organizationId = :organizationId', { organizationId })
+      .andWhere('onboarding.customerId IN (:...customerIds)', { customerIds })
+      .orderBy('onboarding.customerId')
+      .addOrderBy('onboarding.createdAt', 'DESC')
+      .addOrderBy('onboarding.id', 'DESC')
+      .getRawMany<{ customerId: string } & LatestOnboarding>();
+
+    return new Map(
+      rows.map(({ customerId, ...latest }) => [customerId, latest] as [string, LatestOnboarding]),
+    );
   }
 }

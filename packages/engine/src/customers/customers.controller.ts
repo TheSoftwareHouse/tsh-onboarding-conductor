@@ -10,10 +10,10 @@ import { toPaginatedMeta } from '../pagination';
 import { CustomersService } from './customers.service';
 import { CustomerIdParamsDto } from './dto/customer-id.params.dto';
 import {
-  CustomerResponseDto,
   ListCustomersResponseDto,
-  toCustomerResponse,
-} from './dto/customer.response.dto';
+  toCustomerListItemResponse,
+} from './dto/customer-list-item.response.dto';
+import { CustomerResponseDto, toCustomerResponse } from './dto/customer.response.dto';
 import { ListCustomersQueryDto } from './dto/list-customers.query.dto';
 import { UpdateCustomerRequestDto } from './dto/update-customer.request.dto';
 
@@ -33,8 +33,11 @@ export class CustomersController {
     operationId: 'listCustomers',
     summary: 'List customers',
     description:
-      "One page of the organization's customers, newest first. With `externalId`, the page holds " +
-      'the customer holding that external ID, or nothing.',
+      "One page of the organization's customers, newest first. Each item carries " +
+      '`latestOnboarding`, the newest onboarding of the customer whatever its status, or `null`. ' +
+      'With `externalId`, the page holds the customer holding that external ID, or nothing. With ' +
+      '`search`, it holds the customer whose id is exactly that text and the customers whose ' +
+      'external ID contains it, ignoring case.',
   })
   @ApiOkResponse({ type: ListCustomersResponseDto, description: 'One page of customers.' })
   @ApiErrorResponses(VALIDATION_ERROR)
@@ -42,7 +45,9 @@ export class CustomersController {
     const result = await this.customersService.list(query);
 
     return {
-      items: result.items.map(toCustomerResponse),
+      items: result.items.map(({ customer, latestOnboarding }) =>
+        toCustomerListItemResponse(customer, latestOnboarding),
+      ),
       meta: toPaginatedMeta(result),
     };
   }

@@ -577,6 +577,17 @@ onboardings keep the value they ran with), and writes the `customer.external_id_
 `404 CUSTOMER_NOT_FOUND` for another organization's id exactly as for an unknown one. Decision
 record [0059](decisions/0059-customer-api-external-id.md) has the reasoning.
 
+**Searching the list.** `GET /v1/admin/customers?search=` matches the customer ID exactly, only when
+the text is a UUID (`isUUID`; any other text would make Postgres fail with `invalid input syntax for
+type uuid`), or the external ID partially with `ILIKE '%…%'`, the two joined by OR because an
+external ID can itself look like a UUID. `%`, `_` and `\` in the text are escaped by
+`escapeLikeValue` (`src/database/escape-like-value.ts`, shared with the workflows search) and bound
+as a parameter. There is no trigram index, so the `ILIKE` scans the organization's customers. Each
+item of the page also carries `latestOnboarding`, the newest onboarding by `created_at` whatever its
+status: `CustomersService.list` reads the page, then `findLatestOnboardings` fetches those customers'
+newest onboardings in one `DISTINCT ON (customer_id)` query scoped to the organization, and skips the
+query for an empty page.
+
 ### Two registries instead of a checked-in schema
 
 `ddl-schema` derives the workflow JSON Schema **in memory** from a field-type registry and a text-
@@ -2984,7 +2995,7 @@ values; it renders them into the panel's `/config.js` (§12).
 | POST   | `/v1/onboardings/:id/agreements/:agreementId/accept` — `200`; the end user accepts a link the onboarding already holds, and the only unguarded agreement route                                                                                                                                                                                                                                                                                                                            |
 | POST   | `/v1/admin/agreements` — body `{ key, type }`, publishes the next version of a family; `201`                                                                                                                                                                                                                                                                                                                                                                                              |
 | GET    | `/v1/admin/agreements` — every published version, filters `key`, `type`, paginated                                                                                                                                                                                                                                                                                                                                                                                                        |
-| GET    | `/v1/admin/customers` — filter `externalId` (1 to 255 characters; the page holds that customer or nothing), `page`, `limit`; `{ items, meta }`, newest first                                                                                                                                                                                                                                                                                                                              |
+| GET    | `/v1/admin/customers` — filters `externalId` (1 to 255 characters; the page holds that customer or nothing) and `search` (1 to 255 characters; the customer whose ID equals it when it is a UUID, or any whose external ID contains it, case-insensitively), combined by AND, plus `page`, `limit`; `{ items, meta }`, newest first; each item adds `latestOnboarding` `{ id, status, createdAt }` or `null`                                                                              |
 | GET    | `/v1/admin/customers/:id` — one customer `{ id, externalId, createdAt }`; a non-UUID `id` is `400 VALIDATION_ERROR`                                                                                                                                                                                                                                                                                                                                                                       |
 | PATCH  | `/v1/admin/customers/:id` — body `{ externalId }`, required: a string of 1 to 255 characters sets it, `null` clears it; rewrites unfinished onboardings' copies (see "Customers")                                                                                                                                                                                                                                                                                                         |
 | GET    | `/v1/admin/audit`                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
@@ -3601,13 +3612,13 @@ rendering is the only one, and the drift test compares the parsed documents.
 `packages/admin-panel` — React 19, Vite, TanStack Query, Axios, Zod, nuqs. Sections built from
 `ADMIN_SECTIONS` in `src/app/navigation.tsx`: **Onboardings**, a filterable, read-only list
 served from `GET /v1/onboardings` with a details page per onboarding and an Export CSV download; **Logs**, a
-filterable, read-only view of the audit trail (§8); and **Connectors**, which writes connector
+filterable, read-only view of the audit trail (§8); **Customers**, a searchable, read-only list; and **Connectors**, which writes connector
 settings. **Workflows** also writes, but only drafts (Workflows, below). An **Admin** group adds
 **Organization** for everyone and, for a superadmin only, **Users** and **Organizations**, and an **Account** group holds the signed-in operator's
 two-factor setting (see Authentication, §11).
 
 Each section carries `requires` in `ADMIN_SECTIONS`, a permission or `'superadmin'`: Onboardings
-`onboarding:read`, Logs `audit:read`, Workflows `workflow:read`, Connectors `connector:read`,
+`onboarding:read`, Customers `customer:read`, Logs `audit:read`, Workflows `workflow:read`, Connectors `connector:read`,
 Encryption `encryption:read`, Users and Organizations `'superadmin'`, Organization and Account
 nothing. The sidebar lists only the sections the operator meets and drops a group left empty; the
 router wraps every section and detail route in `PermissionGate fallback="denied"`, so a forbidden
@@ -3618,7 +3629,7 @@ page's Activity section, `connector:write` and `encryption:write` on their pages
 `invitation:create`, `invitation:cancel`, `member:update` and `member:delete` on the Organization
 page. A gated area's queries live inside the gate's children. The sidebar footer shows the operator's
 name (email when there is none) with the role label under it: Super admin, Admin or Manager (`src/lib/role-labels.ts`, also used by the role pickers).
-`agreement:write` gates nothing yet, because the panel has no control that links an agreement, and `customer:read` and `customer:write` gate nothing yet either, because the panel has no customer page.
+`agreement:write` gates nothing yet, because the panel has no control that links an agreement, and `customer:write` gates nothing yet, because the panel cannot change a customer.
 
 Every engine read and write fails with one class, `ApiError` (`src/services/api/api-error.ts`),
 registered as TanStack Query's `defaultError`
@@ -3863,7 +3874,7 @@ the endpoint beside its fetch function in `src/api/audit/audit-events.ts`, and t
 value formatter in `src/lib/audit-metadata.ts`, which the Logs table's `AuditMetadata` renders
 from too. The status
 chip is shared the same way rather than by a second tone map: `OnboardingStatusChip` moved out of
-the list's table row into `app/onboardings/components/`, and the details header renders it at
+the list's table row into `src/components/ui/OnboardingStatusChip/` (the Customers list shares it too), and the details header renders it at
 `size="status"`. The header band has no status line: the breadcrumb, the id and Reload stay on screen,
 and the body shows a block `Loader` ("Loading onboarding…"), a `LoadFailure` page with Retry, or
 an `ErrorState` `notFound` ("Onboarding not found") with a **Back to onboardings** link when the id
@@ -3876,6 +3887,19 @@ A review decision's outcome is a toast (Toasts, below). There is no Collected-da
 tab: `GET /v1/onboardings/{id}` returns the record without its collected data, so the design's PII
 sections have nothing to read from. The page draws no workflow graph; `WorkflowGraph` now lives in
 `src/app/workflows/details/` and renders on the workflow details page (Workflows, below).
+
+The Customers section (`/customers`, group Monitor, after Onboardings, `Person` icon) lists the
+organization's customers from `GET /v1/admin/customers`, 20 to a page, newest first. The columns are
+Customer ID (monospace), External ID ("Not set" when none), Created and Latest onboarding (an
+`OnboardingStatusChip`, or "No onboarding"). One search box, "Customer ID or external ID", applies
+the engine's `search` rule (§2, Customers) and is kept in the URL as `?search=` beside `page`
+through nuqs, and a new search returns to page 1. The page shows the kit's loading, error, empty
+("No customers yet") and no-match states. Rows do not link anywhere: the customer details page
+belongs to Story 2.7. The route lives in `src/app/customers/`, and its client in `src/api/customers/`
+validates each item with Zod, accepting any non-empty latest-onboarding status, as the onboardings client does, so a status the panel does not know yet shows as its raw label.
+`OnboardingStatusChip` is shared by this list and the onboardings route, so it lives in
+`src/components/ui/OnboardingStatusChip/` and the label and tone helpers `describeAdminOnboardingStatus`
+and `describeAdminOnboardingStatusTone` in `src/lib/admin-onboarding-status.ts`.
 
 The Logs section is the panel's existing `/audit` route relabelled **Logs** to match the design —
 the path, the query parameter names and `useAuditEvents`' contract are all unchanged; the React

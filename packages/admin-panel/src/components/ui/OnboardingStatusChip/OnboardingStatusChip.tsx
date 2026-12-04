@@ -4,7 +4,7 @@ import {
   describeAdminOnboardingStatus,
   describeAdminOnboardingStatusTone,
   type AdminOnboardingStatusTone,
-} from '../../types/admin-onboarding';
+} from '@/lib/admin-onboarding-status';
 
 export interface OnboardingStatusChipProps {
   status: string;

@@ -29,6 +29,7 @@ function createSut() {
   const customersRepository = {
     findById: jest.fn(),
     list: jest.fn(),
+    findLatestOnboardings: jest.fn().mockResolvedValue(new Map()),
     lockExternalId: jest.fn(),
     isExternalIdClaimed: jest.fn().mockResolvedValue(false),
     updateExternalId: jest.fn((_m: EntityManager, customer: CustomerEntity, id: string | null) =>
@@ -83,11 +84,57 @@ describe('CustomersService', () => {
       const page = { items: [], total: 0, page: 1, limit: 20, totalPages: 0 };
       customersRepository.list.mockResolvedValue(page);
 
-      await expect(sut.list({ externalId: 'X', page: 1 })).resolves.toBe(page);
+      await expect(sut.list({ externalId: 'X', page: 1 })).resolves.toEqual(page);
       expect(customersRepository.list).toHaveBeenCalledWith(manager, ORGANIZATION_ID, {
         externalId: 'X',
         page: 1,
       });
+    });
+
+    it('pairs each customer with its newest onboarding, or none', async () => {
+      const { sut, customersRepository, manager } = createSut();
+      const withOnboarding = createCustomer('A');
+      const without = { ...createCustomer('B'), id: 'c-2' } as CustomerEntity;
+      const latest = { id: 'o-1', status: 'approved' as const, createdAt: new Date() };
+      customersRepository.list.mockResolvedValue({
+        items: [withOnboarding, without],
+        total: 2,
+        page: 1,
+        limit: 20,
+        totalPages: 1,
+      });
+      customersRepository.findLatestOnboardings.mockResolvedValue(new Map([[CUSTOMER_ID, latest]]));
+
+      const result = await sut.list({});
+
+      expect(customersRepository.findLatestOnboardings).toHaveBeenCalledWith(
+        manager,
+        ORGANIZATION_ID,
+        [CUSTOMER_ID, 'c-2'],
+      );
+      expect(result.items).toEqual([
+        { customer: withOnboarding, latestOnboarding: latest },
+        { customer: without, latestOnboarding: undefined },
+      ]);
+    });
+
+    it('loads onboardings for the page ids only, which is none for an empty page', async () => {
+      const { sut, customersRepository, manager } = createSut();
+      customersRepository.list.mockResolvedValue({
+        items: [],
+        total: 0,
+        page: 1,
+        limit: 20,
+        totalPages: 0,
+      });
+
+      await sut.list({});
+
+      expect(customersRepository.findLatestOnboardings).toHaveBeenCalledWith(
+        manager,
+        ORGANIZATION_ID,
+        [],
+      );
     });
   });
 

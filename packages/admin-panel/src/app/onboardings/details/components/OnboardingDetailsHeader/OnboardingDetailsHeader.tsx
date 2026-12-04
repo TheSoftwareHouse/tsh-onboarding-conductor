@@ -10,7 +10,7 @@ import { TextLink } from '@/components/ui/TextLink/TextLink';
 import { Typography } from '@/components/ui/Typography/Typography';
 import { ADMIN_ROUTES } from '@/constants/routes';
 import { serializeWorkflowVersionSearch } from '@/lib/workflow-search-params';
-import { OnboardingStatusChip } from '../../../components/OnboardingStatusChip/OnboardingStatusChip';
+import { OnboardingStatusChip } from '@/components/ui/OnboardingStatusChip/OnboardingStatusChip';
 import { OnboardingReconcileAction } from './OnboardingReconcileAction/OnboardingReconcileAction';
 import { OnboardingReviewActions } from './OnboardingReviewActions/OnboardingReviewActions';
 

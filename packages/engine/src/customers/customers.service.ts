@@ -5,9 +5,19 @@ import { OrganizationsRepository } from '../organizations/organizations.reposito
 import { CustomerExternalIdTakenException } from '../onboardings/errors/customer-external-id-taken.exception';
 import { CustomerNotFoundException } from '../onboardings/errors/customer-not-found.exception';
 import { type PaginatedResult } from '../pagination';
-import { CustomersRepository, type ListCustomersFilters } from './customers.repository';
+import {
+  CustomersRepository,
+  type LatestOnboarding,
+  type ListCustomersFilters,
+} from './customers.repository';
 import { CustomerEntity } from './entity/customer.entity';
 import { CustomerExternalIdTakenError } from './errors/customer-external-id-taken.error';
+
+/** A customer of a list page, with its newest onboarding when it has one. */
+export type CustomerListItem = {
+  customer: CustomerEntity;
+  latestOnboarding: LatestOnboarding | undefined;
+};
 
 /** Reading customers and changing their external ID, in the default organization. */
 @Injectable()
@@ -32,11 +42,23 @@ export class CustomersService {
     return customer;
   }
 
-  async list(filters: ListCustomersFilters): Promise<PaginatedResult<CustomerEntity>> {
+  async list(filters: ListCustomersFilters): Promise<PaginatedResult<CustomerListItem>> {
     const manager = this.dataSource.manager;
     const organizationId = await this.organizationsRepository.getDefaultId(manager);
+    const page = await this.customersRepository.list(manager, organizationId, filters);
+    const latestOnboardings = await this.customersRepository.findLatestOnboardings(
+      manager,
+      organizationId,
+      page.items.map((customer) => customer.id),
+    );
 
-    return this.customersRepository.list(manager, organizationId, filters);
+    return {
+      ...page,
+      items: page.items.map((customer) => ({
+        customer,
+        latestOnboarding: latestOnboardings.get(customer.id),
+      })),
+    };
   }
 
   /**

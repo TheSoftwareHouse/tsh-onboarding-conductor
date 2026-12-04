@@ -209,7 +209,7 @@ describe('admin customer API (e2e)', () => {
 
   it('returns a customer created with an external ID by id and by that value (a)', async () => {
     const value = externalId('read');
-    const { customer } = await createCustomer(value);
+    const { customer, onboardingId } = await createCustomer(value);
 
     const byId = await asAdmin('get', `/v1/admin/customers/${customer.id}`).expect(200);
 
@@ -224,7 +224,9 @@ describe('admin customer API (e2e)', () => {
       `/v1/admin/customers?externalId=${encodeURIComponent(value)}`,
     ).expect(200);
 
-    expect(byValue.body.items).toEqual([byId.body]);
+    expect(byValue.body.items).toEqual([
+      { ...byId.body, latestOnboarding: expect.objectContaining({ id: onboardingId }) },
+    ]);
   });
 
   it('changes the ID on the customer and its open onboarding, not on a finished one (b)', async () => {
@@ -384,5 +386,96 @@ describe('admin customer API (e2e)', () => {
     await patch(customer.id, { externalId: newValue }).expect(200);
 
     expect(await changeAuditRows(customer.id)).toHaveLength(1);
+  });
+
+  const list = (search: string, operator: Operator = admin) =>
+    asAdmin('get', `/v1/admin/customers?search=${encodeURIComponent(search)}`, operator);
+
+  const seedCustomer = async (organizationId: string, value: string | null): Promise<string> => {
+    const id = randomUUID();
+
+    await query('INSERT INTO customers (id, organization_id, external_id) VALUES ($1, $2, $3)', [
+      id,
+      organizationId,
+      value,
+    ]);
+    createdCustomerIds.add(id);
+
+    return id;
+  };
+
+  it('reports the newest onboarding of each customer, or null without one (h)', async () => {
+    const { customer, onboardingId: firstId } = await createCustomer(externalId('latest'));
+    const newerId = await startOnboarding({
+      workflowId: REQUIRES_WORKFLOW_ID,
+      customerId: customer.id,
+    });
+    const withoutOnboardingId = await seedCustomer(
+      customer.organization_id,
+      externalId('latest-none'),
+    );
+
+    const response = await list(externalId('latest')).expect(200);
+    const items = response.body.items as { id: string; latestOnboarding: unknown }[];
+
+    expect(items).toHaveLength(2);
+    expect(items.map((item) => item.id).sort()).toEqual([customer.id, withoutOnboardingId].sort());
+    expect(items.find((item) => item.id === customer.id)?.latestOnboarding).toEqual({
+      id: newerId,
+      status: (await readOnboarding(newerId)).status,
+      createdAt: expect.any(String),
+    });
+    expect((await readOnboarding(newerId)).status).toBe('awaiting_user');
+    expect((await readOnboarding(firstId)).status).not.toBe('awaiting_user');
+    expect(items.find((item) => item.id === withoutOnboardingId)?.latestOnboarding).toBeNull();
+  });
+
+  it('searches the external ID by fragment, the id, and treats % literally (i)', async () => {
+    const value = externalId('Search-Middle-Fragment');
+    const { customer } = await createCustomer(value);
+    const percentId = await seedCustomer(customer.organization_id, externalId('100%-literal'));
+    // Would match `<runTag>-100%` if the `%` were read as a wildcard.
+    const noPercentId = await seedCustomer(customer.organization_id, externalId('100-no-percent'));
+
+    // Every search carries this run's tag, so rows a crashed run left on the shared volume never match.
+    const byFragment = await list(`${runTag}-search-middle-FRAGMENT`).expect(200);
+
+    expect(byFragment.body.items.map((item: { id: string }) => item.id)).toEqual([customer.id]);
+
+    const byId = await list(customer.id).expect(200);
+
+    expect(byId.body.items.map((item: { id: string }) => item.id)).toEqual([customer.id]);
+
+    const byPercent = await list(`${runTag}-100%`).expect(200);
+
+    expect(byPercent.body.items.map((item: { id: string }) => item.id)).toEqual([percentId]);
+    expect(byPercent.body.items.map((item: { id: string }) => item.id)).not.toContain(noPercentId);
+
+    const nonUuid = await list('not-a-uuid-at-all').expect(200);
+
+    expect(nonUuid.body.items).toEqual([]);
+  });
+
+  it("keeps another organization's customer out of search and lets a manager read (j)", async () => {
+    const foreignValue = externalId('foreign-search');
+
+    await query(
+      `INSERT INTO auth."organization" ("id", "name", "slug", "createdAt") VALUES ($1, $2, $3, now())
+       ON CONFLICT ("id") DO NOTHING`,
+      [foreignOrganizationId, `E2E ${runTag}`, foreignOrganizationId],
+    );
+
+    const foreignId = await seedCustomer(foreignOrganizationId, foreignValue);
+
+    const byFragment = await list('foreign-search').expect(200);
+
+    expect(byFragment.body.items).toEqual([]);
+
+    const byId = await list(foreignId).expect(200);
+
+    expect(byId.body.items).toEqual([]);
+
+    await list('foreign-search', manager).expect(200);
+    await http().get('/v1/admin/customers?search=foreign-search').expect(401);
   });
 });

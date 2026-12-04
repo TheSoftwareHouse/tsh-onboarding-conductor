@@ -11,6 +11,8 @@ One product version covers the whole monorepo. Every pull request adds its line 
 
 ### Added
 
+- Admin panel — A **Customers** page under Monitor, for operators with `customer:read`, lists the organization's customers 20 to a page, newest first: customer ID, external ID, creation date and the status of the latest onboarding. One search box finds a customer by its ID or part of its external ID, and the search stays in the URL. Rows do not open a detail page yet.
+- Admin API — `GET /v1/admin/customers` accepts `search`, which matches the customer ID exactly (when it is a UUID) or the external ID partially, case-insensitively, and each item reports `latestOnboarding` (`{ id, status, createdAt }`, or `null` for a customer without an onboarding).
 - Admin API — `GET /v1/admin/customers` (filter `externalId`, paginated as `{ items, meta }`), `GET /v1/admin/customers/:id` and `PATCH /v1/admin/customers/:id` read a customer and set, change or clear its external ID. A change rewrites the copy on the customer's unfinished onboardings, writes `customer.external_id_changed` to the audit log, and answers `409 CUSTOMER_EXTERNAL_ID_TAKEN` when a customer, or an unfinished onboarding without a customer, already holds the value, the rule starting an onboarding applies. Another organization's customer is `404 CUSTOMER_NOT_FOUND`.
 - Admin API — A `customer` permission (`read`, `write`) gates those routes; `admin` and `manager` hold both, and `GET /v1/admin/session` lists them.
 - Organization ownership — Agreements, workflows and onboardings belong to an organization

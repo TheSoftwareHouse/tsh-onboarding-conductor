@@ -10,6 +10,7 @@ import {
   Group,
   Lock,
   ManageAccounts,
+  Person,
   ReceiptLong,
   VpnKey,
   type IconComponent,
@@ -17,6 +18,7 @@ import {
 import { AccountPage } from './account/AccountPage';
 import { AuditPage } from './audit/AuditPage';
 import { ConnectorsPage } from './connectors/ConnectorsPage';
+import { CustomersPage } from './customers/CustomersPage';
 import { EncryptionPage } from './encryption/EncryptionPage';
 import { OrganizationsPage } from './platform/organizations/OrganizationsPage';
 import { UsersPage } from './platform/users/UsersPage';
@@ -53,6 +55,14 @@ export const ADMIN_SECTIONS: readonly AdminSection[] = [
     icon: AssignmentTurnedIn,
     Component: OnboardingsPage,
     requires: 'onboarding:read',
+  },
+  {
+    path: ADMIN_ROUTES.customers.root,
+    label: 'Customers',
+    group: 'Monitor',
+    icon: Person,
+    Component: CustomersPage,
+    requires: 'customer:read',
   },
   {
     path: ADMIN_ROUTES.audit.root,

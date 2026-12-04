@@ -5,7 +5,7 @@ import { cn } from '@/lib/cn';
 import { formatDateTime } from '@/lib/format-date-time';
 import { tv } from '@/lib/tv';
 import type { OnboardingTransition } from '@/api/onboardings/onboarding-transitions';
-import { describeAdminOnboardingStatus } from '../../../types/admin-onboarding';
+import { describeAdminOnboardingStatus } from '@/lib/admin-onboarding-status';
 
 export interface OnboardingPathStripProps {
   transitions: OnboardingTransition[];

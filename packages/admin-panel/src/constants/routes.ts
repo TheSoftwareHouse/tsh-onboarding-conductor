@@ -31,6 +31,9 @@ export const ADMIN_ROUTES = {
     /** The placeholder details page a list row's id and arrow cells link to. */
     details: (workflowId: string): string => `${WORKFLOWS_ROOT}/${encodeURIComponent(workflowId)}`,
   },
+  customers: {
+    root: '/customers',
+  },
   audit: {
     root: '/audit',
   },

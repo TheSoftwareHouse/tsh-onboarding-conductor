@@ -322,5 +322,82 @@ describe('CustomersRepository', () => {
         externalId: 'crm-1',
       });
     });
+
+    it('matches the external id partially and adds no id comparison for a non-UUID search', async () => {
+      const { sut, manager, queryBuilder } = createListHarness();
+
+      await sut.list(manager, 'org-1', { search: '50%_a\\b' });
+
+      expect(queryBuilder.andWhere).toHaveBeenCalledWith(
+        "(customer.externalId ILIKE :pattern ESCAPE '\\')",
+        { pattern: '%50\\%\\_a\\\\b%' },
+      );
+    });
+
+    it('adds the id branch when the search is a UUID', async () => {
+      const { sut, manager, queryBuilder } = createListHarness();
+      const id = '0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b';
+
+      await sut.list(manager, 'org-1', { search: id });
+
+      expect(queryBuilder.andWhere).toHaveBeenCalledWith(
+        "(customer.externalId ILIKE :pattern ESCAPE '\\' OR customer.id = :search)",
+        { pattern: `%${id}%`, search: id },
+      );
+    });
+
+    it('combines the search with the external id filter', async () => {
+      const { sut, manager, queryBuilder } = createListHarness();
+
+      await sut.list(manager, 'org-1', { externalId: 'crm-1', search: 'crm' });
+
+      expect(queryBuilder.andWhere).toHaveBeenCalledTimes(2);
+    });
+  });
+
+  describe('findLatestOnboardings', () => {
+    it('makes no query for an empty list', async () => {
+      const { sut, manager, getRepository } = createHarness();
+
+      const result = await sut.findLatestOnboardings(manager, 'org-1', []);
+
+      expect(result.size).toBe(0);
+      expect(getRepository).not.toHaveBeenCalled();
+    });
+
+    it('scopes to the organization and keys the newest onboarding by customer', async () => {
+      const createdAt = new Date('2026-01-01T00:00:00Z');
+      const queryBuilder = {
+        select: jest.fn().mockReturnThis(),
+        addSelect: jest.fn().mockReturnThis(),
+        distinctOn: jest.fn().mockReturnThis(),
+        where: jest.fn().mockReturnThis(),
+        andWhere: jest.fn().mockReturnThis(),
+        orderBy: jest.fn().mockReturnThis(),
+        addOrderBy: jest.fn().mockReturnThis(),
+        getRawMany: jest
+          .fn()
+          .mockResolvedValue([{ customerId: 'c-1', id: 'o-1', status: 'approved', createdAt }]),
+      };
+      const getRepository = jest
+        .fn()
+        .mockReturnValue({ createQueryBuilder: jest.fn().mockReturnValue(queryBuilder) });
+      const manager = { getRepository } as unknown as EntityManager;
+      const { sut } = createHarness();
+
+      const result = await sut.findLatestOnboardings(manager, 'org-1', ['c-1', 'c-2']);
+
+      expect(getRepository).toHaveBeenCalledWith(OnboardingEntity);
+      expect(queryBuilder.where).toHaveBeenCalledWith(
+        'onboarding.organizationId = :organizationId',
+        { organizationId: 'org-1' },
+      );
+      expect(queryBuilder.andWhere).toHaveBeenCalledWith(
+        'onboarding.customerId IN (:...customerIds)',
+        { customerIds: ['c-1', 'c-2'] },
+      );
+      expect(result.get('c-1')).toEqual({ id: 'o-1', status: 'approved', createdAt });
+      expect(result.has('c-2')).toBe(false);
+    });
   });
 });

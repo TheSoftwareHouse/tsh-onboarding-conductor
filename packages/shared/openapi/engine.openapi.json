@@ -7139,7 +7139,7 @@
     },
     "/v1/admin/customers": {
       "get": {
-        "description": "One page of the organization's customers, newest first. With `externalId`, the page holds the customer holding that external ID, or nothing.",
+        "description": "One page of the organization's customers, newest first. Each item carries `latestOnboarding`, the newest onboarding of the customer whatever its status, or `null`. With `externalId`, the page holds the customer holding that external ID, or nothing. With `search`, it holds the customer whose id is exactly that text and the customers whose external ID contains it, ignoring case.",
         "operationId": "listCustomers",
         "parameters": [
           {
@@ -7174,6 +7174,18 @@
               "minLength": 1,
               "maxLength": 255,
               "example": "crm-4711",
+              "type": "string"
+            }
+          },
+          {
+            "name": "search",
+            "required": false,
+            "in": "query",
+            "description": "Matches the customer whose id is exactly this text (when it is a UUID), or customers whose external ID contains it, ignoring case. Combines with `externalId` by AND.",
+            "schema": {
+              "minLength": 1,
+              "maxLength": 255,
+              "example": "crm-47",
               "type": "string"
             }
           }
@@ -10371,6 +10383,97 @@
           "onboarding"
         ]
       },
+      "CustomerLatestOnboardingResponseDto": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The onboarding's id."
+          },
+          "status": {
+            "description": "Where an onboarding stands. `awaiting_user` and `awaiting_manual_review` are live; `approved`, `rejected` and `invalid` are terminal.",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/WorkflowStatus"
+              }
+            ]
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When the onboarding started."
+          }
+        },
+        "required": [
+          "id",
+          "status",
+          "createdAt"
+        ]
+      },
+      "CustomerListItemResponseDto": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The customer's own id."
+          },
+          "externalId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 255,
+            "description": "The consumer's own identifier for this customer, unique within the organization. `null` when the customer has none.",
+            "example": "crm-4711"
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "latestOnboarding": {
+            "description": "The customer's newest onboarding. `null` when the customer has none.",
+            "oneOf": [
+              {
+                "type": "object",
+                "allOf": [
+                  {
+                    "$ref": "#/components/schemas/CustomerLatestOnboardingResponseDto"
+                  }
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "externalId",
+          "createdAt",
+          "latestOnboarding"
+        ]
+      },
+      "ListCustomersResponseDto": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CustomerListItemResponseDto"
+            }
+          },
+          "meta": {
+            "$ref": "#/components/schemas/PaginatedMetaResponseDto"
+          }
+        },
+        "required": [
+          "items",
+          "meta"
+        ]
+      },
       "CustomerResponseDto": {
         "type": "object",
         "properties": {
@@ -10397,24 +10500,6 @@
           "id",
           "externalId",
           "createdAt"
-        ]
-      },
-      "ListCustomersResponseDto": {
-        "type": "object",
-        "properties": {
-          "items": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/CustomerResponseDto"
-            }
-          },
-          "meta": {
-            "$ref": "#/components/schemas/PaginatedMetaResponseDto"
-          }
-        },
-        "required": [
-          "items",
-          "meta"
         ]
       },
       "UpdateCustomerRequestDto": {
