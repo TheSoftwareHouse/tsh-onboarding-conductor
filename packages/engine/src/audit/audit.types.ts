@@ -190,6 +190,11 @@ export const AGREEMENT_AUDIT_ACTIONS = [
 
 export type AgreementAuditAction = (typeof AGREEMENT_AUDIT_ACTIONS)[number];
 
+/** An operator setting, changing or clearing a customer's external ID through the admin API (ADR 0059). */
+export const CUSTOMER_AUDIT_ACTIONS = ['customer.external_id_changed'] as const;
+
+export type CustomerAuditAction = (typeof CUSTOMER_AUDIT_ACTIONS)[number];
+
 /** An operator creating, replacing, deleting or publishing a workflow draft through the admin API (ADR 0034). */
 export const WORKFLOW_DRAFT_AUDIT_ACTIONS = [
   'workflow_draft.created',
@@ -288,6 +293,7 @@ export type AuditAction =
   | ConnectorOutcomeAuditAction
   | ApiFailureAuditAction
   | AgreementAuditAction
+  | CustomerAuditAction
   | WorkflowDraftAuditAction
   | PendingConnectorAuditAction
   | EncryptionAuditAction
@@ -384,6 +390,9 @@ export const AUDIT_ACTION_ENTRY_TYPES: Record<AuditAction, AuditEntryType> = {
   'agreement.version_published': 'success',
   'agreement.linked': 'success',
   'agreement.accepted': 'success',
+
+  // Customers: an external ID change went through.
+  'customer.external_id_changed': 'success',
 
   // Workflow drafts: each write went through.
   'workflow_draft.created': 'success',
@@ -799,6 +808,26 @@ export type AgreementAuditInput =
       resourceId: string;
       metadata: AgreementAcceptedAuditMetadata;
     };
+
+/** The customer whose external ID changed is the resource the row is filed against. */
+export const CUSTOMER_AUDIT_RESOURCE_TYPE = 'customer';
+
+/** Identifiers and counts only: both IDs are the consumer's own, never a secret. */
+export type CustomerExternalIdChangedAuditMetadata = {
+  previousExternalId: string | null;
+  externalId: string | null;
+  /** How many unfinished onboardings had their copy of the ID rewritten. */
+  onboardingsUpdated: number;
+};
+
+export type CustomerAuditInput = {
+  action: CustomerAuditAction;
+  /** The operator who made the change, or the unknown-actor constant. */
+  actorId: string;
+  /** The customer's id. */
+  resourceId: string;
+  metadata: CustomerExternalIdChangedAuditMetadata;
+};
 
 /** The draft's `workflow_versions` row is the resource every draft row is filed against. */
 export const WORKFLOW_VERSION_AUDIT_RESOURCE_TYPE = 'workflow_version';

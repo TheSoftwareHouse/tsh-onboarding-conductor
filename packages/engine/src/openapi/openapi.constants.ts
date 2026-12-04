@@ -71,6 +71,13 @@ export const API_TAGS = {
       'links it as pending to every onboarding now behind, and list what has been published. ' +
       'Requires an operator session.',
   },
+  adminCustomers: {
+    name: 'Admin: customers',
+    description:
+      "The organization's customers: read one, find one by its external ID, and set, change or " +
+      "clear that ID. Changing it also rewrites the copy on the customer's unfinished " +
+      'onboardings. Requires an operator session.',
+  },
   adminWorkflows: {
     name: 'Admin: workflows',
     description:

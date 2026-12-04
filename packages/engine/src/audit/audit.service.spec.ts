@@ -2155,6 +2155,102 @@ describe('AuditService', () => {
     });
   });
 
+  describe('customer facts', () => {
+    const CUSTOMER_ID = '01912345-6789-7abc-8def-0123456789d1';
+
+    function createSut() {
+      const repository = {
+        insert: jest.fn(),
+        findByFilters: jest.fn(),
+      } as unknown as jest.Mocked<Pick<AuditRepository, 'insert' | 'findByFilters'>>;
+
+      return {
+        repository,
+        manager: createManager(),
+        sut: new AuditService(repository as unknown as AuditRepository),
+      };
+    }
+
+    it('files an external ID change against the customer, naming the operator, on the caller manager', async () => {
+      const { sut, repository, manager } = createSut();
+
+      await sut.logCustomer(manager, {
+        action: 'customer.external_id_changed',
+        actorId: 'operator-oid',
+        resourceId: CUSTOMER_ID,
+        metadata: { previousExternalId: 'OLD', externalId: null, onboardingsUpdated: 2 },
+      });
+
+      expect(repository.insert).toHaveBeenCalledWith(manager, {
+        actorType: 'operator',
+        actorId: 'operator-oid',
+        action: 'customer.external_id_changed',
+        entryType: 'success',
+        resourceType: 'customer',
+        resourceId: CUSTOMER_ID,
+        metadata: { previousExternalId: 'OLD', externalId: null, onboardingsUpdated: 2 },
+        before: null,
+        after: null,
+        hashPrev: null,
+        hashSelf: null,
+      });
+    });
+
+    it('names an actor rather than storing a blank one', async () => {
+      const { sut, repository, manager } = createSut();
+
+      await sut.logCustomer(manager, {
+        action: 'customer.external_id_changed',
+        actorId: '',
+        resourceId: CUSTOMER_ID,
+        metadata: { previousExternalId: null, externalId: 'NEW', onboardingsUpdated: 0 },
+      });
+
+      expect(repository.insert).toHaveBeenCalledWith(
+        manager,
+        expect.objectContaining({ actorId: 'unknown' }),
+      );
+    });
+
+    it('drops metadata keys outside the allowlist', async () => {
+      const { sut, repository, manager } = createSut();
+
+      await sut.logCustomer(manager, {
+        action: 'customer.external_id_changed',
+        actorId: 'operator-oid',
+        resourceId: CUSTOMER_ID,
+        metadata: {
+          previousExternalId: null,
+          externalId: 'NEW',
+          onboardingsUpdated: 1,
+          secret: 'x',
+        } as never,
+      });
+
+      expect(repository.insert).toHaveBeenCalledWith(
+        manager,
+        expect.objectContaining({
+          metadata: { previousExternalId: null, externalId: 'NEW', onboardingsUpdated: 1 },
+        }),
+      );
+    });
+
+    it('rejects an action outside the customer allowlist', async () => {
+      const { sut, repository, manager } = createSut();
+
+      await expect(
+        sut.logCustomer(manager, {
+          action: 'customer.invented',
+          actorId: 'operator-oid',
+          resourceId: CUSTOMER_ID,
+          metadata: { previousExternalId: null, externalId: null, onboardingsUpdated: 0 },
+        } as never),
+      ).rejects.toThrow(/Unsupported customer audit action/);
+
+      expect(repository.insert).not.toHaveBeenCalled();
+    });
+  });
+
   describe('agreement facts', () => {
     const AGREEMENT_ID = '01912345-6789-7abc-8def-0123456789b1';
     const ONBOARDING_ID = '01912345-6789-7abc-8def-0123456789b2';
