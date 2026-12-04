@@ -69,10 +69,16 @@ afterEach(() => {
 });
 
 describe('AppSidebar', () => {
-  it('lists only Onboardings, Workflows, Organization and Account for a member', () => {
+  it('lists only Onboardings, Workflows, Agreements, Organization and Account for a member', () => {
     const nav = renderSidebar('user', { permissions: MEMBER_PERMISSIONS });
 
-    expect(listedLinks(nav)).toEqual(['Onboardings', 'Workflows', 'Organization', 'Account']);
+    expect(listedLinks(nav)).toEqual([
+      'Onboardings',
+      'Workflows',
+      'Agreements',
+      'Organization',
+      'Account',
+    ]);
   });
 
   it('lists every section except Users and Organizations for an admin', () => {
@@ -85,6 +91,7 @@ describe('AppSidebar', () => {
       'Onboardings',
       'Logs',
       'Workflows',
+      'Agreements',
       'Connectors',
       'Encryption',
       'Organization',
@@ -99,6 +106,7 @@ describe('AppSidebar', () => {
       'Onboardings',
       'Logs',
       'Workflows',
+      'Agreements',
       'Connectors',
       'Encryption',
       'Organization',

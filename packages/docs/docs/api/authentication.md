@@ -90,21 +90,21 @@ Authorization is by organization. An operator belongs to organizations as an `ad
 | Organization `manager` | `onboarding:read`, `onboarding:review`, `onboarding:export`, `workflow:read`, `workflow:write`, `workflow:publish`, `agreement:read` and `agreement:write`; no `connector`, `encryption` or `audit` permission |
 | Platform `superadmin`  | Every permission below, in any organization or none; an `admin` member of every organization                                                                                                                   |
 
-| Permission          | Routes                                                                          |
-| ------------------- | ------------------------------------------------------------------------------- |
-| `onboarding:read`   | The onboarding list, one onboarding, its transitions and its agreements         |
-| `onboarding:export` | `GET /v1/onboardings/export`                                                    |
-| `onboarding:review` | The manual review decision and the pending-connector reconcile                  |
-| `workflow:read`     | Workflow and step-type reads, and `POST /v1/admin/workflows/compile`            |
-| `workflow:write`    | Creating, editing, deleting and forking drafts, and choosing a step's connector |
-| `workflow:publish`  | `POST /v1/admin/workflows/{workflowId}/versions/{version}/publish`              |
-| `connector:read`    | The connector settings reads                                                    |
-| `connector:write`   | Writing and clearing a connector's settings                                     |
-| `encryption:read`   | `GET /v1/admin/encryption`                                                      |
-| `encryption:write`  | Turning encryption on or off, rotating keys, creating keys and re-encrypting    |
-| `audit:read`        | `GET /v1/admin/audit`                                                           |
-| `agreement:read`    | `GET /v1/admin/agreements`                                                      |
-| `agreement:write`   | Publishing an agreement version, and linking one to an onboarding               |
+| Permission          | Routes                                                                                |
+| ------------------- | ------------------------------------------------------------------------------------- |
+| `onboarding:read`   | The onboarding list, one onboarding, its transitions and its agreements               |
+| `onboarding:export` | `GET /v1/onboardings/export`                                                          |
+| `onboarding:review` | The manual review decision and the pending-connector reconcile                        |
+| `workflow:read`     | Workflow and step-type reads, and `POST /v1/admin/workflows/compile`                  |
+| `workflow:write`    | Creating, editing, deleting and forking drafts, and choosing a step's connector       |
+| `workflow:publish`  | `POST /v1/admin/workflows/{workflowId}/versions/{version}/publish`                    |
+| `connector:read`    | The connector settings reads                                                          |
+| `connector:write`   | Writing and clearing a connector's settings                                           |
+| `encryption:read`   | `GET /v1/admin/encryption`                                                            |
+| `encryption:write`  | Turning encryption on or off, rotating keys, creating keys and re-encrypting          |
+| `audit:read`        | `GET /v1/admin/audit`                                                                 |
+| `agreement:read`    | `GET /v1/admin/agreements`, `GET /v1/admin/agreements/:key/versions` and `/workflows` |
+| `agreement:write`   | Publishing an agreement version, and linking one to an onboarding                     |
 
 ### Refusals
 

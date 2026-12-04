@@ -2971,7 +2971,9 @@ values; it renders them into the panel's `/config.js` (§12).
 | POST   | `/v1/onboardings/:id/agreements` — body `{ agreementId }`, links one published version; `200`, not `201`, because it is idempotent                                                                                                                                                                                                                                                                                                                                                        |
 | POST   | `/v1/onboardings/:id/agreements/:agreementId/accept` — `200`; the end user accepts a link the onboarding already holds, and the only unguarded agreement route                                                                                                                                                                                                                                                                                                                            |
 | POST   | `/v1/admin/agreements` — body `{ key, type }`, publishes the next version of a family; `201`                                                                                                                                                                                                                                                                                                                                                                                              |
-| GET    | `/v1/admin/agreements` — every published version, filters `key`, `type`, paginated                                                                                                                                                                                                                                                                                                                                                                                                        |
+| GET    | `/v1/admin/agreements` — one page of agreement families ordered by `key`, filters `search` (case-insensitive substring of the key), `type`; breaking: it used to list every published version                                                                                                                                                                                                                                                                                             |
+| GET    | `/v1/admin/agreements/:key/versions` — the family's published versions, newest first, paginated; `404 AGREEMENT_FAMILY_NOT_FOUND` for a key nobody has published                                                                                                                                                                                                                                                                                                                          |
+| GET    | `/v1/admin/agreements/:key/workflows` — the workflows with a non-retired revision (drafts included) that declares the key, ordered by `workflowId`, paginated; `404 AGREEMENT_FAMILY_NOT_FOUND`                                                                                                                                                                                                                                                                                           |
 | GET    | `/v1/admin/audit`                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
 | GET    | `/v1/admin/workflows` — every family the active scopes contain; filters `search`, `scope`, `hasDraft`, paginated, ordered by `key`                                                                                                                                                                                                                                                                                                                                                        |
 | GET    | `/v1/admin/workflows/:workflowId` — the highest `published` version's definition with each step's `source`, `fields` and `connectors` (identity and field mapping, never `config`) and the root `webhook`; takes no `version` parameter                                                                                                                                                                                                                                                   |
@@ -3008,8 +3010,12 @@ an unknown field is exactly the error the step validator, or the DDL, must repor
 
 The agreement responses, as the DTOs write them:
 `POST /v1/admin/agreements` returns `{ id, key, type, version, publishedAt, linkedOnboardings }`,
-and `GET /v1/admin/agreements` returns the same object without `linkedOnboardings`, in the standard
-`{ items, meta }` envelope. `GET /v1/onboardings/:id/agreements` returns
+`GET /v1/admin/agreements` returns `{ items: [{ key, type, currentVersion, versionCount, usedByCount, lastPublishedAt }], meta }`,
+one item per family, where `usedByCount` is the number of workflows with a non-retired revision that declares the key, drafts included
+([0060](decisions/0060-agreement-family-routes.md)). `GET /v1/admin/agreements/:key/versions` returns the publish object without
+`linkedOnboardings` plus `current`, true on the highest version, in the same envelope. `GET /v1/admin/agreements/:key/workflows`
+returns `{ items: [{ workflowId, name, revisions: [{ version, status, step }] }], meta }`, revisions oldest first, `status` `draft` or
+`published`, `step` `null` when the declaration names none. `GET /v1/onboardings/:id/agreements` returns
 `{ onboardingId, items: [{ key, type, latestAgreementId, latestVersion, acceptedVersion, acceptedAt, status }] }`
 ordered by `key` — an onboarding holding no links reads as `items: []`, not a 404.
 `POST /v1/onboardings/:id/agreements` returns `{ onboardingId, agreementId, key, version, created }`,
@@ -3270,7 +3276,7 @@ state it:
 | `encryption:read`   | `GET /v1/admin/encryption`                                                                                                                                                             |
 | `encryption:write`  | `PATCH /v1/admin/encryption`, `PATCH …/rotation`, `POST …/keys`, `POST …/reencryption`                                                                                                 |
 | `audit:read`        | `GET /v1/admin/audit`                                                                                                                                                                  |
-| `agreement:read`    | `GET /v1/admin/agreements`                                                                                                                                                             |
+| `agreement:read`    | `GET /v1/admin/agreements`, `GET /v1/admin/agreements/:key/versions` and `/workflows`                                                                                                  |
 | `agreement:write`   | `POST /v1/admin/agreements`, `POST /v1/onboardings/:id/agreements`                                                                                                                     |
 
 That is 35 `@AdminRoute(` call sites. The agreement routes follow the same split:
@@ -3584,12 +3590,13 @@ rendering is the only one, and the drift test compares the parsed documents.
 `ADMIN_SECTIONS` in `src/app/navigation.tsx`: **Onboardings**, a filterable, read-only list
 served from `GET /v1/onboardings` with a details page per onboarding and an Export CSV download; **Logs**, a
 filterable, read-only view of the audit trail (§8); and **Connectors**, which writes connector
-settings. **Workflows** also writes, but only drafts (Workflows, below). An **Admin** group adds
+settings. **Workflows** also writes, but only drafts (Workflows, below); **Agreements** is a read-only
+list of agreement families with a details page per family. An **Admin** group adds
 **Organization** for everyone and, for a superadmin only, **Users** and **Organizations**, and an **Account** group holds the signed-in operator's
 two-factor setting (see Authentication, §11).
 
 Each section carries `requires` in `ADMIN_SECTIONS`, a permission or `'superadmin'`: Onboardings
-`onboarding:read`, Logs `audit:read`, Workflows `workflow:read`, Connectors `connector:read`,
+`onboarding:read`, Logs `audit:read`, Workflows `workflow:read`, Agreements `agreement:read`, Connectors `connector:read`,
 Encryption `encryption:read`, Users and Organizations `'superadmin'`, Organization and Account
 nothing. The sidebar lists only the sections the operator meets and drops a group left empty; the
 router wraps every section and detail route in `PermissionGate fallback="denied"`, so a forbidden
@@ -3600,7 +3607,7 @@ page's Activity section, `connector:write` and `encryption:write` on their pages
 `invitation:create`, `invitation:cancel`, `member:update` and `member:delete` on the Organization
 page. A gated area's queries live inside the gate's children. The sidebar footer shows the operator's
 name (email when there is none) with the role label under it: Super admin, Admin or Manager (`src/lib/role-labels.ts`, also used by the role pickers).
-`agreement:write` gates nothing yet, because the panel has no control that links an agreement.
+`agreement:write` gates nothing yet, because the panel has no control that publishes or links an agreement.
 
 Every engine read and write fails with one class, `ApiError` (`src/services/api/api-error.ts`),
 registered as TanStack Query's `defaultError`
@@ -4380,6 +4387,17 @@ delete remove the version only once the editor unmounts (`useRemoveVersionOnUnmo
 the editor per version): `navigate()` commits after the mutation's own re-render, and removing
 earlier lets the still-mounted editor's document observer rebuild the removed query and fetch it
 into a 404. Their shared steps live in `details/utils/draft-cache.ts`.
+
+The Agreements section (`/agreements`, `src/app/agreements/`, under Build) is read-only: it lists agreement families and shows one
+family's versions and the workflows that declare it ([0060](decisions/0060-agreement-family-routes.md)). The list reads
+`GET /v1/admin/agreements` at a fixed page size of 20 and filters by **Search** (the key) and **Type** (Terms and conditions,
+Privacy notice); `search`, `type` and `page` live in the URL. Its columns are Agreement, Type, Current, Versions, Used by ("Not used"
+at zero), Last published, and a row opens `/agreements/:key`. The details page
+(`src/app/agreements/details/AgreementDetailsPage.tsx`, registered in `ADMIN_DETAIL_ROUTES`) shows the type and last-publish date,
+then a **Versions** | **Workflows** tab pair selected by `?view=`, each with its own pager (`?versionsPage=`, `?workflowsPage=`,
+20 rows). Versions lists Version, Status (Current or Superseded), Published and Version ID from `/:key/versions`; Workflows lists each workflow
+with the revisions that declare the key and the step that accepts it, from `/:key/workflows`, and links to the workflow's details.
+The first versions page also feeds the header; a 404 on it shows "Agreement not found" with a link back to the filtered list, and a key the engine rejects (`400`) shows the load-failure state.
 
 The Connectors section is a 280px connector-type nav beside a single scrolling column of cards for
 the selected type, both built from `GET /v1/admin/connectors` — no filters, no pager.

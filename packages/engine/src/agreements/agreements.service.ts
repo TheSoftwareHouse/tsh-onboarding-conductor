@@ -7,15 +7,28 @@ import {
   OnboardingAgreementsRepository,
   type AgreementFanOutOnboarding,
 } from '../onboardings/onboarding-agreements.repository';
-import { type PaginatedResult } from '../pagination';
+import {
+  countTotalPages,
+  resolvePaginationWindow,
+  type PaginatedResult,
+  type PaginationWindow,
+} from '../pagination';
 import { WebhookService } from '../webhook/webhook.service';
 import { Workflow } from '../workflows/domain/workflow';
-import { WorkflowRegistryService } from '../workflows/workflow-registry.service';
+import {
+  WorkflowRegistryService,
+  type AgreementReference,
+} from '../workflows/workflow-registry.service';
 import { AgreementKeyCatalog } from './agreement-key-catalog';
 import { type AgreementType } from './agreement.types';
-import { AgreementsRepository } from './agreements.repository';
-import { ListAgreementsQueryDto } from './dto/list-agreements.query.dto';
+import {
+  AgreementsRepository,
+  type AgreementFamily,
+  type AgreementFamilyFilters,
+} from './agreements.repository';
+import { AgreementEntity } from './entity/agreement.entity';
 import { AgreementVersionEntity } from './entity/agreement-version.entity';
+import { AgreementFamilyNotFoundException } from './errors/agreement-family-not-found.exception';
 import { AgreementNotFoundException } from './errors/agreement-not-found.exception';
 import { AgreementVersionConflictException } from './errors/agreement-version-conflict.exception';
 
@@ -28,6 +41,12 @@ export type PublishedAgreement = {
   /** Onboardings this publish linked. Excludes any that already held the new version. */
   linkedOnboardings: number;
 };
+
+/** A family as the listing reports it: the stored counts plus how many workflows declare it. */
+export type AgreementFamilyListing = AgreementFamily & { usedByCount: number };
+
+/** A published version of a family, flagged when it is the family's current one. */
+export type AgreementVersionListing = { agreement: AgreementVersionEntity; current: boolean };
 
 /** One notification a publish owes once its transaction has committed. */
 type PendingAgreementNotification = {
@@ -129,9 +148,61 @@ export class AgreementsService implements OnApplicationBootstrap {
     };
   }
 
-  /** Published versions for the admin listing, narrowed by whatever filters the query carries. */
-  async list(query: ListAgreementsQueryDto): Promise<PaginatedResult<AgreementVersionEntity>> {
-    return this.agreementsRepository.findForAdmin(this.dataSource.manager, query);
+  /** One page of families, each with the number of workflows declaring its key. */
+  async listFamilies(
+    filters: AgreementFamilyFilters,
+  ): Promise<PaginatedResult<AgreementFamilyListing>> {
+    const page = await this.agreementsRepository.listFamilies(this.dataSource.manager, filters);
+    const references = await this.workflowRegistryService.listAgreementReferences();
+
+    return {
+      ...page,
+      items: page.items.map((family) => ({
+        ...family,
+        usedByCount: references.get(family.key)?.length ?? 0,
+      })),
+    };
+  }
+
+  /** One page of a family's versions, newest first, or a 404 when the key names no family. */
+  async listVersions(
+    key: string,
+    window: Partial<PaginationWindow>,
+  ): Promise<PaginatedResult<AgreementVersionListing>> {
+    const family = await this.getFamily(key);
+    const page = await this.agreementsRepository.listVersions(
+      this.dataSource.manager,
+      family.id,
+      window,
+    );
+
+    return {
+      ...page,
+      items: page.items.map((agreement) => ({
+        agreement,
+        current: agreement.agreementVersionId === family.currentVersionId,
+      })),
+    };
+  }
+
+  /** One page of the workflows declaring the family's key, or a 404 when the key names no family. */
+  async listWorkflows(
+    key: string,
+    window: Partial<PaginationWindow>,
+  ): Promise<PaginatedResult<AgreementReference>> {
+    await this.getFamily(key);
+
+    const references =
+      (await this.workflowRegistryService.listAgreementReferences()).get(key) ?? [];
+    const { page, limit } = resolvePaginationWindow(window);
+
+    return {
+      items: references.slice((page - 1) * limit, page * limit),
+      total: references.length,
+      page,
+      limit,
+      totalPages: countTotalPages(references.length, limit),
+    };
   }
 
   /**
@@ -283,6 +354,16 @@ export class AgreementsService implements OnApplicationBootstrap {
         notification.previousAcceptedVersion,
       );
     }
+  }
+
+  private async getFamily(key: string): Promise<AgreementEntity> {
+    const family = await this.agreementsRepository.findFamilyByKey(this.dataSource.manager, key);
+
+    if (family === undefined) {
+      throw new AgreementFamilyNotFoundException();
+    }
+
+    return family;
   }
 
   private async findWorkflow(onboarding: AgreementFanOutOnboarding): Promise<Workflow | undefined> {
