@@ -1,6 +1,6 @@
 import type { DataSource, EntityManager } from 'typeorm';
 import type { AgreementKeyCatalog } from '../agreements/agreement-key-catalog';
-import { AgreementNotPublishedException } from '../agreements/errors/agreement-not-published.exception';
+import { DraftAgreementNotPublishedException } from './errors/draft-agreement-not-published.exception';
 import type { AuditService } from '../audit/audit.service';
 import { WorkflowDraftExistsException } from './errors/workflow-draft-exists.exception';
 import { WorkflowDraftInUseException } from './errors/workflow-draft-in-use.exception';
@@ -615,7 +615,7 @@ describe('WorkflowDraftsService', () => {
 
         const error = await context.service.publish('flow', 3, OPERATOR).catch((e: unknown) => e);
 
-        expect(error).toBeInstanceOf(AgreementNotPublishedException);
+        expect(error).toBeInstanceOf(DraftAgreementNotPublishedException);
         expect(error).toMatchObject({
           response: { code: 'AGREEMENT_NOT_PUBLISHED', key: 'privacy' },
         });

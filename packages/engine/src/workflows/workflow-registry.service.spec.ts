@@ -185,6 +185,10 @@ class InMemoryWorkflowsRepository {
     this.inScope(scopes),
   );
 
+  findPublished = jest.fn(async (_manager: unknown, scopes: readonly WorkflowScope[]) =>
+    this.inScope(scopes).filter((row) => row.status === 'published'),
+  );
+
   findRevision = jest.fn(
     async (_manager: unknown, scopes: readonly WorkflowScope[], name: string, version: number) =>
       this.inScope(scopes).find((row) => row.workflow.key === name && row.version === version) ??

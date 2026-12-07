@@ -11,6 +11,8 @@ export class DropAgreementsWorkflowId0007 implements MigrationInterface {
 
   public async up(queryRunner: QueryRunner): Promise<void> {
     await queryRunner.query(`SET LOCAL lock_timeout = '5s'`);
+    // Held from the guard to the drop, so no write can land between them.
+    await queryRunner.query('LOCK TABLE agreements IN ACCESS EXCLUSIVE MODE');
 
     await queryRunner.query(`
       DO $$

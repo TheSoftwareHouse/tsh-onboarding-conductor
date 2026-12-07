@@ -191,9 +191,9 @@ describe('draft ApiError', () => {
     expect(error.status).toBe(400);
   });
 
-  it('keeps the agreement key of a 503 AGREEMENT_NOT_PUBLISHED', async () => {
+  it('keeps the agreement key of a 409 AGREEMENT_NOT_PUBLISHED', async () => {
     mockedPost.mockRejectedValueOnce(
-      axiosFailure(503, {
+      axiosFailure(409, {
         code: 'AGREEMENT_NOT_PUBLISHED',
         message: 'AGREEMENT_NOT_PUBLISHED',
         key: 'terms',
@@ -203,7 +203,7 @@ describe('draft ApiError', () => {
     const error = await catchError(publishWorkflowDraft('kyc', 2));
 
     expect(readDraftError(error)).toEqual({ code: 'AGREEMENT_NOT_PUBLISHED', key: 'terms' });
-    expect(error.status).toBe(503);
+    expect(error.status).toBe(409);
   });
 
   it('parses a 404 WORKFLOW_NOT_FOUND', async () => {

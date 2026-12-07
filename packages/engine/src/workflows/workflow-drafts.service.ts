@@ -1,7 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { DataSource, EntityManager } from 'typeorm';
 import { AgreementKeyCatalog } from '../agreements/agreement-key-catalog';
-import { AgreementNotPublishedException } from '../agreements/errors/agreement-not-published.exception';
 import { AuditService } from '../audit/audit.service';
 import { isUniqueViolation } from '../database/unique-violation';
 import type { AdminWorkflowDraftResponseDto } from './dto/admin-workflow-draft.response.dto';
@@ -9,6 +8,7 @@ import type { AdminWorkflowPublicationResponseDto } from './dto/admin-workflow-p
 import type { AdminWorkflowVersionDocumentResponseDto } from './dto/admin-workflow-version-document.response.dto';
 import { MAX_WORKFLOW_VERSION } from './dto/workflow-version.params.dto';
 import type { WorkflowVersionEntity } from './entity/workflow-version.entity';
+import { DraftAgreementNotPublishedException } from './errors/draft-agreement-not-published.exception';
 import { WorkflowDraftExistsException } from './errors/workflow-draft-exists.exception';
 import { WorkflowDraftInUseException } from './errors/workflow-draft-in-use.exception';
 import { WorkflowInvalidException } from './errors/workflow-invalid.exception';
@@ -244,7 +244,7 @@ export class WorkflowDraftsService {
     const [missing] = await this.agreementKeyCatalog.findUnpublished(manager, keys);
 
     if (missing !== undefined) {
-      throw new AgreementNotPublishedException(missing);
+      throw new DraftAgreementNotPublishedException(missing);
     }
   }
 

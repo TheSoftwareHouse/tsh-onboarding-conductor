@@ -78,8 +78,8 @@ One product version covers the whole monorepo. Every pull request adds its line 
 ### Changed
 
 - **Breaking:** Admin API — Publishing a workflow draft that declares an agreement `key` with no
-  published version now answers `503 AGREEMENT_NOT_PUBLISHED` with the `key` and stores nothing;
-  publish the agreement, then the draft. The admin panel's toast names the key, and the engine logs
+  published version now answers `409 AGREEMENT_NOT_PUBLISHED` with the `key` and stores nothing;
+  publish the agreement, then send the same request again. Do not retry it automatically. The admin panel's toast names the key, and the engine logs
   a warning at boot for each such key of a published workflow and still starts.
 - **Breaking:** Agreements — `agreements.workflow_id` and `fk_agreements_workflow` are dropped
   (migration `0007`; [ADR 0059](docs/decisions/0059-agreements-unlinked-from-workflows.md)):

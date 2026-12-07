@@ -26,10 +26,14 @@ describe('0007_drop_agreements_workflow_id', () => {
     expect((await runMigration('down'))[0]).toBe("SET LOCAL lock_timeout = '5s'");
   });
 
+  it('locks the table so nothing is written between the guard and the drop', async () => {
+    expect((await runMigration('up'))[1]).toBe('LOCK TABLE agreements IN ACCESS EXCLUSIVE MODE');
+  });
+
   it('fails loudly when a row holds a value, before dropping anything', async () => {
     const statements = await runMigration('up');
 
-    expect(statements[1]).toMatch(
+    expect(statements[2]).toMatch(
       /^DO \$\$ BEGIN IF EXISTS \(SELECT 1 FROM agreements WHERE workflow_id IS NOT NULL\) THEN RAISE EXCEPTION/,
     );
   });
@@ -37,7 +41,7 @@ describe('0007_drop_agreements_workflow_id', () => {
   it('drops the foreign key, then the column', async () => {
     const statements = await runMigration('up');
 
-    expect(statements.slice(2)).toEqual([
+    expect(statements.slice(3)).toEqual([
       'ALTER TABLE agreements DROP CONSTRAINT fk_agreements_workflow',
       'ALTER TABLE agreements DROP COLUMN workflow_id',
     ]);

@@ -191,6 +191,7 @@ describe('Admin workflow publishing (e2e)', () => {
   afterAll(async () => {
     if (dataSource?.isInitialized) {
       await purgeFamilies();
+      await dataSource.query('DELETE FROM agreements WHERE key = $1', [AGREEMENT_KEY]);
       await deleteOperators(app!);
     }
 
@@ -348,11 +349,11 @@ describe('Admin workflow publishing (e2e)', () => {
       expect(await findRows(INVALID_ID)).toMatchObject([{ version: 1, status: 'draft' }]);
     });
 
-    it('answers 503 AGREEMENT_NOT_PUBLISHED for an unpublished agreement key, then publishes once it exists', async () => {
+    it('answers 409 AGREEMENT_NOT_PUBLISHED for an unpublished agreement key, then publishes once it exists', async () => {
       await dataSource.query('DELETE FROM agreements WHERE key = $1', [AGREEMENT_KEY]);
       await createDraft(agreementDocument(AGREEMENT_ID, 1)).expect(201);
 
-      const refused = await publish(AGREEMENT_ID, 1).expect(503);
+      const refused = await publish(AGREEMENT_ID, 1).expect(409);
 
       expect(refused.body).toEqual({
         code: 'AGREEMENT_NOT_PUBLISHED',

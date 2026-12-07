@@ -188,6 +188,7 @@ describe('AgreementsService', () => {
       await expect(context.sut.onApplicationBootstrap()).resolves.toBeUndefined();
 
       expect(error).toHaveBeenCalledTimes(1);
+      expect(error).toHaveBeenCalledWith('AGREEMENT_BOOT_CHECK_FAILED reason=db down');
     });
   });
 

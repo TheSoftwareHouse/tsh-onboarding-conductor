@@ -13,6 +13,7 @@ import { AgreementVersionEntity } from './entity/agreement-version.entity';
     TypeOrmModule.forFeature([AgreementEntity, AgreementVersionEntity]),
   ],
   providers: [AgreementsRepository, AgreementKeyCatalog],
+  // The repository is for AgreementsModule only; the workflows side reads through AgreementKeyCatalog.
   exports: [AgreementsRepository, AgreementKeyCatalog],
 })
 export class AgreementKeyCatalogModule {}

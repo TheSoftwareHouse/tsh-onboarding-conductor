@@ -17,9 +17,13 @@ stored link between an agreement and a workflow exists. `agreements.workflow_id`
    `down` restores the nullable column and the foreign key (`ON DELETE SET NULL`).
 2. **A draft publish refuses an unpublished key.** `WorkflowDraftsService.publish` resolves the
    draft's declared agreement keys inside its transaction and answers
-   `503 AGREEMENT_NOT_PUBLISHED`, naming the first missing key in declaration order, with the same
-   exception an onboarding start throws. Nothing is stored and the draft stays a draft. Publishing
-   the agreement and retrying succeeds.
+   `409 AGREEMENT_NOT_PUBLISHED`, naming the first missing key in declaration order, with the code
+   and body an onboarding start uses. Nothing is stored and the draft stays a draft. Publishing
+   the agreement and sending the same request again succeeds. The status differs from the start's
+   `503` because the caller differs: the operator publishing a draft can publish the agreement,
+   while a start's caller cannot, so for it the engine is misconfigured, as with
+   `CONNECTOR_NOT_CONFIGURED`. `409` is the engine's status for "fix that state, then resend",
+   as `ENCRYPTION_DISABLED` already uses it.
 3. **Boot warns and never refuses.** After startup the engine logs one warning per unpublished
    key, naming the workflows that declare it. The built-in EEA workflows declare agreements and are
    published before anyone can publish an agreement, so a refusal would stop every fresh install.
@@ -49,7 +53,10 @@ only when a customer started an onboarding, long after the workflow was publishe
 | Keep the column until a scoping feature needs it (0028) | The product decision rules scoping out; a column nothing writes invites a reader to assume it means something      |
 | Refuse at boot when a published workflow misses a key   | The built-in EEA workflows are loaded before any agreement can be published, so a fresh engine would never start   |
 | Check at the compile route                              | The compile route stays a pure document check; the panel's publish click is where the operator can act on the miss |
-| A new error code for the publish refusal                | One code, one meaning: "publish the agreement and the same request succeeds". It keeps status 503 for that reason  |
+| A new error code for the publish refusal                | One code, one meaning: "publish the agreement and the same request succeeds"; only the status follows the caller   |
+| `503` on publish, as at start                           | Says "the server is down, retry": gateways and clients retry it for nothing and it counts against 5xx alerts       |
+| `422` on publish                                        | The document is valid and compiles; the problem is another resource's state. The engine answers `422` nowhere      |
+| `400` on publish                                        | The route's `400`s mean "fix the document"; this one means "fix the agreement", and the status should say so       |
 
 ## Consequences
 
@@ -60,7 +67,7 @@ A published workflow can still declare a key with no published version, either f
 because an agreement was never published; its onboarding starts fail with `503` until one is, and the
 boot warning names it.
 
-A draft that declared an unpublished key published before; it now answers `503` until the agreement
+A draft that declared an unpublished key published before; it now answers `409` until the agreement
 exists. That is a contract change for API callers publishing drafts, and the panel shows it as a toast
 naming the key.
 

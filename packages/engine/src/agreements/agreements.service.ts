@@ -75,7 +75,9 @@ export class AgreementsService implements OnApplicationBootstrap {
         }
       }
     } catch (error) {
-      this.logger.error('Could not check declared agreements at boot', error);
+      this.logger.error(
+        `AGREEMENT_BOOT_CHECK_FAILED reason=${error instanceof Error ? error.message : String(error)}`,
+      );
     }
   }
 

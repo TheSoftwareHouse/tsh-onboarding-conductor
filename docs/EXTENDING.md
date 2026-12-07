@@ -325,7 +325,7 @@ Starting an onboarding then writes a `pending` link per declared family at the f
 version, and submitting the step with the field `true` records the acceptance. Forgetting step 1 is
 the common mistake: a declared family with nothing published fails every start on that workflow with
 `503 AGREEMENT_NOT_PUBLISHED`. Publishing a draft that declares a family with nothing published is refused
-with the same `503` and the missing `key`, and the engine logs a warning at boot for each such key of a
+with `409` and the same code and missing `key`, and the engine logs a warning at boot for each such key of a
 published workflow; publish the agreement, then the workflow.
 
 Publishing a later version links it as `pending` to every onboarding that accepted an older one and

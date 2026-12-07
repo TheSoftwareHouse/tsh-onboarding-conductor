@@ -1,7 +1,7 @@
 import { ConfigModule } from '@nestjs/config';
 import { Test } from '@nestjs/testing';
 import { Global, Module } from '@nestjs/common';
-import type { DynamicModule } from '@nestjs/common';
+import type { DynamicModule, ModuleMetadata } from '@nestjs/common';
 import { getRepositoryToken } from '@nestjs/typeorm';
 import { DataSource } from 'typeorm';
 import { AgreementEntity } from '../agreements/entity/agreement.entity';
@@ -86,8 +86,9 @@ const testStoragePort = {
 })
 class TestDataSourceModule {}
 
-const compileConnectorsModule = (configModule: DynamicModule | Promise<DynamicModule>) =>
-  Test.createTestingModule({ imports: [configModule, ConnectorsModule, TestDataSourceModule] })
+/** A testing module over `imports` with every repository and the storage port stubbed. */
+const createStubbedTestingModule = (imports: ModuleMetadata['imports']) =>
+  Test.createTestingModule({ imports })
     .overrideProvider(getRepositoryToken(OnboardingDocumentEntity))
     .useValue({ findOne: jest.fn() })
     .overrideProvider(getRepositoryToken(ConnectorEntity))
@@ -111,8 +112,10 @@ const compileConnectorsModule = (configModule: DynamicModule | Promise<DynamicMo
     .overrideProvider(getRepositoryToken(AuditLogEntity))
     .useValue({ find: jest.fn(), findOne: jest.fn(), save: jest.fn(), create: jest.fn() })
     .overrideProvider(OBJECT_STORAGE_PORT)
-    .useValue(testStoragePort)
-    .compile();
+    .useValue(testStoragePort);
+
+const compileConnectorsModule = (configModule: DynamicModule | Promise<DynamicModule>) =>
+  createStubbedTestingModule([configModule, ConnectorsModule, TestDataSourceModule]).compile();
 
 @Module({
   imports: [ConfigModule.forRoot({ isGlobal: true, ignoreEnvFile: true }), ConnectorsModule],
@@ -141,34 +144,11 @@ class AdapterCollectionConsumerModule {}
 
 describe('ConnectorsModule', () => {
   it('auto-registers exactly one callback-capable mock_async_callback adapter', async () => {
-    const moduleRef = await Test.createTestingModule({
-      imports: [testConfigModule, ConnectorsModule, TestDataSourceModule],
-    })
-      .overrideProvider(getRepositoryToken(OnboardingDocumentEntity))
-      .useValue({ findOne: jest.fn() })
-      .overrideProvider(getRepositoryToken(ConnectorEntity))
-      .useValue({ find: jest.fn(), findAll: jest.fn(), save: jest.fn(), delete: jest.fn() })
-      .overrideProvider(getRepositoryToken(OnboardingEntity))
-      .useValue({ findOne: jest.fn() })
-      .overrideProvider(getRepositoryToken(OtpChallengeEntity))
-      .useValue({})
-      .overrideProvider(getRepositoryToken(OrganizationEntity))
-      .useValue({})
-      .overrideProvider(getRepositoryToken(AgreementEntity))
-      .useValue({})
-      .overrideProvider(getRepositoryToken(AgreementVersionEntity))
-      .useValue({})
-      .overrideProvider(getRepositoryToken(WorkflowEntity))
-      .useValue({ find: jest.fn(), findOne: jest.fn(), save: jest.fn() })
-      .overrideProvider(getRepositoryToken(WorkflowVersionEntity))
-      .useValue({ find: jest.fn(), findOne: jest.fn(), save: jest.fn() })
-      .overrideProvider(getRepositoryToken(WorkflowConnectorSelectionEntity))
-      .useValue({ find: jest.fn(), findOne: jest.fn() })
-      .overrideProvider(getRepositoryToken(AuditLogEntity))
-      .useValue({ find: jest.fn(), findOne: jest.fn(), save: jest.fn(), create: jest.fn() })
-      .overrideProvider(OBJECT_STORAGE_PORT)
-      .useValue(testStoragePort)
-      .compile();
+    const moduleRef = await createStubbedTestingModule([
+      testConfigModule,
+      ConnectorsModule,
+      TestDataSourceModule,
+    ]).compile();
 
     const adapterCollection = moduleRef.get(CONNECTOR_ADAPTER_COLLECTION, { strict: false }) as
       | readonly {
@@ -193,34 +173,11 @@ describe('ConnectorsModule', () => {
   });
 
   it('registers mock_async_callback_2 as a callback-capable custom adapter', async () => {
-    const moduleRef = await Test.createTestingModule({
-      imports: [testConfigModule, ConnectorsModule, TestDataSourceModule],
-    })
-      .overrideProvider(getRepositoryToken(OnboardingDocumentEntity))
-      .useValue({ findOne: jest.fn() })
-      .overrideProvider(getRepositoryToken(ConnectorEntity))
-      .useValue({ find: jest.fn(), findAll: jest.fn(), save: jest.fn(), delete: jest.fn() })
-      .overrideProvider(getRepositoryToken(OnboardingEntity))
-      .useValue({ findOne: jest.fn() })
-      .overrideProvider(getRepositoryToken(OtpChallengeEntity))
-      .useValue({})
-      .overrideProvider(getRepositoryToken(OrganizationEntity))
-      .useValue({})
-      .overrideProvider(getRepositoryToken(AgreementEntity))
-      .useValue({})
-      .overrideProvider(getRepositoryToken(AgreementVersionEntity))
-      .useValue({})
-      .overrideProvider(getRepositoryToken(WorkflowEntity))
-      .useValue({ find: jest.fn(), findOne: jest.fn(), save: jest.fn() })
-      .overrideProvider(getRepositoryToken(WorkflowVersionEntity))
-      .useValue({ find: jest.fn(), findOne: jest.fn(), save: jest.fn() })
-      .overrideProvider(getRepositoryToken(WorkflowConnectorSelectionEntity))
-      .useValue({ find: jest.fn(), findOne: jest.fn() })
-      .overrideProvider(getRepositoryToken(AuditLogEntity))
-      .useValue({ find: jest.fn(), findOne: jest.fn(), save: jest.fn(), create: jest.fn() })
-      .overrideProvider(OBJECT_STORAGE_PORT)
-      .useValue(testStoragePort)
-      .compile();
+    const moduleRef = await createStubbedTestingModule([
+      testConfigModule,
+      ConnectorsModule,
+      TestDataSourceModule,
+    ]).compile();
 
     const adapterCollection = moduleRef.get(CONNECTOR_ADAPTER_COLLECTION, { strict: false }) as
       readonly { id: string; type: string; supportsAsyncCallback?: boolean }[] | undefined;
@@ -232,34 +189,11 @@ describe('ConnectorsModule', () => {
   });
 
   it('registers one otp_verification connector per provider, each extending BaseOtpConnector', async () => {
-    const moduleRef = await Test.createTestingModule({
-      imports: [testConfigModule, ConnectorsModule, TestDataSourceModule],
-    })
-      .overrideProvider(getRepositoryToken(OnboardingDocumentEntity))
-      .useValue({ findOne: jest.fn() })
-      .overrideProvider(getRepositoryToken(ConnectorEntity))
-      .useValue({ find: jest.fn(), findAll: jest.fn(), save: jest.fn(), delete: jest.fn() })
-      .overrideProvider(getRepositoryToken(OnboardingEntity))
-      .useValue({ findOne: jest.fn() })
-      .overrideProvider(getRepositoryToken(OtpChallengeEntity))
-      .useValue({})
-      .overrideProvider(getRepositoryToken(OrganizationEntity))
-      .useValue({})
-      .overrideProvider(getRepositoryToken(AgreementEntity))
-      .useValue({})
-      .overrideProvider(getRepositoryToken(AgreementVersionEntity))
-      .useValue({})
-      .overrideProvider(getRepositoryToken(WorkflowEntity))
-      .useValue({ find: jest.fn(), findOne: jest.fn(), save: jest.fn() })
-      .overrideProvider(getRepositoryToken(WorkflowVersionEntity))
-      .useValue({ find: jest.fn(), findOne: jest.fn(), save: jest.fn() })
-      .overrideProvider(getRepositoryToken(WorkflowConnectorSelectionEntity))
-      .useValue({ find: jest.fn(), findOne: jest.fn() })
-      .overrideProvider(getRepositoryToken(AuditLogEntity))
-      .useValue({ find: jest.fn(), findOne: jest.fn(), save: jest.fn(), create: jest.fn() })
-      .overrideProvider(OBJECT_STORAGE_PORT)
-      .useValue(testStoragePort)
-      .compile();
+    const moduleRef = await createStubbedTestingModule([
+      testConfigModule,
+      ConnectorsModule,
+      TestDataSourceModule,
+    ]).compile();
 
     const adapterCollection = moduleRef.get(CONNECTOR_ADAPTER_COLLECTION, { strict: false }) as
       readonly ConnectorAdapter[] | undefined;
@@ -280,34 +214,11 @@ describe('ConnectorsModule', () => {
   });
 
   it('registers the generic http_request adapter with declaration validation', async () => {
-    const moduleRef = await Test.createTestingModule({
-      imports: [testConfigModule, ConnectorsModule, TestDataSourceModule],
-    })
-      .overrideProvider(getRepositoryToken(OnboardingDocumentEntity))
-      .useValue({ findOne: jest.fn() })
-      .overrideProvider(getRepositoryToken(ConnectorEntity))
-      .useValue({ find: jest.fn(), findAll: jest.fn(), save: jest.fn(), delete: jest.fn() })
-      .overrideProvider(getRepositoryToken(OnboardingEntity))
-      .useValue({ findOne: jest.fn() })
-      .overrideProvider(getRepositoryToken(OtpChallengeEntity))
-      .useValue({})
-      .overrideProvider(getRepositoryToken(OrganizationEntity))
-      .useValue({})
-      .overrideProvider(getRepositoryToken(AgreementEntity))
-      .useValue({})
-      .overrideProvider(getRepositoryToken(AgreementVersionEntity))
-      .useValue({})
-      .overrideProvider(getRepositoryToken(WorkflowEntity))
-      .useValue({ find: jest.fn(), findOne: jest.fn(), save: jest.fn() })
-      .overrideProvider(getRepositoryToken(WorkflowVersionEntity))
-      .useValue({ find: jest.fn(), findOne: jest.fn(), save: jest.fn() })
-      .overrideProvider(getRepositoryToken(WorkflowConnectorSelectionEntity))
-      .useValue({ find: jest.fn(), findOne: jest.fn() })
-      .overrideProvider(getRepositoryToken(AuditLogEntity))
-      .useValue({ find: jest.fn(), findOne: jest.fn(), save: jest.fn(), create: jest.fn() })
-      .overrideProvider(OBJECT_STORAGE_PORT)
-      .useValue(testStoragePort)
-      .compile();
+    const moduleRef = await createStubbedTestingModule([
+      testConfigModule,
+      ConnectorsModule,
+      TestDataSourceModule,
+    ]).compile();
 
     const adapterCollection = moduleRef.get(CONNECTOR_ADAPTER_COLLECTION, { strict: false }) as
       readonly ConnectorAdapter[] | undefined;
@@ -324,34 +235,11 @@ describe('ConnectorsModule', () => {
   });
 
   it('registers the SendGrid adapter exactly once and without async-callback support', async () => {
-    const moduleRef = await Test.createTestingModule({
-      imports: [testConfigModule, ConnectorsModule, TestDataSourceModule],
-    })
-      .overrideProvider(getRepositoryToken(OnboardingDocumentEntity))
-      .useValue({ findOne: jest.fn() })
-      .overrideProvider(getRepositoryToken(ConnectorEntity))
-      .useValue({ find: jest.fn(), findAll: jest.fn(), save: jest.fn(), delete: jest.fn() })
-      .overrideProvider(getRepositoryToken(OnboardingEntity))
-      .useValue({ findOne: jest.fn() })
-      .overrideProvider(getRepositoryToken(OtpChallengeEntity))
-      .useValue({})
-      .overrideProvider(getRepositoryToken(OrganizationEntity))
-      .useValue({})
-      .overrideProvider(getRepositoryToken(AgreementEntity))
-      .useValue({})
-      .overrideProvider(getRepositoryToken(AgreementVersionEntity))
-      .useValue({})
-      .overrideProvider(getRepositoryToken(WorkflowEntity))
-      .useValue({ find: jest.fn(), findOne: jest.fn(), save: jest.fn() })
-      .overrideProvider(getRepositoryToken(WorkflowVersionEntity))
-      .useValue({ find: jest.fn(), findOne: jest.fn(), save: jest.fn() })
-      .overrideProvider(getRepositoryToken(WorkflowConnectorSelectionEntity))
-      .useValue({ find: jest.fn(), findOne: jest.fn() })
-      .overrideProvider(getRepositoryToken(AuditLogEntity))
-      .useValue({ find: jest.fn(), findOne: jest.fn(), save: jest.fn(), create: jest.fn() })
-      .overrideProvider(OBJECT_STORAGE_PORT)
-      .useValue(testStoragePort)
-      .compile();
+    const moduleRef = await createStubbedTestingModule([
+      testConfigModule,
+      ConnectorsModule,
+      TestDataSourceModule,
+    ]).compile();
 
     const adapterCollection = moduleRef.get(CONNECTOR_ADAPTER_COLLECTION, { strict: false }) as
       readonly ConnectorAdapter[] | undefined;
@@ -372,34 +260,11 @@ describe('ConnectorsModule', () => {
   });
 
   it('registers exactly one smtp adapter', async () => {
-    const moduleRef = await Test.createTestingModule({
-      imports: [testConfigModule, ConnectorsModule, TestDataSourceModule],
-    })
-      .overrideProvider(getRepositoryToken(OnboardingDocumentEntity))
-      .useValue({ findOne: jest.fn() })
-      .overrideProvider(getRepositoryToken(ConnectorEntity))
-      .useValue({ find: jest.fn(), findAll: jest.fn(), save: jest.fn(), delete: jest.fn() })
-      .overrideProvider(getRepositoryToken(OnboardingEntity))
-      .useValue({ findOne: jest.fn() })
-      .overrideProvider(getRepositoryToken(OtpChallengeEntity))
-      .useValue({})
-      .overrideProvider(getRepositoryToken(OrganizationEntity))
-      .useValue({})
-      .overrideProvider(getRepositoryToken(AgreementEntity))
-      .useValue({})
-      .overrideProvider(getRepositoryToken(AgreementVersionEntity))
-      .useValue({})
-      .overrideProvider(getRepositoryToken(WorkflowEntity))
-      .useValue({ find: jest.fn(), findOne: jest.fn(), save: jest.fn() })
-      .overrideProvider(getRepositoryToken(WorkflowVersionEntity))
-      .useValue({ find: jest.fn(), findOne: jest.fn(), save: jest.fn() })
-      .overrideProvider(getRepositoryToken(WorkflowConnectorSelectionEntity))
-      .useValue({ find: jest.fn(), findOne: jest.fn() })
-      .overrideProvider(getRepositoryToken(AuditLogEntity))
-      .useValue({ find: jest.fn(), findOne: jest.fn(), save: jest.fn(), create: jest.fn() })
-      .overrideProvider(OBJECT_STORAGE_PORT)
-      .useValue(testStoragePort)
-      .compile();
+    const moduleRef = await createStubbedTestingModule([
+      testConfigModule,
+      ConnectorsModule,
+      TestDataSourceModule,
+    ]).compile();
 
     const adapterCollection = moduleRef.get(CONNECTOR_ADAPTER_COLLECTION, { strict: false }) as
       | readonly {
@@ -420,34 +285,11 @@ describe('ConnectorsModule', () => {
   });
 
   it('exports the callback-capable execution port and keeps legacy token compatibility', async () => {
-    const moduleRef = await Test.createTestingModule({
-      imports: [testConfigModule, CallbackExecutionPortConsumerModule, TestDataSourceModule],
-    })
-      .overrideProvider(getRepositoryToken(OnboardingDocumentEntity))
-      .useValue({ findOne: jest.fn() })
-      .overrideProvider(getRepositoryToken(ConnectorEntity))
-      .useValue({ find: jest.fn(), findAll: jest.fn(), save: jest.fn(), delete: jest.fn() })
-      .overrideProvider(getRepositoryToken(OnboardingEntity))
-      .useValue({ findOne: jest.fn() })
-      .overrideProvider(getRepositoryToken(OtpChallengeEntity))
-      .useValue({})
-      .overrideProvider(getRepositoryToken(OrganizationEntity))
-      .useValue({})
-      .overrideProvider(getRepositoryToken(AgreementEntity))
-      .useValue({})
-      .overrideProvider(getRepositoryToken(AgreementVersionEntity))
-      .useValue({})
-      .overrideProvider(getRepositoryToken(WorkflowEntity))
-      .useValue({ find: jest.fn(), findOne: jest.fn(), save: jest.fn() })
-      .overrideProvider(getRepositoryToken(WorkflowVersionEntity))
-      .useValue({ find: jest.fn(), findOne: jest.fn(), save: jest.fn() })
-      .overrideProvider(getRepositoryToken(WorkflowConnectorSelectionEntity))
-      .useValue({ find: jest.fn(), findOne: jest.fn() })
-      .overrideProvider(getRepositoryToken(AuditLogEntity))
-      .useValue({ find: jest.fn(), findOne: jest.fn(), save: jest.fn(), create: jest.fn() })
-      .overrideProvider(OBJECT_STORAGE_PORT)
-      .useValue(testStoragePort)
-      .compile();
+    const moduleRef = await createStubbedTestingModule([
+      testConfigModule,
+      CallbackExecutionPortConsumerModule,
+      TestDataSourceModule,
+    ]).compile();
 
     expect(moduleRef.get('EXECUTION_PORT_CONSUMER')).toBeDefined();
     expect(moduleRef.get(WORKFLOW_CONNECTOR_CALLBACK_EXECUTION_PORT)).toBeDefined();
@@ -456,66 +298,17 @@ describe('ConnectorsModule', () => {
 
   it('does not export adapter collection to importing modules', async () => {
     await expect(
-      Test.createTestingModule({
-        imports: [testConfigModule, AdapterCollectionConsumerModule, TestDataSourceModule],
-      })
-        .overrideProvider(getRepositoryToken(OnboardingDocumentEntity))
-        .useValue({ findOne: jest.fn() })
-        .overrideProvider(getRepositoryToken(ConnectorEntity))
-        .useValue({ find: jest.fn(), findAll: jest.fn(), save: jest.fn(), delete: jest.fn() })
-        .overrideProvider(getRepositoryToken(OnboardingEntity))
-        .useValue({ findOne: jest.fn() })
-        .overrideProvider(getRepositoryToken(OtpChallengeEntity))
-        .useValue({})
-        .overrideProvider(getRepositoryToken(OrganizationEntity))
-        .useValue({})
-        .overrideProvider(getRepositoryToken(AgreementEntity))
-        .useValue({})
-        .overrideProvider(getRepositoryToken(AgreementVersionEntity))
-        .useValue({})
-        .overrideProvider(getRepositoryToken(WorkflowEntity))
-        .useValue({ find: jest.fn(), findOne: jest.fn(), save: jest.fn() })
-        .overrideProvider(getRepositoryToken(WorkflowVersionEntity))
-        .useValue({ find: jest.fn(), findOne: jest.fn(), save: jest.fn() })
-        .overrideProvider(getRepositoryToken(WorkflowConnectorSelectionEntity))
-        .useValue({ find: jest.fn(), findOne: jest.fn() })
-        .overrideProvider(getRepositoryToken(AuditLogEntity))
-        .useValue({ find: jest.fn(), findOne: jest.fn(), save: jest.fn(), create: jest.fn() })
-        .overrideProvider(OBJECT_STORAGE_PORT)
-        .useValue(testStoragePort)
-        .compile(),
+      createStubbedTestingModule([
+        testConfigModule,
+        AdapterCollectionConsumerModule,
+        TestDataSourceModule,
+      ]).compile(),
     ).rejects.toThrow(/CONNECTOR_ADAPTER_COLLECTION/);
   });
 
   it('fails at startup when two registered connectors share the same id', async () => {
     await expect(
-      Test.createTestingModule({
-        imports: [testConfigModule, ConnectorsModule, TestDataSourceModule],
-      })
-        .overrideProvider(getRepositoryToken(OnboardingDocumentEntity))
-        .useValue({ findOne: jest.fn() })
-        .overrideProvider(getRepositoryToken(ConnectorEntity))
-        .useValue({ find: jest.fn(), findAll: jest.fn(), save: jest.fn(), delete: jest.fn() })
-        .overrideProvider(getRepositoryToken(OnboardingEntity))
-        .useValue({ findOne: jest.fn() })
-        .overrideProvider(getRepositoryToken(OtpChallengeEntity))
-        .useValue({})
-        .overrideProvider(getRepositoryToken(OrganizationEntity))
-        .useValue({})
-        .overrideProvider(getRepositoryToken(AgreementEntity))
-        .useValue({})
-        .overrideProvider(getRepositoryToken(AgreementVersionEntity))
-        .useValue({})
-        .overrideProvider(getRepositoryToken(WorkflowEntity))
-        .useValue({ find: jest.fn(), findOne: jest.fn(), save: jest.fn() })
-        .overrideProvider(getRepositoryToken(WorkflowVersionEntity))
-        .useValue({ find: jest.fn(), findOne: jest.fn(), save: jest.fn() })
-        .overrideProvider(getRepositoryToken(WorkflowConnectorSelectionEntity))
-        .useValue({ find: jest.fn(), findOne: jest.fn() })
-        .overrideProvider(getRepositoryToken(AuditLogEntity))
-        .useValue({ find: jest.fn(), findOne: jest.fn(), save: jest.fn(), create: jest.fn() })
-        .overrideProvider(OBJECT_STORAGE_PORT)
-        .useValue(testStoragePort)
+      createStubbedTestingModule([testConfigModule, ConnectorsModule, TestDataSourceModule])
         .overrideProvider(MockKyc2Connector)
         .useValue({
           name: 'mock_kyc_2',
@@ -529,33 +322,7 @@ describe('ConnectorsModule', () => {
 
   it('fails at startup when a callback-capable connector declares no callback auth', async () => {
     await expect(
-      Test.createTestingModule({
-        imports: [testConfigModule, ConnectorsModule, TestDataSourceModule],
-      })
-        .overrideProvider(getRepositoryToken(OnboardingDocumentEntity))
-        .useValue({ findOne: jest.fn() })
-        .overrideProvider(getRepositoryToken(ConnectorEntity))
-        .useValue({ find: jest.fn(), findAll: jest.fn(), save: jest.fn(), delete: jest.fn() })
-        .overrideProvider(getRepositoryToken(OnboardingEntity))
-        .useValue({ findOne: jest.fn() })
-        .overrideProvider(getRepositoryToken(OtpChallengeEntity))
-        .useValue({})
-        .overrideProvider(getRepositoryToken(OrganizationEntity))
-        .useValue({})
-        .overrideProvider(getRepositoryToken(AgreementEntity))
-        .useValue({})
-        .overrideProvider(getRepositoryToken(AgreementVersionEntity))
-        .useValue({})
-        .overrideProvider(getRepositoryToken(WorkflowEntity))
-        .useValue({ find: jest.fn(), findOne: jest.fn(), save: jest.fn() })
-        .overrideProvider(getRepositoryToken(WorkflowVersionEntity))
-        .useValue({ find: jest.fn(), findOne: jest.fn(), save: jest.fn() })
-        .overrideProvider(getRepositoryToken(WorkflowConnectorSelectionEntity))
-        .useValue({ find: jest.fn(), findOne: jest.fn() })
-        .overrideProvider(getRepositoryToken(AuditLogEntity))
-        .useValue({ find: jest.fn(), findOne: jest.fn(), save: jest.fn(), create: jest.fn() })
-        .overrideProvider(OBJECT_STORAGE_PORT)
-        .useValue(testStoragePort)
+      createStubbedTestingModule([testConfigModule, ConnectorsModule, TestDataSourceModule])
         .overrideProvider(MockAsyncCallbackConnector)
         .useValue({
           name: 'mock_async_callback',
@@ -588,33 +355,7 @@ describe('ConnectorsModule', () => {
 
   it('fails at startup when two registered error handlers share the same id', async () => {
     await expect(
-      Test.createTestingModule({
-        imports: [testConfigModule, ConnectorsModule, TestDataSourceModule],
-      })
-        .overrideProvider(getRepositoryToken(OnboardingDocumentEntity))
-        .useValue({ findOne: jest.fn() })
-        .overrideProvider(getRepositoryToken(ConnectorEntity))
-        .useValue({ find: jest.fn(), findAll: jest.fn(), save: jest.fn(), delete: jest.fn() })
-        .overrideProvider(getRepositoryToken(OnboardingEntity))
-        .useValue({ findOne: jest.fn() })
-        .overrideProvider(getRepositoryToken(OtpChallengeEntity))
-        .useValue({})
-        .overrideProvider(getRepositoryToken(OrganizationEntity))
-        .useValue({})
-        .overrideProvider(getRepositoryToken(AgreementEntity))
-        .useValue({})
-        .overrideProvider(getRepositoryToken(AgreementVersionEntity))
-        .useValue({})
-        .overrideProvider(getRepositoryToken(WorkflowEntity))
-        .useValue({ find: jest.fn(), findOne: jest.fn(), save: jest.fn() })
-        .overrideProvider(getRepositoryToken(WorkflowVersionEntity))
-        .useValue({ find: jest.fn(), findOne: jest.fn(), save: jest.fn() })
-        .overrideProvider(getRepositoryToken(WorkflowConnectorSelectionEntity))
-        .useValue({ find: jest.fn(), findOne: jest.fn() })
-        .overrideProvider(getRepositoryToken(AuditLogEntity))
-        .useValue({ find: jest.fn(), findOne: jest.fn(), save: jest.fn(), create: jest.fn() })
-        .overrideProvider(OBJECT_STORAGE_PORT)
-        .useValue(testStoragePort)
+      createStubbedTestingModule([testConfigModule, ConnectorsModule, TestDataSourceModule])
         .overrideProvider(RetryThenFallbackHandler)
         .useValue({ id: 'fallback_on_error', handle: jest.fn() })
         .compile(),

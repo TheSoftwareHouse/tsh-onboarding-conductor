@@ -473,8 +473,10 @@ At runtime the declaration drives five things:
   same transaction as the state write. The version recorded is the family's **latest published**
   one, resolved at acceptance time — see the trade-off in `0010`.
 - **Draft publish.** `WorkflowDraftsService.publish` refuses a draft declaring a key with no
-  published version: `503 AGREEMENT_NOT_PUBLISHED` with the first missing `key` in declaration order,
-  nothing stored, the draft still a draft (see "Publishing" in §7). The workflows module asks
+  published version: `409 AGREEMENT_NOT_PUBLISHED` with the first missing `key` in declaration order,
+  nothing stored, the draft still a draft (see "Publishing" in §7). It throws
+  `DraftAgreementNotPublishedException`, a `409` with the start's code and body: the operator
+  publishing can fix it, unlike a start's caller, who gets `503`. The workflows module asks
   through `AgreementKeyCatalog`, exported by `AgreementKeyCatalogModule` — the agreement families'
   repository and that lookup, importing only `OrganizationsModule` — so it never imports
   `AgreementsModule` and its webhook → onboardings ring. `AgreementsModule` imports the same module.
@@ -1017,7 +1019,7 @@ transaction:
    including the `sourceKey` sweep over non-draft rows: `400 WORKFLOW_INVALID`,
    `400 WORKFLOW_CONNECTOR_DECLARATION_INVALID` or `409 WORKFLOW_SOURCE_KEY_CONFLICT`. Then every
    declared agreement `key` must have a published version, or the publish answers
-   `503 AGREEMENT_NOT_PUBLISHED` with `key` (`{"code":"AGREEMENT_NOT_PUBLISHED","message":"AGREEMENT_NOT_PUBLISHED","key":"..."}`).
+   `409 AGREEMENT_NOT_PUBLISHED` with `key` (`{"code":"AGREEMENT_NOT_PUBLISHED","message":"AGREEMENT_NOT_PUBLISHED","key":"..."}`).
    Publish the agreement and retry. In both cases the row stays a draft.
 6. The row flips to `published`. A root `name` of 1–200 characters is written to the family's label
    unless a non-draft version above this one exists.

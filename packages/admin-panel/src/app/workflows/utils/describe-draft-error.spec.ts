@@ -5,7 +5,7 @@ import { describeDraftError } from './describe-draft-error';
 describe('describeDraftError', () => {
   it('names the agreement a publish refusal carries', () => {
     const error = new ApiError('AGREEMENT_NOT_PUBLISHED', {
-      status: 503,
+      status: 409,
       code: 'AGREEMENT_NOT_PUBLISHED',
       body: { code: 'AGREEMENT_NOT_PUBLISHED', key: 'terms' },
     });
