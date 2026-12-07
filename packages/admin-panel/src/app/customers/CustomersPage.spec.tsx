@@ -100,6 +100,15 @@ describe('CustomersPage', () => {
     expect(table.getByText('No onboarding')).toBeInTheDocument();
   });
 
+  it('links each row to the customer details page, carrying the list search', async () => {
+    mockedFetch.mockResolvedValueOnce(result([WITH_STATUS]));
+
+    renderPage('/customers?search=ext');
+
+    const link = await screen.findByRole('link', { name: WITH_STATUS.id });
+    expect(link).toHaveAttribute('href', `/customers/${WITH_STATUS.id}?search=ext`);
+  });
+
   it('shows the empty state when there are no customers and no search', async () => {
     mockedFetch.mockResolvedValueOnce(result([]));
 

@@ -11,6 +11,8 @@ const WORKFLOWS_PATH = '/v1/admin/workflows';
 const WORKFLOW_VERSIONS_PATTERN = /^\/v1\/admin\/workflows\/([^/]+)\/versions$/;
 const WORKFLOW_LIST_KEYS = new Set(['page', 'limit', 'search', 'scope', 'hasDraft']);
 const CUSTOMERS_PATH = '/v1/admin/customers';
+const CUSTOMER_DETAIL_PATTERN =
+  /^\/v1\/admin\/customers\/([^/]+)(?:\/(onboardings|agreements|data))?$/;
 const CUSTOMER_LIST_KEYS = new Set(['page', 'limit', 'search']);
 const AUTH_PREFIX = '/v1/auth/';
 const ADMIN_SESSION_PATH = '/v1/admin/session';
@@ -587,6 +589,7 @@ function isKnownPath(pathname) {
     pathname === PATH ||
     pathname === WORKFLOWS_PATH ||
     pathname === CUSTOMERS_PATH ||
+    CUSTOMER_DETAIL_PATTERN.test(pathname) ||
     pathname === ADMIN_SESSION_PATH ||
     WORKFLOW_VERSIONS_PATTERN.test(pathname)
   );
@@ -692,6 +695,81 @@ function respondToCustomersList(requestUrl, response) {
   sendJson(response, 200, paginate(matching, params));
 }
 
+/** What each customer's detail routes report; a customer absent here has no onboardings, agreements or data. */
+const CUSTOMER_DETAILS = {
+  '018f1e2a-c001-7000-8000-000000000001': {
+    onboardings: [
+      {
+        id: '018f1e2a-d001-7000-8000-000000000001',
+        workflowKey: 'kyc-standard',
+        workflowVersion: 2,
+        status: 'approved',
+        createdAt: '2026-03-04T10:05:00.000Z',
+        completedAt: '2026-03-04T10:30:00.000Z',
+      },
+      {
+        id: '018f1e2a-d003-7000-8000-000000000003',
+        workflowKey: 'kyc-basic',
+        workflowVersion: 1,
+        status: 'rejected',
+        createdAt: '2026-03-04T09:00:00.000Z',
+        completedAt: null,
+      },
+    ],
+    agreements: [
+      {
+        key: 'terms-of-service',
+        type: 'terms',
+        version: 3,
+        acceptedAt: '2026-03-04T10:10:00.000Z',
+        onboardingId: '018f1e2a-d001-7000-8000-000000000001',
+      },
+    ],
+    data: [
+      {
+        onboardingId: '018f1e2a-d001-7000-8000-000000000001',
+        workflowKey: 'kyc-standard',
+        workflowVersion: 2,
+        createdAt: '2026-03-04T10:05:00.000Z',
+        fields: [
+          { key: 'first_name', label: 'First name', value: 'Ada' },
+          { key: 'consent', label: 'Consent', value: true },
+        ],
+        otherData: { legacy_flag: 'kept' },
+      },
+    ],
+  },
+};
+
+function respondToCustomerDetail(customerId, section, response) {
+  const customer = CUSTOMERS.find((candidate) => candidate.id === customerId);
+
+  sendCorsHeaders(response);
+
+  if (customer === undefined) {
+    sendJson(response, 404, {
+      statusCode: 404,
+      code: 'CUSTOMER_NOT_FOUND',
+      message: 'Customer not found.',
+    });
+    return;
+  }
+
+  const details = CUSTOMER_DETAILS[customer.id] ?? { onboardings: [], agreements: [], data: [] };
+
+  if (section === undefined) {
+    sendJson(response, 200, {
+      id: customer.id,
+      externalId: customer.externalId,
+      createdAt: customer.createdAt,
+    });
+  } else if (section === 'data') {
+    sendJson(response, 200, { customerId: customer.id, onboardings: details.data });
+  } else {
+    sendJson(response, 200, { items: details[section] });
+  }
+}
+
 function respondToWorkflowVersions(workflowId, response) {
   sendCorsHeaders(response);
   sendJson(response, 200, { items: versionsFor(workflowId) });
@@ -753,6 +831,13 @@ async function respondToGet(request, response) {
 
   if (requestUrl.pathname === CUSTOMERS_PATH) {
     respondToCustomersList(requestUrl, response);
+    return;
+  }
+
+  const customerMatch = CUSTOMER_DETAIL_PATTERN.exec(requestUrl.pathname);
+
+  if (customerMatch !== null) {
+    respondToCustomerDetail(decodeURIComponent(customerMatch[1]), customerMatch[2], response);
     return;
   }
 

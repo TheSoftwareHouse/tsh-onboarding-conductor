@@ -13,6 +13,7 @@
 
 const ONBOARDINGS_ROOT = '/onboardings';
 const WORKFLOWS_ROOT = '/workflows';
+const CUSTOMERS_ROOT = '/customers';
 const PLATFORM_ROOT = '/platform';
 
 export const ADMIN_ROUTES = {
@@ -32,7 +33,11 @@ export const ADMIN_ROUTES = {
     details: (workflowId: string): string => `${WORKFLOWS_ROOT}/${encodeURIComponent(workflowId)}`,
   },
   customers: {
-    root: '/customers',
+    root: CUSTOMERS_ROOT,
+    /** Pattern the router matches on. Not a path — `:customerId` is a placeholder. */
+    detailsPattern: `${CUSTOMERS_ROOT}/:customerId`,
+    /** One customer's details page, which a list row links to. */
+    details: (customerId: string): string => `${CUSTOMERS_ROOT}/${encodeURIComponent(customerId)}`,
   },
   audit: {
     root: '/audit',

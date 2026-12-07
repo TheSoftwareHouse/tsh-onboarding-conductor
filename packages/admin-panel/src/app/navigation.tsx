@@ -18,6 +18,7 @@ import {
 import { AccountPage } from './account/AccountPage';
 import { AuditPage } from './audit/AuditPage';
 import { ConnectorsPage } from './connectors/ConnectorsPage';
+import { CustomerDetailsPage } from './customers/details/CustomerDetailsPage';
 import { CustomersPage } from './customers/CustomersPage';
 import { EncryptionPage } from './encryption/EncryptionPage';
 import { OrganizationsPage } from './platform/organizations/OrganizationsPage';
@@ -160,6 +161,7 @@ export interface AdminRoute {
 export const ADMIN_DETAIL_ROUTES: readonly AdminRoute[] = [
   { path: ADMIN_ROUTES.onboardings.detailsPattern, element: <OnboardingDetailsPage /> },
   { path: ADMIN_ROUTES.workflows.detailsPattern, element: <WorkflowDetailsPage /> },
+  { path: ADMIN_ROUTES.customers.detailsPattern, element: <CustomerDetailsPage /> },
 ];
 
 /** Section an operator lands on when no path — or an unknown one — is requested. */

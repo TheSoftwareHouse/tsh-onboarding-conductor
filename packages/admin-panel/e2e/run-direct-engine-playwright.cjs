@@ -15,6 +15,8 @@ const ADMIN_SESSION_PATH = '/v1/admin/session';
 const WORKFLOW_VERSIONS_PATTERN = /^\/v1\/admin\/workflows\/[^/]+\/versions$/;
 const WORKFLOW_LIST_KEYS = new Set(['page', 'limit', 'search', 'scope', 'hasDraft']);
 const CUSTOMERS_PATH = '/v1/admin/customers';
+const CUSTOMER_DETAIL_PATTERN =
+  /^\/v1\/admin\/customers\/[^/]+(?:\/(?:onboardings|agreements|data))?$/;
 const CUSTOMER_LIST_KEYS = new Set(['page', 'limit', 'search']);
 const ALLOWED_QUERY_KEYS = new Set([
   'page',
@@ -108,6 +110,10 @@ function isValidRequestTarget(request) {
     return [...new URLSearchParams(request.search).keys()].every((key) =>
       CUSTOMER_LIST_KEYS.has(key),
     );
+  }
+
+  if (CUSTOMER_DETAIL_PATTERN.test(request.pathname)) {
+    return request.search === '';
   }
 
   if (request.pathname === ADMIN_SESSION_PATH) {

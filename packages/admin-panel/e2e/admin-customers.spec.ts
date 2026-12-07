@@ -38,6 +38,15 @@ test.describe('admin customers', () => {
     );
   });
 
+  test('should open the details when a customer row is clicked', async ({ page }) => {
+    await openCustomers(page);
+
+    await page.getByRole('link', { name: FIRST_CUSTOMER_ID }).click();
+
+    await expect(page).toHaveURL(new RegExp(`/customers/${FIRST_CUSTOMER_ID}`));
+    await expect(page.getByRole('heading', { name: FIRST_CUSTOMER_ID, level: 1 })).toBeVisible();
+  });
+
   test('should narrow the rows and keep the term in the URL when a partial external ID is searched', async ({
     page,
   }) => {

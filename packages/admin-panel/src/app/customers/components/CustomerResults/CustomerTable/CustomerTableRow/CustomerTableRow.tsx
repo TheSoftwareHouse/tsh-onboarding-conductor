@@ -1,19 +1,26 @@
 import type { ReactElement } from 'react';
+import { useLocation } from 'react-router';
 import type { AdminCustomer } from '@/api/customers/admin-customers';
-import { Td } from '@/components/ui/DataTable/DataTable';
+import { LinkedRow, RowLink, Td } from '@/components/ui/DataTable/DataTable';
 import { OnboardingStatusChip } from '@/components/ui/OnboardingStatusChip/OnboardingStatusChip';
+import { ADMIN_ROUTES } from '@/constants/routes';
 import { formatDate } from '@/lib/format-date-time';
 
 export interface CustomerTableRowProps {
   record: AdminCustomer;
 }
 
-/** One row across the agreed columns; a customer has no details page, so nothing links. */
+/** One row across the agreed columns; the identifier's link covers the whole row. */
 export function CustomerTableRow({ record }: CustomerTableRowProps): ReactElement {
+  // Carries the list's search string so Back restores the filtered list.
+  const { search } = useLocation();
+
   return (
-    <tr>
+    <LinkedRow>
       <Td variant="mono" className="text-fg-1">
-        {record.id}
+        <RowLink to={{ pathname: ADMIN_ROUTES.customers.details(record.id), search }}>
+          {record.id}
+        </RowLink>
       </Td>
       <Td variant="mono">
         {record.externalId === null ? (
@@ -30,6 +37,6 @@ export function CustomerTableRow({ record }: CustomerTableRowProps): ReactElemen
           <OnboardingStatusChip status={record.latestOnboarding.status} />
         )}
       </Td>
-    </tr>
+    </LinkedRow>
   );
 }

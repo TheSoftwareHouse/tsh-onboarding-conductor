@@ -3,6 +3,9 @@ import { AuditService } from '../audit/audit.service';
 import { CustomerExternalIdTakenException } from '../onboardings/errors/customer-external-id-taken.exception';
 import { CustomerNotFoundException } from '../onboardings/errors/customer-not-found.exception';
 import { OrganizationsRepository } from '../organizations/organizations.repository';
+import type { OnboardingEntity } from '../onboardings/entity/onboarding.entity';
+import { WorkflowNotFoundException } from '../workflows/errors/workflow-not-found.exception';
+import { WorkflowRegistryService } from '../workflows/workflow-registry.service';
 import { CustomersRepository } from './customers.repository';
 import { CustomersService } from './customers.service';
 import { CustomerEntity } from './entity/customer.entity';
@@ -29,6 +32,9 @@ function createSut() {
   const customersRepository = {
     findById: jest.fn(),
     list: jest.fn(),
+    findOnboardings: jest.fn().mockResolvedValue([]),
+    findAcceptedAgreements: jest.fn().mockResolvedValue([]),
+    findOnboardingsWithContext: jest.fn().mockResolvedValue([]),
     findLatestOnboardings: jest.fn().mockResolvedValue(new Map()),
     lockExternalId: jest.fn(),
     isExternalIdClaimed: jest.fn().mockResolvedValue(false),
@@ -40,17 +46,25 @@ function createSut() {
   const organizationsRepository = {
     getDefaultId: jest.fn().mockResolvedValue(ORGANIZATION_ID),
   } as unknown as jest.Mocked<OrganizationsRepository>;
-  const auditService = { logCustomer: jest.fn() } as unknown as jest.Mocked<AuditService>;
+  const auditService = {
+    logCustomer: jest.fn(),
+    logCustomerDataRead: jest.fn().mockResolvedValue(undefined),
+  } as unknown as jest.Mocked<AuditService>;
+  const workflowRegistryService = {
+    getDefinitionForAdmin: jest.fn(),
+  } as unknown as jest.Mocked<WorkflowRegistryService>;
 
   return {
     manager,
     customersRepository,
     auditService,
+    workflowRegistryService,
     sut: new CustomersService(
       dataSource,
       customersRepository,
       organizationsRepository,
       auditService,
+      workflowRegistryService,
     ),
   };
 }
@@ -262,6 +276,186 @@ describe('CustomersService', () => {
           metadata: { previousExternalId: 'X', externalId: null, onboardingsUpdated: 1 },
         }),
       );
+    });
+  });
+
+  describe('listOnboardings and listAgreements', () => {
+    it('read the customer rows of the organization', async () => {
+      const { sut, customersRepository, manager } = createSut();
+      customersRepository.findById.mockResolvedValue(createCustomer('X'));
+      const onboardings = [{ id: 'o-1' }];
+      const agreements = [{ key: 'terms' }];
+      customersRepository.findOnboardings.mockResolvedValue(onboardings as never);
+      customersRepository.findAcceptedAgreements.mockResolvedValue(agreements as never);
+
+      await expect(sut.listOnboardings(CUSTOMER_ID)).resolves.toBe(onboardings);
+      await expect(sut.listAgreements(CUSTOMER_ID)).resolves.toBe(agreements);
+      expect(customersRepository.findOnboardings).toHaveBeenCalledWith(
+        manager,
+        ORGANIZATION_ID,
+        CUSTOMER_ID,
+      );
+      expect(customersRepository.findAcceptedAgreements).toHaveBeenCalledWith(
+        manager,
+        ORGANIZATION_ID,
+        CUSTOMER_ID,
+      );
+    });
+
+    it('answer 404 for an unknown customer without reading its rows', async () => {
+      const { sut, customersRepository } = createSut();
+      customersRepository.findById.mockResolvedValue(null);
+
+      await expect(sut.listOnboardings(CUSTOMER_ID)).rejects.toBeInstanceOf(
+        CustomerNotFoundException,
+      );
+      await expect(sut.listAgreements(CUSTOMER_ID)).rejects.toBeInstanceOf(
+        CustomerNotFoundException,
+      );
+      expect(customersRepository.findOnboardings).not.toHaveBeenCalled();
+      expect(customersRepository.findAcceptedAgreements).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('readData', () => {
+    const definition = (...fields: [string, boolean?][]) =>
+      ({
+        steps: [
+          {
+            data: Object.fromEntries(
+              fields.map(([key, persist]) => [key, persist === undefined ? {} : { persist }]),
+            ),
+          },
+        ],
+      }) as never;
+
+    function createOnboarding(
+      id: string,
+      context: Record<string, unknown>,
+      workflowKey = 'kyc',
+    ): OnboardingEntity {
+      return {
+        id,
+        context,
+        createdAt: new Date('2026-12-02T10:00:00.000Z'),
+        getWorkflowKey: () => workflowKey,
+        getWorkflowVersionNumber: () => 1,
+      } as unknown as OnboardingEntity;
+    }
+
+    it('answers 404 for an unknown customer, with no audit row', async () => {
+      const { sut, customersRepository, auditService } = createSut();
+      customersRepository.findById.mockResolvedValue(null);
+
+      await expect(sut.readData(CUSTOMER_ID, 'op-1')).rejects.toBeInstanceOf(
+        CustomerNotFoundException,
+      );
+      expect(customersRepository.findOnboardingsWithContext).not.toHaveBeenCalled();
+      expect(auditService.logCustomerDataRead).not.toHaveBeenCalled();
+    });
+
+    it('audits the onboarding ids and no value, on the transaction manager', async () => {
+      const { sut, customersRepository, auditService, workflowRegistryService, manager } =
+        createSut();
+      customersRepository.findById.mockResolvedValue(createCustomer('X'));
+      customersRepository.findOnboardingsWithContext.mockResolvedValue([
+        createOnboarding('o-1', { email: 'secret@example.com' }),
+        createOnboarding('o-2', { stray: 'hidden' }),
+      ]);
+      workflowRegistryService.getDefinitionForAdmin.mockResolvedValue(definition(['email']));
+
+      await sut.readData(CUSTOMER_ID, 'op-1');
+
+      expect(auditService.logCustomerDataRead).toHaveBeenCalledTimes(1);
+      expect(auditService.logCustomerDataRead).toHaveBeenCalledWith(manager, {
+        actorId: 'op-1',
+        customerId: CUSTOMER_ID,
+        onboardingIds: ['o-1', 'o-2'],
+      });
+      expect(JSON.stringify(auditService.logCustomerDataRead.mock.calls)).not.toContain(
+        'secret@example.com',
+      );
+    });
+
+    it('writes the audit row before it projects, and returns no data when the write fails', async () => {
+      const { sut, customersRepository, auditService, workflowRegistryService } = createSut();
+      customersRepository.findById.mockResolvedValue(createCustomer('X'));
+      customersRepository.findOnboardingsWithContext.mockResolvedValue([
+        createOnboarding('o-1', { email: 'a' }),
+      ]);
+      auditService.logCustomerDataRead.mockRejectedValue(new Error('audit down'));
+
+      await expect(sut.readData(CUSTOMER_ID, 'op-1')).rejects.toThrow('audit down');
+      expect(workflowRegistryService.getDefinitionForAdmin).not.toHaveBeenCalled();
+    });
+
+    it('writes the audit row for a customer with no onboardings', async () => {
+      const { sut, customersRepository, auditService } = createSut();
+      customersRepository.findById.mockResolvedValue(createCustomer('X'));
+
+      await expect(sut.readData(CUSTOMER_ID, 'op-1')).resolves.toEqual({
+        customerId: CUSTOMER_ID,
+        onboardings: [],
+      });
+      expect(auditService.logCustomerDataRead).toHaveBeenCalledWith(expect.anything(), {
+        actorId: 'op-1',
+        customerId: CUSTOMER_ID,
+        onboardingIds: [],
+      });
+    });
+
+    it('lists declared fields in step order, labelled, and undeclared keys as other data', async () => {
+      const { sut, customersRepository, workflowRegistryService } = createSut();
+      customersRepository.findById.mockResolvedValue(createCustomer('X'));
+      customersRepository.findOnboardingsWithContext.mockResolvedValue([
+        createOnboarding('o-1', { lastName: 'Doe', firstName: { a: 1 }, stray: 5 }),
+      ]);
+      workflowRegistryService.getDefinitionForAdmin.mockResolvedValue(
+        definition(['firstName'], ['lastName'], ['missing'], ['skipped', false]),
+      );
+
+      const result = await sut.readData(CUSTOMER_ID, 'op-1');
+
+      expect(result.onboardings).toEqual([
+        {
+          onboardingId: 'o-1',
+          workflowKey: 'kyc',
+          workflowVersion: 1,
+          createdAt: '2026-12-02T10:00:00.000Z',
+          fields: [
+            { key: 'firstName', label: 'First name', value: { a: 1 } },
+            { key: 'lastName', label: 'Last name', value: 'Doe' },
+          ],
+          otherData: { stray: 5 },
+        },
+      ]);
+    });
+
+    it('puts the whole context in other data when the definition is unknown', async () => {
+      const { sut, customersRepository, workflowRegistryService } = createSut();
+      customersRepository.findById.mockResolvedValue(createCustomer('X'));
+      customersRepository.findOnboardingsWithContext.mockResolvedValue([
+        createOnboarding('o-1', { email: 'a' }, 'retired'),
+      ]);
+      workflowRegistryService.getDefinitionForAdmin.mockRejectedValue(
+        new WorkflowNotFoundException(),
+      );
+
+      const result = await sut.readData(CUSTOMER_ID, 'op-1');
+
+      expect(result.onboardings[0].fields).toEqual([]);
+      expect(result.onboardings[0].otherData).toEqual({ email: 'a' });
+    });
+
+    it('lets any other definition failure fail the read', async () => {
+      const { sut, customersRepository, workflowRegistryService } = createSut();
+      customersRepository.findById.mockResolvedValue(createCustomer('X'));
+      customersRepository.findOnboardingsWithContext.mockResolvedValue([
+        createOnboarding('o-1', { email: 'a' }),
+      ]);
+      workflowRegistryService.getDefinitionForAdmin.mockRejectedValue(new Error('boom'));
+
+      await expect(sut.readData(CUSTOMER_ID, 'op-1')).rejects.toThrow('boom');
     });
   });
 });
