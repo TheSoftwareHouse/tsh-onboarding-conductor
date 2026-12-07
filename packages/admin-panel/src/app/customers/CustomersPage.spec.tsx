@@ -133,6 +133,9 @@ describe('CustomersPage', () => {
       expect(mockedFetch).toHaveBeenNthCalledWith(2, queryFilters());
     });
     expect(await screen.findByText('Showing 1–1 of 1 customers.')).toBeVisible();
+    await waitFor(() => {
+      expect(window.location.search).toBe('');
+    });
   });
 
   it('shows a failure and refetches on Retry', async () => {

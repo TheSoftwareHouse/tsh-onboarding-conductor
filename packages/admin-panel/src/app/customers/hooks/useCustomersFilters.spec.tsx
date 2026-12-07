@@ -52,9 +52,12 @@ describe('useCustomersFilters', () => {
 
     act(() => result.current.goToPage(2));
 
+    // Await the URL write too: nuqs flushes it on a timer, and a flush left pending outlives the
+    // test environment (`location is not defined`).
     await waitFor(() => {
-      expect(result.current.filters.page).toBe(2);
+      expect(window.location.search).toBe('?search=ext&page=2');
     });
+    expect(result.current.filters.page).toBe(2);
     expect(result.current.filters.search).toBe('ext');
   });
 
@@ -64,7 +67,8 @@ describe('useCustomersFilters', () => {
     act(() => result.current.resetFilters());
 
     await waitFor(() => {
-      expect(result.current.filters).toEqual({ page: 1, limit: 20, search: null });
+      expect(window.location.search).toBe('');
     });
+    expect(result.current.filters).toEqual({ page: 1, limit: 20, search: null });
   });
 });
