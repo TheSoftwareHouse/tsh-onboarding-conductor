@@ -4,6 +4,7 @@ import { AgreementsRepository } from './agreements.repository';
 import { AgreementEntity } from './entity/agreement.entity';
 import { AgreementVersionEntity } from './entity/agreement-version.entity';
 import { AgreementTypeMismatchException } from './errors/agreement-type-mismatch.exception';
+import { AgreementVersionMismatchException } from './errors/agreement-version-mismatch.exception';
 
 describe('AgreementsRepository', () => {
   const publishedAt = new Date('2026-09-01T10:00:00.000Z');
@@ -61,7 +62,9 @@ describe('AgreementsRepository', () => {
       const harness = createHarness();
       (harness.manager.query as jest.Mock)
         .mockResolvedValueOnce(undefined) // family insert
-        .mockResolvedValueOnce([{ id: 'agreement-1', type: 'terms_and_conditions' }]) // re-read the family id and type
+        .mockResolvedValueOnce([
+          { id: 'agreement-1', type: 'terms_and_conditions', current_version: null },
+        ]) // re-read the family id and type
         .mockResolvedValueOnce([
           {
             agreement_version_id: 'agreement-version-1',
@@ -107,7 +110,8 @@ describe('AgreementsRepository', () => {
       expect(familyInsertSql).toContain('ON CONFLICT ON CONSTRAINT uq_agreements_key DO NOTHING');
 
       const [reReadSql, reReadParameters] = (harness.manager.query as jest.Mock).mock.calls[1];
-      expect(reReadSql).toContain('SELECT id, type FROM agreements WHERE key');
+      expect(reReadSql).toContain('FROM agreements a');
+      expect(reReadSql).toContain('MAX(v.version)');
       expect(reReadParameters).toEqual(['eu-b2c-terms']);
 
       const [versionInsertSql, versionInsertParameters] = (harness.manager.query as jest.Mock).mock
@@ -126,7 +130,9 @@ describe('AgreementsRepository', () => {
       const harness = createHarness();
       (harness.manager.query as jest.Mock)
         .mockResolvedValueOnce(undefined)
-        .mockResolvedValueOnce([{ id: 'agreement-1', type: 'terms_and_conditions' }])
+        .mockResolvedValueOnce([
+          { id: 'agreement-1', type: 'terms_and_conditions', current_version: 3 },
+        ])
         .mockResolvedValueOnce([
           {
             agreement_version_id: 'agreement-version-4',
@@ -152,7 +158,9 @@ describe('AgreementsRepository', () => {
       const harness = createHarness();
       (harness.manager.query as jest.Mock)
         .mockResolvedValueOnce(undefined) // family insert, no-op: the key already exists
-        .mockResolvedValueOnce([{ id: 'agreement-1', type: 'terms_and_conditions' }]); // the stored type, whichever insert won it
+        .mockResolvedValueOnce([
+          { id: 'agreement-1', type: 'terms_and_conditions', current_version: 1 },
+        ]); // the stored type, whichever insert won it
 
       await expect(
         harness.sut.createNextVersion(
@@ -164,6 +172,111 @@ describe('AgreementsRepository', () => {
 
       // Two statements ran — the insert and the re-read — and no version row was attempted.
       expect(harness.manager.query).toHaveBeenCalledTimes(2);
+    });
+
+    describe('with expectedVersion', () => {
+      const versionRow = (version: number) => ({
+        agreement_version_id: `agreement-version-${version}`,
+        agreement_id: 'agreement-1',
+        version,
+        published_at: publishedAt,
+        created_at: createdAt,
+      });
+      const stubFamily = (
+        harness: ReturnType<typeof createHarness>,
+        currentVersion: number | null,
+        type = 'terms_and_conditions',
+      ) =>
+        (harness.manager.query as jest.Mock)
+          .mockResolvedValueOnce(undefined)
+          .mockResolvedValueOnce([{ id: 'agreement-1', type, current_version: currentVersion }]);
+
+      it('accepts 1 for a new family', async () => {
+        const harness = createHarness();
+        stubFamily(harness, null);
+        (harness.manager.query as jest.Mock)
+          .mockResolvedValueOnce([versionRow(1)])
+          .mockResolvedValueOnce(undefined);
+
+        const agreement = await harness.sut.createNextVersion(
+          harness.manager,
+          'eu-b2c-terms',
+          'terms_and_conditions',
+          1,
+        );
+
+        expect(agreement.version).toBe(1);
+      });
+
+      it('refuses 1 for an existing family, carrying its current version, before any version is written', async () => {
+        const harness = createHarness();
+        stubFamily(harness, 1);
+
+        const failure = await harness.sut
+          .createNextVersion(harness.manager, 'eu-b2c-terms', 'terms_and_conditions', 1)
+          .catch((error: unknown) => error);
+
+        expect(failure).toBeInstanceOf(AgreementVersionMismatchException);
+        expect((failure as AgreementVersionMismatchException).getResponse()).toEqual({
+          code: 'AGREEMENT_VERSION_MISMATCH',
+          message: 'AGREEMENT_VERSION_MISMATCH',
+          key: 'eu-b2c-terms',
+          expectedVersion: 1,
+          currentVersion: 1,
+        });
+        expect(harness.manager.query).toHaveBeenCalledTimes(2);
+      });
+
+      it('reports the version mismatch, not the type one, when both apply', async () => {
+        const harness = createHarness();
+        stubFamily(harness, 1, 'privacy_notice');
+
+        await expect(
+          harness.sut.createNextVersion(harness.manager, 'eu-b2c-terms', 'terms_and_conditions', 1),
+        ).rejects.toThrow(AgreementVersionMismatchException);
+      });
+
+      it('accepts the version that follows the current one', async () => {
+        const harness = createHarness();
+        stubFamily(harness, 1);
+        (harness.manager.query as jest.Mock)
+          .mockResolvedValueOnce([versionRow(2)])
+          .mockResolvedValueOnce(undefined);
+
+        const agreement = await harness.sut.createNextVersion(
+          harness.manager,
+          'eu-b2c-terms',
+          'terms_and_conditions',
+          2,
+        );
+
+        expect(agreement.version).toBe(2);
+      });
+
+      it('refuses a stale version', async () => {
+        const harness = createHarness();
+        stubFamily(harness, 3);
+
+        await expect(
+          harness.sut.createNextVersion(harness.manager, 'eu-b2c-terms', 'terms_and_conditions', 2),
+        ).rejects.toThrow(AgreementVersionMismatchException);
+      });
+
+      it('throws when the insert derived another version than the one read, leaving the pointer alone', async () => {
+        const harness = createHarness();
+        stubFamily(harness, 1); // read says the next is 2 ...
+        (harness.manager.query as jest.Mock).mockResolvedValueOnce([versionRow(3)]); // ... a racer took 2
+
+        const failure = await harness.sut
+          .createNextVersion(harness.manager, 'eu-b2c-terms', 'terms_and_conditions', 2)
+          .catch((error: unknown) => error);
+
+        expect(failure).toBeInstanceOf(AgreementVersionMismatchException);
+        expect((failure as AgreementVersionMismatchException).getResponse()).toMatchObject({
+          currentVersion: 2,
+        });
+        expect(harness.manager.query).toHaveBeenCalledTimes(3);
+      });
     });
   });
 

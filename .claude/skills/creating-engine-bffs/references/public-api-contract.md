@@ -35,9 +35,10 @@ exposing a review decision to a customer would be a privilege escalation.
 
 A workflow collects acceptance of an agreement family inside its own steps, and the client renders
 that from the `/state` descriptor like any other field. The public accept route exists for the
-other case: a newer version published after the customer has passed that step, which an operator
-links with the admin `POST /v1/onboardings/:id/agreements` and which the engine announces with an
-`onboarding.agreement_pending` webhook (below). The BFF then asks the customer, and records the
+other case: a newer version published after the customer has passed that step. Publishing sends
+nothing; only an operator's admin `POST /v1/onboardings/:id/agreements` does, and the engine
+announces that link with an `onboarding.agreement_pending` webhook (below). A consent-only workflow
+for re-consent is planned (Story 1.7), not built. The BFF then asks the customer, and records the
 answer:
 
 ```
@@ -268,7 +269,7 @@ X-Webhook-Event-Id: <uuid>          // the only header of interest — there is 
 ```
 
 A second event type shares the envelope: `onboarding.agreement_pending`, sent once per link an
-operator creates out of flow, with an `onboarding` block of `{ id, workflowId, workflowVersion,
+operator creates out of flow and never by a publish, with an `onboarding` block of `{ id, workflowId, workflowVersion,
 status }` and an `agreement` block of `{ id, key, type, version, previousAcceptedVersion }` — the
 `id` there is what the accept route takes. Branch on `event.type`; both arrive at the same path.
 

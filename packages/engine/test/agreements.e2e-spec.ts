@@ -117,7 +117,6 @@ type AgreementBody = {
   type: AgreementType;
   version: number;
   publishedAt: string;
-  linkedOnboardings: number;
 };
 
 type OnboardingAgreementItem = {
@@ -385,7 +384,6 @@ describe('Agreements (e2e)', () => {
         type: TERMS_TYPE,
         version: 1,
         publishedAt: expect.any(String),
-        linkedOnboardings: 0,
       });
       expect(new Date(firstVersion.publishedAt).toISOString()).toBe(firstVersion.publishedAt);
     });
@@ -443,20 +441,18 @@ describe('Agreements (e2e)', () => {
       expect(await listAdminIds('current', DECLARING_WORKFLOW_ID)).toContain(onboardingId);
     });
 
-    it('puts the onboarding out of date when the next version is published', async () => {
+    it('puts the onboarding out of date when the next version is published, without linking it', async () => {
       secondVersion = await publish(TERMS_KEY, TERMS_TYPE);
 
-      expect(secondVersion).toEqual(
-        expect.objectContaining({ key: TERMS_KEY, version: 2, linkedOnboardings: 1 }),
-      );
+      expect(secondVersion).toEqual({
+        id: expect.any(String),
+        key: TERMS_KEY,
+        type: TERMS_TYPE,
+        version: 2,
+        publishedAt: expect.any(String),
+      });
       expect(await readLinks(onboardingId)).toEqual([
         expect.objectContaining({ agreement_id: firstVersion.id, status: 'accepted', version: 1 }),
-        expect.objectContaining({
-          agreement_id: secondVersion.id,
-          status: 'pending',
-          accepted_at: null,
-          version: 2,
-        }),
       ]);
       expect(await listAgreements(onboardingId)).toEqual([
         {
@@ -473,38 +469,22 @@ describe('Agreements (e2e)', () => {
       expect(await listAdminIds('outdated', DECLARING_WORKFLOW_ID)).toContain(onboardingId);
     });
 
-    it('enqueues exactly one agreement notification for the onboarding the publish put behind', async () => {
+    it('enqueues no agreement notification when a version is published', async () => {
       const agreementRows = (await readOutboxRows(onboardingId)).filter(
         (row) => row.event_type === WebhookEventType.ONBOARDING_AGREEMENT_PENDING,
       );
 
-      expect(agreementRows).toHaveLength(1);
-      expect(agreementRows[0].endpoint_url).toBe(`${clientWebhookTestUrl}/notify`);
-      expect(agreementRows[0].payload).toEqual({
-        version: 1,
-        event: {
-          id: expect.any(String),
-          type: WebhookEventType.ONBOARDING_AGREEMENT_PENDING,
-          occurredAt: expect.any(String),
-        },
-        onboarding: {
-          id: onboardingId,
-          workflowId: DECLARING_WORKFLOW_ID,
-          workflowVersion: 1,
-          status: 'approved',
-        },
-        agreement: {
-          id: secondVersion.id,
-          key: TERMS_KEY,
-          type: TERMS_TYPE,
-          version: 2,
-          previousAcceptedVersion: 1,
-        },
-      });
+      expect(agreementRows).toEqual([]);
     });
 
     it('returns the family to current when the new version is accepted on an approved onboarding', async () => {
       expect((await readAdminSummary(onboardingId)).status).toBe('approved');
+
+      // The publish linked nothing, so the operator links the new version before it can be accepted.
+      await http()
+        .post(`/v1/onboardings/${onboardingId}/agreements`)
+        .send({ agreementId: secondVersion.id })
+        .expect(200);
 
       const response = await http()
         .post(`/v1/onboardings/${onboardingId}/agreements/${secondVersion.id}/accept`)

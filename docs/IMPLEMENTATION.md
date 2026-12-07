@@ -492,8 +492,19 @@ maintained by hand, which meant publishing a new version was a workflow-document
 recorded which version an existing onboarding had accepted. Naming only the family moves the
 version to the one place that can answer that question.
 
-The admin panel has no surface for any of this yet — publishing, listing and the derived status are
-engine API only.
+**A publish touches no onboarding** ([0064](decisions/0064-agreement-publish-triggers-nothing.md)).
+`POST /v1/admin/agreements` adds the next version, moves the family's current pointer and writes one
+`agreement.version_published` audit row: no link, no `agreement.linked` row, no
+`onboarding.agreement_pending` webhook. An onboarding behind the new version reads `outdated` and
+nothing pushes it; the consumer decides when to ask again, with the operator's manual link
+(`POST /v1/onboardings/:id/agreements`) or, once Story 1.7 is built (planned, not built), a
+consent-only workflow. The body takes an optional `expectedVersion`, the version the publish must
+produce (`1` starts a family); any other outcome is `409 AGREEMENT_VERSION_MISMATCH` and nothing is
+published.
+
+The admin panel publishes through a dialog, gated on `agreement:write`: **New agreement** on
+`/agreements` (key, type, `expectedVersion: 1`) and **Publish version N** on `/agreements/:key`
+(`expectedVersion: N`).
 
 ### Customers
 
@@ -2453,9 +2464,8 @@ outbox row holds exactly one arm.
   accepted, or `null` — enough to tell a first agreement from a re-consent without querying back.
 
 **`onboarding.agreement_pending` has exactly one trigger: a link created out of the flow the user is
-walking.** That is `POST /v1/onboardings/:id/agreements`, and the fan-out a publish performs —
-publishing emits no event of its own, it notifies only because it is a bulk linker, one event per
-link it created. The links `OnboardingsService.start` writes are deliberately silent: those families
+walking.** That is `POST /v1/onboardings/:id/agreements`. Publishing a version sends nothing
+([0064](decisions/0064-agreement-publish-triggers-nothing.md)). The links `OnboardingsService.start` writes are deliberately silent: those families
 are collected by the workflow step itself, the client already renders them from the `/state`
 descriptor, and `onboarding.state_changed` fires for the creation anyway. The event is enqueued only
 after the transaction that created the link commits, because an outbox row surviving a rolled-back
@@ -2681,16 +2691,16 @@ The agreement feature (§2, §9) adds three actions, allowlisted the same way
 (`AGREEMENT_RESOURCE_ALLOWLIST`, `filterAgreementMetadata`), and every one of them is written in the
 same transaction as the change it describes:
 
-| Action                        | Resource type | Written when                                                                                                                              |
-| ----------------------------- | ------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
-| `agreement.version_published` | `agreement`   | A publish succeeds — the only action filed against the `agreement` resource type. Metadata: `key`, `type`, `version`, `linkedOnboardings` |
-| `agreement.linked`            | `onboarding`  | Any link is created. Metadata: `agreementId`, `key`, `version`, `origin` (`onboarding_start` \| `version_published` \| `manual`)          |
-| `agreement.accepted`          | `onboarding`  | A link is recorded as accepted. Metadata: `agreementId`, `key`, `version`, `origin` (`step_submit` \| `manual`)                           |
+| Action                        | Resource type | Written when                                                                                                                                                     |
+| ----------------------------- | ------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `agreement.version_published` | `agreement`   | A publish succeeds — the only action filed against the `agreement` resource type. Metadata: `key`, `type`, `version`                                             |
+| `agreement.linked`            | `onboarding`  | Any link is created. Metadata: `agreementId`, `key`, `version`, `origin` (`onboarding_start` \| `manual`; rows written before 0064 may read `version_published`) |
+| `agreement.accepted`          | `onboarding`  | A link is recorded as accepted. Metadata: `agreementId`, `key`, `version`, `origin` (`step_submit` \| `manual`)                                                  |
 
 Only the publish names an actor; a link and an acceptance are written by the engine as it carries
 out a flow, so neither carries one. _Reasoning:_ two of the three record work the engine started on
-its own — the links written at onboarding start, and the publish fan-out that links onboardings the
-operator never named individually — which is exactly why they are audit rows rather than log lines.
+its own — the links written at onboarding start, and the acceptance a submit applies — which is exactly
+why they are audit rows rather than log lines.
 Metadata carries the agreement's identity and version and nothing of its content.
 
 A customer's external ID change adds `customer.external_id_changed`, allowlisted the same way
@@ -3179,11 +3189,13 @@ names — or a document's own properties — before the runtime ever sees them, 
 an unknown field is exactly the error the step validator, or the DDL, must report.
 
 The agreement responses, as the DTOs write them:
-`POST /v1/admin/agreements` returns `{ id, key, type, version, publishedAt, linkedOnboardings }`,
+`POST /v1/admin/agreements` returns `{ id, key, type, version, publishedAt }`, for example
+`{"id":"01a24ffa-d268-74bc-bfb0-fc7126528d7b","key":"capture-terms-18526","type":"terms_and_conditions","version":1,"publishedAt":"2026-12-07T10:09:27.646Z"}`;
+a body `expectedVersion` that is not the version the publish would produce answers `409` with
+`{"code":"AGREEMENT_VERSION_MISMATCH","message":"AGREEMENT_VERSION_MISMATCH","key":"capture-terms-18526","expectedVersion":1,"currentVersion":1}`,
 `GET /v1/admin/agreements` returns `{ items: [{ key, type, currentVersion, versionCount, usedByCount, lastPublishedAt }], meta }`,
 one item per family, where `usedByCount` is the number of workflows with a non-retired revision that declares the key, drafts included
-([0060](decisions/0060-agreement-family-routes.md)). `GET /v1/admin/agreements/:key/versions` returns the publish object without
-`linkedOnboardings` plus `current`, true on the highest version, in the same envelope. `GET /v1/admin/agreements/:key/workflows`
+([0060](decisions/0060-agreement-family-routes.md)). `GET /v1/admin/agreements/:key/versions` returns the publish object plus `current`, true on the highest version, in the same envelope. `GET /v1/admin/agreements/:key/workflows`
 returns `{ items: [{ workflowId, name, revisions: [{ version, status, step }] }], meta }`, revisions oldest first, `status` `draft` or
 `published`, `step` `null` when the declaration names none. `GET /v1/onboardings/:id/agreements` returns
 `{ onboardingId, items: [{ key, type, latestAgreementId, latestVersion, acceptedVersion, acceptedAt, status }] }`
@@ -3294,7 +3306,7 @@ enum:
 | `INVALID_STEP_DATA` (carries the field-error map), `INVALID_DOCUMENT_UPLOAD`, `CONNECTOR_SETTINGS_INVALID` (carries every offending key), `AGREEMENT_TYPE_MISMATCH` (publishing under an existing `key` with a different `type`), `CUSTOMER_ID_NOT_ACCEPTED` (a start body with a `customerId` for a workflow that is not `either` or `requires-existing`), `CUSTOMER_ID_REQUIRED` (a `requires-existing` workflow started without a `customerId`), `CUSTOMER_EXTERNAL_ID_NOT_ACCEPTED` (a `customerExternalId` on a workflow that is not `creates` or `either`, or beside a `customerId`)                                 | 400       |
 | `WORKFLOW_INVALID` (carries `reason` and, when known, `path`), `WORKFLOW_CONNECTOR_DECLARATION_INVALID` (carries `stepName` and the adapter's `detail`), `WORKFLOW_CONNECTOR_SELECTION_INVALID` (carries `reason` — the table in §2 — `stepName`, `connectorId`, the refusing `workflowVersion` and, when there is one, `detail`)                                                                                                                                                                                                                                                                                          | 400       |
 | `WORKFLOW_SOURCE_KEY_CONFLICT` (carries `sourceKey` and `conflictingWorkflowId`), `WORKFLOW_VERSION_EXISTS` (carries `workflowId` and `version`), `WORKFLOW_DRAFT_EXISTS` (carries `workflowId` and `draftVersion`), `WORKFLOW_SCOPE_CONFLICT` (carries `workflowId` and `scope`), `WORKFLOW_DRAFT_IN_USE` (carries `workflowId` and `version`), `WORKFLOW_VERSION_NOT_DRAFT` (carries `workflowId`, `version` and `status`), `WORKFLOW_VERSION_NOT_LATEST` (carries `workflowId`, `version` and `latestPublishedVersion`), `WORKFLOW_VERSION_NOT_PUBLISHED` (carries `workflowId` and `version`; reached by no route yet) | 409       |
-| `ONBOARDING_COMPLETED`, `MANUAL_TRANSITION_NOT_AVAILABLE`, `UNKNOWN_WORKFLOW_EVALUATION`, `DOCUMENT_UPLOAD_CONFLICT`, `DOCUMENT_UPLOAD_EXPIRED`, `AGREEMENT_VERSION_CONFLICT` (two concurrent publishes on one family; the `UNIQUE (key, version)` loser), `CUSTOMER_EXTERNAL_ID_TAKEN` (the organization already holds the external ID: at start, when the step creates the customer, or on `PATCH /v1/admin/customers/:id`)                                                                                                                                                                                              | 409       |
+| `ONBOARDING_COMPLETED`, `MANUAL_TRANSITION_NOT_AVAILABLE`, `UNKNOWN_WORKFLOW_EVALUATION`, `DOCUMENT_UPLOAD_CONFLICT`, `DOCUMENT_UPLOAD_EXPIRED`, `AGREEMENT_VERSION_CONFLICT` (two concurrent publishes on one family; the `UNIQUE (key, version)` loser), `AGREEMENT_VERSION_MISMATCH` (a publish's `expectedVersion` is not the next version; carries `key`, `expectedVersion` and `currentVersion`, `null` when the key has none), `CUSTOMER_EXTERNAL_ID_TAKEN` (the organization already holds the external ID: at start, when the step creates the customer, or on `PATCH /v1/admin/customers/:id`)                   | 409       |
 | `ONBOARDING_AWAITING_CONNECTOR` — a client submit while the row is parked; carries `pendingConnector` (`connectorId`, `connectorName`, `connectorOrder`, never the provider reference) (§3); `ONBOARDING_NOT_AWAITING_CONNECTOR` — a reconcile of a row with no park; `PENDING_CONNECTOR_RECONCILE_UNSUPPORTED` — carries `connectorId` and `reason` (`adapter` \| `reference_missing`) (§5)                                                                                                                                                                                                                               | 409       |
 | `ENCRYPTION_DISABLED` — `POST /v1/admin/encryption/keys` or `PATCH /v1/admin/encryption/rotation` while encryption is turned off; `ENCRYPTION_KEY_RING_CONFLICT` — two rotations at the same instant (the `uq_encryption_keys_active` loser); two operators turning encryption on at once is not a conflict, the loser is answered with the resulting state                                                                                                                                                                                                                                                                | 409       |
 | `ENCRYPTION_KEY_NOT_CONFIGURED` — turning encryption on or rotating from a process with no `ENCRYPTION_KEY`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                | 503       |
@@ -3458,10 +3470,9 @@ That is 44 `@AdminRoute(` call sites. The agreement routes follow the same split
 `POST /v1/onboardings/:id/agreements/:agreementId/accept` carries no `@AdminRoute`, because it serves
 the end user's own onboarding flow. It is also not gated on the onboarding's lifecycle status — an
 approved customer still has to be able to accept a new version of the terms. It is gated on the
-link already existing: a pair no start, submit, publish or operator link ever created is
+link already existing: a pair no start, submit or operator link ever created is
 `404 AGREEMENT_NOT_FOUND`. Without that, the unguarded route would be a second way to create a link,
-and anyone holding an onboarding id could attach any published version to it and make the next
-publish of that family notify the client's endpoint.
+and anyone holding an onboarding id could attach any published version to it.
 
 **The operator's permissions.** `GET /v1/admin/session` (`src/auth/admin-session.controller.ts`,
 `@AnyRoleAdminRoute()`) returns `userId`, `email`, `platformRole`, `organizationId`,
@@ -3782,7 +3793,7 @@ page's Activity section, `connector:write` and `encryption:write` on their pages
 `invitation:create`, `invitation:cancel`, `member:update` and `member:delete` on the Organization
 page. A gated area's queries live inside the gate's children. The sidebar footer shows the operator's
 name (email when there is none) with the role label under it: Super admin, Admin or Manager (`src/lib/role-labels.ts`, also used by the role pickers).
-`agreement:write` gates nothing yet, because the panel has no control that publishes or links an agreement, and `customer:write` gates nothing yet, because the panel cannot change a customer.
+`agreement:write` gates the publish dialog on the Agreements pages (the panel has no control that links an agreement), and `customer:write` gates nothing yet, because the panel cannot change a customer.
 
 Every engine read and write fails with one class, `ApiError` (`src/services/api/api-error.ts`),
 registered as TanStack Query's `defaultError`

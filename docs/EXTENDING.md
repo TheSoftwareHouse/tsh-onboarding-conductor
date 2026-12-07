@@ -328,9 +328,11 @@ the common mistake: a declared family with nothing published fails every start o
 with `409` and the same code and missing `key`, and the engine logs a warning at boot for each such key of a
 published workflow; publish the agreement, then the workflow.
 
-Publishing a later version links it as `pending` to every onboarding that accepted an older one and
-sends each an `onboarding.agreement_pending` webhook, so
-`GET /v1/onboardings?agreementStatus=outdated` is the list of who owes the new one. Working
+Publishing a later version touches no onboarding: it creates no link and sends no webhook
+([0064](decisions/0064-agreement-publish-triggers-nothing.md)). `GET /v1/onboardings?agreementStatus=outdated`
+lists who is behind it. To ask them again, link the version by hand with `POST /v1/onboardings/:id/agreements`,
+which sends `onboarding.agreement_pending`; a consent-only workflow for this is planned (Story 1.7), not built.
+Pass `expectedVersion` on the publish to fail with `409 AGREEMENT_VERSION_MISMATCH` instead of cutting a version you did not expect. Working
 examples: `base-terms` on `accept_terms` in [`workflows/fixtures/base.workflow.json`](../workflows/fixtures/base.workflow.json),
 and `eu-b2c-terms` plus `eu-b2c-privacy-notice` on `collect_contact` in
 [`eu-b2c-individual-kyc-eea`](../workflows/built-in/). The root is the only place the array is

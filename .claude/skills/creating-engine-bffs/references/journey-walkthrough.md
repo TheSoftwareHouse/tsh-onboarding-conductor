@@ -25,7 +25,7 @@ curl -sS -w '\nHTTP %{http_code}\n' -X POST "$ENGINE/v1/admin/agreements" -H 'Co
 ```
 
 ```jsonc
-{"id":"01a0af29-f0ec-741a-9d31-429e5fb6b351","key":"base-terms","type":"terms_and_conditions","version":1,"publishedAt":"2026-09-17T11:39:16.585Z","linkedOnboardings":0}
+{"id":"01a0af29-f0ec-741a-9d31-429e5fb6b351","key":"base-terms","type":"terms_and_conditions","version":1,"publishedAt":"2026-09-17T11:39:16.585Z"}
 HTTP 201
 ```
 
@@ -136,47 +136,58 @@ HTTP 409
 
 ## Re-consent through the public accept route
 
-The customer accepted `base-terms` version 1 on the `accept_terms` step. An operator publishing
-version 2 links it to every onboarding that holds the family and marks their acceptance outdated:
+The customer accepted `base-terms` version 1 on the `accept_terms` step. An operator publishing a
+newer version changes nothing for that onboarding: the publish links no onboarding and sends no
+webhook. The customer reads `outdated` on the admin read until something asks them again. Today that
+is an operator linking the new version by hand; a consent-only workflow for an existing customer is
+planned (Story 1.7) and not built, so a BFF cannot start one yet.
+
+The admin routes below need an operator session. Locally with `ADMIN_AUTH_ENABLED=false` they are
+open; with it `true`, sign in at `POST /v1/auth/sign-in/email` and send the session cookie. The
+versions shown are 3 and not 2 because this run's database already held version 2 of the family;
+the engine numbers a family's versions without gaps from whatever is there.
 
 ```bash
 curl -sS -w '\nHTTP %{http_code}\n' -X POST "$ENGINE/v1/admin/agreements" -H 'Content-Type: application/json' -d '{"key":"base-terms","type":"terms_and_conditions"}'
 ```
 
 ```jsonc
-{"id":"01a0af2a-2d0e-77d2-bdc6-431906a9700b","key":"base-terms","type":"terms_and_conditions","version":2,"publishedAt":"2026-09-17T11:39:31.981Z","linkedOnboardings":1}
+{"id":"01a25001-c838-732f-8576-e7524b4782da","key":"base-terms","type":"terms_and_conditions","version":3,"publishedAt":"2026-12-07T10:17:03.797Z"}
 HTTP 201
 ```
 
-The admin read — `200` locally, admin-only everywhere else, so not a BFF's to proxy — shows what
-the onboarding now owes:
+The body may carry `expectedVersion`, the version the publish must produce, so two operators
+racing to publish do not both add a version; a mismatch answers `409 AGREEMENT_VERSION_MISMATCH`
+with the `currentVersion` and publishes nothing.
+
+The admin read — `200` locally, admin-only everywhere else, so not a BFF's to proxy — shows the
+onboarding behind the new version, `outdated`, with nothing linked to it:
 
 ```bash
-curl -sS "$ENGINE/v1/onboardings/$ONBOARDING_ID/agreements"
+curl -sS -w '\nHTTP %{http_code}\n' "$ENGINE/v1/onboardings/$ONBOARDING_ID/agreements"
 ```
 
 ```jsonc
-{
-  "onboardingId": "01a0af29-…",
-  "items": [
-    {
-      "key": "base-terms",
-      "type": "terms_and_conditions",
-      "latestAgreementId": "01a0af2a-2d0e-77d2-bdc6-431906a9700b",
-      "latestVersion": 2,
-      "acceptedVersion": 1,
-      "acceptedAt": "2026-09-17T11:39:31.836Z",
-      "status": "outdated",
-    },
-  ],
-}
+{"onboardingId":"01a25001-8c8f-77c8-98b7-537efe5e1496","items":[{"key":"base-terms","type":"terms_and_conditions","latestAgreementId":"01a25001-c838-732f-8576-e7524b4782da","latestVersion":3,"acceptedVersion":1,"acceptedAt":"2026-12-07T10:17:03.722Z","status":"outdated"}]}
+HTTP 200
 ```
 
-A BFF learns that same `id` from the `onboarding.agreement_pending` webhook the publish emitted.
-Here it is read off the admin route, locally, so the block stays self-contained:
+The id to link is `latestAgreementId`. Here it is read off the admin route:
 
 ```bash
 AGREEMENT_ID=$(curl -sS "$ENGINE/v1/onboardings/$ONBOARDING_ID/agreements" | python3 -c 'import sys,json;print(json.load(sys.stdin)["items"][0]["latestAgreementId"])')
+```
+
+An operator links that version to the onboarding. This call is the only thing that sends
+`onboarding.agreement_pending`, whose `agreement.id` is what a BFF then accepts:
+
+```bash
+curl -sS -w '\nHTTP %{http_code}\n' -X POST "$ENGINE/v1/onboardings/$ONBOARDING_ID/agreements" -H 'Content-Type: application/json' -d "{\"agreementId\":\"$AGREEMENT_ID\"}"
+```
+
+```jsonc
+{"onboardingId":"01a25001-8c8f-77c8-98b7-537efe5e1496","agreementId":"01a25001-c838-732f-8576-e7524b4782da","key":"base-terms","version":3,"created":true}
+HTTP 200
 ```
 
 Then the one public agreement route records the customer's answer:
@@ -186,7 +197,7 @@ curl -sS -w '\nHTTP %{http_code}\n' -X POST "$ENGINE/v1/onboardings/$ONBOARDING_
 ```
 
 ```jsonc
-{"onboardingId":"01a0af29-f10c-70ba-a8e8-4d9c92690abb","agreementId":"01a0af2a-2d0e-77d2-bdc6-431906a9700b","key":"base-terms","version":2,"acceptedAt":"2026-09-17T11:39:32.053Z"}
+{"onboardingId":"01a25001-8c8f-77c8-98b7-537efe5e1496","agreementId":"01a25001-c838-732f-8576-e7524b4782da","key":"base-terms","version":3,"acceptedAt":"2026-12-07T10:17:04.009Z"}
 HTTP 200
 ```
 

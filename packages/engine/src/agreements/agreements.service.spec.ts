@@ -1,15 +1,7 @@
 import { Logger } from '@nestjs/common';
 import { DataSource, EntityManager } from 'typeorm';
 import { AuditService } from '../audit/audit.service';
-import { OnboardingEntity } from '../onboardings/entity/onboarding.entity';
-import {
-  OnboardingAgreementsRepository,
-  type AgreementFanOutOnboarding,
-} from '../onboardings/onboarding-agreements.repository';
-import { WebhookService } from '../webhook/webhook.service';
-import { Workflow } from '../workflows/domain/workflow';
-import { WorkflowEntity } from '../workflows/entity/workflow.entity';
-import { WorkflowVersionEntity } from '../workflows/entity/workflow-version.entity';
+import { OnboardingAgreementsRepository } from '../onboardings/onboarding-agreements.repository';
 import { WorkflowRegistryService } from '../workflows/workflow-registry.service';
 import { AgreementKeyCatalog } from './agreement-key-catalog';
 import { AgreementsRepository } from './agreements.repository';
@@ -20,12 +12,11 @@ import { AgreementFamilyNotFoundException } from './errors/agreement-family-not-
 import { AgreementNotFoundException } from './errors/agreement-not-found.exception';
 import { AgreementTypeMismatchException } from './errors/agreement-type-mismatch.exception';
 import { AgreementVersionConflictException } from './errors/agreement-version-conflict.exception';
+import { AgreementVersionMismatchException } from './errors/agreement-version-mismatch.exception';
 
 const KEY = 'eu-b2c-terms';
 const OPERATOR = 'operator-oid';
 const ONBOARDING_A = '01912345-6789-7abc-8def-0123456789a1';
-const ONBOARDING_B = '01912345-6789-7abc-8def-0123456789a2';
-const WORKFLOW_VERSION_ID = '01912345-6789-7abc-8def-000000000wv1';
 
 const createAgreement = (
   version: number,
@@ -45,20 +36,6 @@ const createAgreement = (
     ...overrides,
   });
 
-const createOnboarding = (
-  id: string,
-  workflowVersionId: string = WORKFLOW_VERSION_ID,
-): AgreementFanOutOnboarding =>
-  Object.assign(new OnboardingEntity(), {
-    id,
-    workflowVersionId,
-    status: 'awaiting_user',
-    workflowVersion: Object.assign(new WorkflowVersionEntity(), {
-      version: 1,
-      workflow: Object.assign(new WorkflowEntity(), { key: 'eu-b2c-individual-kyc-eea' }),
-    }),
-  });
-
 /** A unique violation as the Postgres driver reports it, wrapped the way TypeORM wraps it. */
 const createUniqueViolation = (constraint: string) =>
   Object.assign(new Error('duplicate key value violates unique constraint'), {
@@ -66,15 +43,11 @@ const createUniqueViolation = (constraint: string) =>
   });
 
 function createSut() {
-  /** Records the order commit and enqueue happened in, which is the whole point of the split. */
-  const order: string[] = [];
   const manager = {} as EntityManager;
   const dataSource = {
     manager,
     transaction: jest.fn(async (callback: (tx: EntityManager) => Promise<unknown>) => {
-      const result = await callback(manager);
-      order.push('commit');
-      return result;
+      return callback(manager);
     }),
   } as unknown as DataSource;
 
@@ -90,22 +63,12 @@ function createSut() {
   const onboardingAgreementsRepository = {
     createPendingLinks: jest.fn().mockResolvedValue([]),
     acceptLink: jest.fn(),
-    findOnboardingsBelowVersion: jest.fn().mockResolvedValue([]),
-    findOnboardings: jest.fn().mockResolvedValue([]),
     findSummaries: jest.fn(),
   } as unknown as jest.Mocked<OnboardingAgreementsRepository>;
 
-  const workflow = { id: 'eu-b2c-individual-kyc-eea' } as unknown as Workflow;
   const workflowRegistryService = {
-    getByVersionId: jest.fn().mockResolvedValue(workflow),
     listAgreementReferences: jest.fn().mockResolvedValue(new Map()),
   } as unknown as jest.Mocked<WorkflowRegistryService>;
-
-  const webhookService = {
-    notifyAgreementPending: jest.fn().mockImplementation(async () => {
-      order.push('notify');
-    }),
-  } as unknown as jest.Mocked<WebhookService>;
 
   const auditService = {
     logAgreement: jest.fn(),
@@ -114,21 +77,17 @@ function createSut() {
   const agreementKeyCatalog = new AgreementKeyCatalog(agreementsRepository);
 
   return {
-    order,
     manager,
     dataSource,
     agreementsRepository,
     onboardingAgreementsRepository,
-    workflow,
     workflowRegistryService,
-    webhookService,
     auditService,
     sut: new AgreementsService(
       dataSource,
       agreementsRepository,
       onboardingAgreementsRepository,
       workflowRegistryService,
-      webhookService,
       auditService,
       agreementKeyCatalog,
     ),
@@ -196,194 +155,37 @@ describe('AgreementsService', () => {
   });
 
   describe('publish', () => {
-    it('links every onboarding behind the new version and notifies each of them once', async () => {
+    it('creates the version and files one published row, without any link count', async () => {
       const context = createSut();
       const published = createAgreement(2);
       context.agreementsRepository.createNextVersion.mockResolvedValue(published);
-      context.onboardingAgreementsRepository.findOnboardingsBelowVersion.mockResolvedValue([
-        { onboardingId: ONBOARDING_A, acceptedVersion: 1 },
-        { onboardingId: ONBOARDING_B, acceptedVersion: 1 },
-      ]);
-      context.onboardingAgreementsRepository.createPendingLinks.mockResolvedValue([
-        { onboardingId: ONBOARDING_A, created: true },
-        { onboardingId: ONBOARDING_B, created: true },
-      ]);
-      context.onboardingAgreementsRepository.findOnboardings.mockResolvedValue([
-        createOnboarding(ONBOARDING_A),
-        createOnboarding(ONBOARDING_B),
-      ]);
 
       const result = await context.sut.publish(KEY, 'terms_and_conditions', OPERATOR);
 
-      expect(result).toEqual({ agreement: published, linkedOnboardings: 2 });
-      expect(context.onboardingAgreementsRepository.createPendingLinks).toHaveBeenCalledWith(
+      expect(result).toBe(published);
+      expect(context.agreementsRepository.createNextVersion).toHaveBeenCalledWith(
         context.manager,
-        published,
-        [ONBOARDING_A, ONBOARDING_B],
+        KEY,
+        'terms_and_conditions',
+        undefined,
       );
-      expect(context.webhookService.notifyAgreementPending).toHaveBeenCalledTimes(2);
-      expect(context.webhookService.notifyAgreementPending).toHaveBeenNthCalledWith(
-        1,
-        createOnboarding(ONBOARDING_A),
-        context.workflow,
-        published,
-        1,
-      );
-      expect(context.webhookService.notifyAgreementPending).toHaveBeenNthCalledWith(
-        2,
-        createOnboarding(ONBOARDING_B),
-        context.workflow,
-        published,
-        1,
-      );
-    });
-
-    it('neither links nor notifies an onboarding that already accepted the new version', async () => {
-      const context = createSut();
-      const published = createAgreement(2);
-      context.agreementsRepository.createNextVersion.mockResolvedValue(published);
-      // Only A is behind: B accepted v2 already, so the fan-out's own query leaves it out.
-      context.onboardingAgreementsRepository.findOnboardingsBelowVersion.mockResolvedValue([
-        { onboardingId: ONBOARDING_A, acceptedVersion: 1 },
-      ]);
-      context.onboardingAgreementsRepository.createPendingLinks.mockResolvedValue([
-        { onboardingId: ONBOARDING_A, created: true },
-      ]);
-      context.onboardingAgreementsRepository.findOnboardings.mockResolvedValue([
-        createOnboarding(ONBOARDING_A),
-      ]);
-
-      const result = await context.sut.publish(KEY, 'terms_and_conditions', OPERATOR);
-
-      expect(result.linkedOnboardings).toBe(1);
-      expect(
-        context.onboardingAgreementsRepository.findOnboardingsBelowVersion,
-      ).toHaveBeenCalledWith(context.manager, published);
-      expect(context.onboardingAgreementsRepository.createPendingLinks).toHaveBeenCalledWith(
-        context.manager,
-        published,
-        [ONBOARDING_A],
-      );
-      expect(context.webhookService.notifyAgreementPending).toHaveBeenCalledTimes(1);
-      expect(context.webhookService.notifyAgreementPending).not.toHaveBeenCalledWith(
-        expect.objectContaining({ id: ONBOARDING_B }),
-        expect.anything(),
-        expect.anything(),
-        expect.anything(),
-      );
-    });
-
-    it('links nothing at all when no onboarding is behind the new version', async () => {
-      const context = createSut();
-      context.agreementsRepository.createNextVersion.mockResolvedValue(createAgreement(2));
-
-      const result = await context.sut.publish(KEY, 'terms_and_conditions', OPERATOR);
-
-      expect(result.linkedOnboardings).toBe(0);
-      expect(context.onboardingAgreementsRepository.createPendingLinks).not.toHaveBeenCalled();
-      expect(context.webhookService.notifyAgreementPending).not.toHaveBeenCalled();
-    });
-
-    it('does not notify a link the insert found already there, so a retry cannot notify twice', async () => {
-      const context = createSut();
-      const published = createAgreement(2);
-      context.agreementsRepository.createNextVersion.mockResolvedValue(published);
-      context.onboardingAgreementsRepository.findOnboardingsBelowVersion.mockResolvedValue([
-        { onboardingId: ONBOARDING_A, acceptedVersion: 1 },
-        { onboardingId: ONBOARDING_B, acceptedVersion: 1 },
-      ]);
-      context.onboardingAgreementsRepository.createPendingLinks.mockResolvedValue([
-        { onboardingId: ONBOARDING_A, created: true },
-        { onboardingId: ONBOARDING_B, created: false },
-      ]);
-      context.onboardingAgreementsRepository.findOnboardings.mockResolvedValue([
-        createOnboarding(ONBOARDING_A),
-      ]);
-
-      const result = await context.sut.publish(KEY, 'terms_and_conditions', OPERATOR);
-
-      expect(context.onboardingAgreementsRepository.findOnboardings).toHaveBeenCalledWith(
-        context.manager,
-        [ONBOARDING_A],
-      );
-      expect(result.linkedOnboardings).toBe(1);
-      expect(context.webhookService.notifyAgreementPending).toHaveBeenCalledTimes(1);
-    });
-
-    it('enqueues every notification only after the transaction has committed', async () => {
-      const context = createSut();
-      const published = createAgreement(2);
-      context.agreementsRepository.createNextVersion.mockResolvedValue(published);
-      context.onboardingAgreementsRepository.findOnboardingsBelowVersion.mockResolvedValue([
-        { onboardingId: ONBOARDING_A, acceptedVersion: 1 },
-        { onboardingId: ONBOARDING_B, acceptedVersion: 1 },
-      ]);
-      context.onboardingAgreementsRepository.createPendingLinks.mockResolvedValue([
-        { onboardingId: ONBOARDING_A, created: true },
-        { onboardingId: ONBOARDING_B, created: true },
-      ]);
-      context.onboardingAgreementsRepository.findOnboardings.mockResolvedValue([
-        createOnboarding(ONBOARDING_A),
-        createOnboarding(ONBOARDING_B),
-      ]);
-
-      await context.sut.publish(KEY, 'terms_and_conditions', OPERATOR);
-
-      expect(context.order).toEqual(['commit', 'notify', 'notify']);
-    });
-
-    it('enqueues nothing when the transaction fails', async () => {
-      const context = createSut();
-      context.agreementsRepository.createNextVersion.mockRejectedValue(
-        createUniqueViolation('uq_agreement_versions_agreement_version'),
-      );
-
-      await expect(context.sut.publish(KEY, 'terms_and_conditions', OPERATOR)).rejects.toThrow(
-        AgreementVersionConflictException,
-      );
-
-      expect(context.webhookService.notifyAgreementPending).not.toHaveBeenCalled();
-      expect(context.order).toEqual([]);
-    });
-
-    it('writes one linked row per created link and one published row for the version', async () => {
-      const context = createSut();
-      const published = createAgreement(2);
-      context.agreementsRepository.createNextVersion.mockResolvedValue(published);
-      context.onboardingAgreementsRepository.findOnboardingsBelowVersion.mockResolvedValue([
-        { onboardingId: ONBOARDING_A, acceptedVersion: 1 },
-      ]);
-      context.onboardingAgreementsRepository.createPendingLinks.mockResolvedValue([
-        { onboardingId: ONBOARDING_A, created: true },
-      ]);
-      context.onboardingAgreementsRepository.findOnboardings.mockResolvedValue([
-        createOnboarding(ONBOARDING_A),
-      ]);
-
-      await context.sut.publish(KEY, 'terms_and_conditions', OPERATOR);
-
-      expect(context.auditService.logAgreement).toHaveBeenCalledTimes(2);
-      expect(context.auditService.logAgreement).toHaveBeenNthCalledWith(1, context.manager, {
-        action: 'agreement.linked',
-        resourceId: ONBOARDING_A,
-        metadata: {
-          agreementId: published.agreementVersionId,
-          key: KEY,
-          version: 2,
-          origin: 'version_published',
-        },
-      });
-      expect(context.auditService.logAgreement).toHaveBeenNthCalledWith(2, context.manager, {
+      expect(context.auditService.logAgreement).toHaveBeenCalledTimes(1);
+      expect(context.auditService.logAgreement).toHaveBeenCalledWith(context.manager, {
         action: 'agreement.version_published',
         actorId: OPERATOR,
         resourceId: published.agreementVersionId,
-        metadata: {
-          key: KEY,
-          type: 'terms_and_conditions',
-          version: 2,
-          linkedOnboardings: 1,
-        },
+        metadata: { key: KEY, type: 'terms_and_conditions', version: 2 },
       });
+    });
+
+    it('touches no onboarding: no link, no onboarding lookup, no notification', async () => {
+      const context = createSut();
+      context.agreementsRepository.createNextVersion.mockResolvedValue(createAgreement(2));
+
+      await context.sut.publish(KEY, 'terms_and_conditions', OPERATOR);
+
+      expect(context.onboardingAgreementsRepository.createPendingLinks).not.toHaveBeenCalled();
+      expect(context.onboardingAgreementsRepository.findSummaries).not.toHaveBeenCalled();
     });
 
     it('lets a type mismatch from the repository through untouched, writing no audit row', async () => {
@@ -397,7 +199,25 @@ describe('AgreementsService', () => {
       );
 
       expect(context.auditService.logAgreement).not.toHaveBeenCalled();
-      expect(context.webhookService.notifyAgreementPending).not.toHaveBeenCalled();
+    });
+
+    it('hands expectedVersion to the repository and lets its mismatch through, writing no audit row', async () => {
+      const context = createSut();
+      context.agreementsRepository.createNextVersion.mockRejectedValue(
+        new AgreementVersionMismatchException(KEY, 1, 2),
+      );
+
+      await expect(context.sut.publish(KEY, 'terms_and_conditions', OPERATOR, 1)).rejects.toThrow(
+        AgreementVersionMismatchException,
+      );
+
+      expect(context.agreementsRepository.createNextVersion).toHaveBeenCalledWith(
+        context.manager,
+        KEY,
+        'terms_and_conditions',
+        1,
+      );
+      expect(context.auditService.logAgreement).not.toHaveBeenCalled();
     });
 
     it('publishes version one of a family nothing was ever published under', async () => {
@@ -407,12 +227,7 @@ describe('AgreementsService', () => {
 
       const result = await context.sut.publish(KEY, 'terms_and_conditions', OPERATOR);
 
-      expect(result).toEqual({ agreement: published, linkedOnboardings: 0 });
-      expect(context.agreementsRepository.createNextVersion).toHaveBeenCalledWith(
-        context.manager,
-        KEY,
-        'terms_and_conditions',
-      );
+      expect(result).toBe(published);
     });
 
     it('reports the losing half of two concurrent publishes as a version conflict', async () => {
@@ -424,6 +239,7 @@ describe('AgreementsService', () => {
       await expect(context.sut.publish(KEY, 'terms_and_conditions', OPERATOR)).rejects.toThrow(
         AgreementVersionConflictException,
       );
+      expect(context.auditService.logAgreement).not.toHaveBeenCalled();
     });
 
     it('leaves a unique violation on another constraint alone', async () => {
@@ -434,62 +250,6 @@ describe('AgreementsService', () => {
       await expect(context.sut.publish(KEY, 'terms_and_conditions', OPERATOR)).rejects.toBe(
         failure,
       );
-    });
-
-    it('resolves each workflow revision once, however many onboardings share it', async () => {
-      const context = createSut();
-      const published = createAgreement(2);
-      context.agreementsRepository.createNextVersion.mockResolvedValue(published);
-      context.onboardingAgreementsRepository.findOnboardingsBelowVersion.mockResolvedValue([
-        { onboardingId: ONBOARDING_A, acceptedVersion: 1 },
-        { onboardingId: ONBOARDING_B, acceptedVersion: 1 },
-      ]);
-      context.onboardingAgreementsRepository.createPendingLinks.mockResolvedValue([
-        { onboardingId: ONBOARDING_A, created: true },
-        { onboardingId: ONBOARDING_B, created: true },
-      ]);
-      context.onboardingAgreementsRepository.findOnboardings.mockResolvedValue([
-        createOnboarding(ONBOARDING_A),
-        createOnboarding(ONBOARDING_B),
-      ]);
-
-      await context.sut.publish(KEY, 'terms_and_conditions', OPERATOR);
-
-      expect(context.workflowRegistryService.getByVersionId).toHaveBeenCalledTimes(1);
-      expect(context.workflowRegistryService.getByVersionId).toHaveBeenCalledWith(
-        WORKFLOW_VERSION_ID,
-      );
-    });
-
-    it('keeps the publish when one onboarding is on a revision that no longer loads', async () => {
-      const context = createSut();
-      const published = createAgreement(2);
-      const unavailableVersionId = '01912345-6789-7abc-8def-000000000wv2';
-      context.agreementsRepository.createNextVersion.mockResolvedValue(published);
-      context.onboardingAgreementsRepository.findOnboardingsBelowVersion.mockResolvedValue([
-        { onboardingId: ONBOARDING_A, acceptedVersion: 1 },
-        { onboardingId: ONBOARDING_B, acceptedVersion: 1 },
-      ]);
-      context.onboardingAgreementsRepository.createPendingLinks.mockResolvedValue([
-        { onboardingId: ONBOARDING_A, created: true },
-        { onboardingId: ONBOARDING_B, created: true },
-      ]);
-      context.onboardingAgreementsRepository.findOnboardings.mockResolvedValue([
-        createOnboarding(ONBOARDING_A, WORKFLOW_VERSION_ID),
-        createOnboarding(ONBOARDING_B, unavailableVersionId),
-      ]);
-      context.workflowRegistryService.getByVersionId.mockImplementation(async (versionId) => {
-        if (versionId === unavailableVersionId) {
-          throw new Error('WORKFLOW_NOT_FOUND');
-        }
-
-        return context.workflow;
-      });
-
-      const result = await context.sut.publish(KEY, 'terms_and_conditions', OPERATOR);
-
-      expect(result.linkedOnboardings).toBe(2);
-      expect(context.webhookService.notifyAgreementPending).toHaveBeenCalledTimes(1);
     });
   });
 
@@ -678,17 +438,6 @@ describe('AgreementsService', () => {
       ).resolves.toBe(false);
 
       expect(context.auditService.logAgreement).not.toHaveBeenCalled();
-    });
-
-    it('never notifies of its own accord, leaving that to the caller past its commit', async () => {
-      const context = createSut();
-      context.onboardingAgreementsRepository.createPendingLinks.mockResolvedValue([
-        { onboardingId: ONBOARDING_A, created: true },
-      ]);
-
-      await context.sut.linkPending(context.manager, createAgreement(1), ONBOARDING_A, 'manual');
-
-      expect(context.webhookService.notifyAgreementPending).not.toHaveBeenCalled();
     });
   });
 });

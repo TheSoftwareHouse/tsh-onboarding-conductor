@@ -272,8 +272,8 @@ export class OnboardingsService {
    *
    * Idempotent, and at most one notification per link: `linkPending` reports whether the pair was
    * already linked, and a repeat enqueues nothing. The notification goes out only once the
-   * transaction has committed, for the same reason the publish fan-out waits — an outbox row for
-   * a rolled-back link would announce an agreement nobody owes.
+   * transaction has committed: an outbox row for a rolled-back link would announce an agreement
+   * nobody owes.
    */
   async linkAgreement(
     onboardingId: string,
@@ -334,10 +334,9 @@ export class OnboardingsService {
    * simply leaves the family `outdated`.
    *
    * It is gated on the link already existing, and that is what keeps this route from being a
-   * second, unguarded way to create one: the pair must already be linked by a start, a submit, a
-   * publish or an operator's `POST /agreements`, all of which decide which families an onboarding
-   * owes. Without it, anyone holding an onboarding id could attach any published version to it and
-   * make the next publish of that family notify the client's endpoint.
+   * second, unguarded way to create one: the pair must already be linked by a start, a submit or
+   * an operator's `POST /agreements`, all of which decide which families an onboarding owes.
+   * Without it, anyone holding an onboarding id could attach any published version to it.
    */
   async acceptAgreement(
     onboardingId: string,

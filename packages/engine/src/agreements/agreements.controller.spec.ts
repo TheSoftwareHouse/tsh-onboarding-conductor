@@ -9,7 +9,7 @@ import {
   type AdminAuthenticatedRequest,
 } from '../auth/admin-session.guard';
 import { AgreementsController } from './agreements.controller';
-import type { AgreementsService, PublishedAgreement } from './agreements.service';
+import type { AgreementsService } from './agreements.service';
 import {
   AgreementFamilyParamsDto,
   ListAgreementFamiliesQueryDto,
@@ -79,12 +79,9 @@ describe('AgreementsController', () => {
   });
 
   describe('publish', () => {
-    it('publishes under the operator behind the token and reports the fan-out it caused', async () => {
+    it('publishes under the operator behind the token and reports the published version', async () => {
       const service = createServiceStub();
-      const published: PublishedAgreement = {
-        agreement: createAgreement(2),
-        linkedOnboardings: 3,
-      };
+      const published = createAgreement(2);
       service.publish.mockResolvedValue(published);
       const controller = new AgreementsController(service);
       const dto = Object.assign(new PublishAgreementRequestDto(), {
@@ -94,23 +91,24 @@ describe('AgreementsController', () => {
 
       const response = await controller.publish(dto, createRequest({ userId: 'operator-oid' }));
 
-      expect(service.publish).toHaveBeenCalledWith(KEY, 'terms_and_conditions', 'operator-oid');
+      expect(service.publish).toHaveBeenCalledWith(
+        KEY,
+        'terms_and_conditions',
+        'operator-oid',
+        undefined,
+      );
       expect(response).toEqual({
-        id: published.agreement.agreementVersionId,
+        id: published.agreementVersionId,
         key: KEY,
         type: 'terms_and_conditions',
         version: 2,
         publishedAt: '2026-02-01T00:00:00.000Z',
-        linkedOnboardings: 3,
       });
     });
 
     it('names the unknown actor when the guard established no identity', async () => {
       const service = createServiceStub();
-      service.publish.mockResolvedValue({
-        agreement: createAgreement(1),
-        linkedOnboardings: 0,
-      });
+      service.publish.mockResolvedValue(createAgreement(1));
       const controller = new AgreementsController(service);
       const dto = Object.assign(new PublishAgreementRequestDto(), {
         key: KEY,
@@ -123,13 +121,34 @@ describe('AgreementsController', () => {
         KEY,
         'terms_and_conditions',
         ADMIN_ACCESS_UNKNOWN_ACTOR,
+        undefined,
       );
+    });
+
+    it('passes expectedVersion on to the service', async () => {
+      const service = createServiceStub();
+      service.publish.mockResolvedValue(createAgreement(1));
+      const controller = new AgreementsController(service);
+      const dto = Object.assign(new PublishAgreementRequestDto(), {
+        key: KEY,
+        type: 'terms_and_conditions' as const,
+        expectedVersion: 1,
+      });
+
+      await controller.publish(dto, createRequest({ userId: 'operator-oid' }));
+
+      expect(service.publish).toHaveBeenCalledWith(KEY, 'terms_and_conditions', 'operator-oid', 1);
     });
 
     it.each([
       ['a key outside the identifier shape', { key: 'EU B2C Terms', type: 'terms_and_conditions' }],
       ['a type outside the declared classifications', { key: KEY, type: 'marketing_consent' }],
       ['a missing key', { type: 'terms_and_conditions' }],
+      ['an expectedVersion of 0', { key: KEY, type: 'terms_and_conditions', expectedVersion: 0 }],
+      [
+        'a fractional expectedVersion',
+        { key: KEY, type: 'terms_and_conditions', expectedVersion: 1.5 },
+      ],
     ])('rejects %s', async (_case, body) => {
       await expect(validate(body, PublishAgreementRequestDto)).rejects.toThrow(BadRequestException);
     });

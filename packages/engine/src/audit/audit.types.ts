@@ -177,10 +177,9 @@ export const API_FAILURE_ACTIONS = ['api.request_rejected', 'api.request_failed'
 export type ApiFailureAuditAction = (typeof API_FAILURE_ACTIONS)[number];
 
 /**
- * The three facts the agreement feature records. Two of them describe work the engine started on
- * its own initiative — the fan-out a publish performs across every onboarding that is now behind,
- * and the links an onboarding start creates — which is why they are audit rows rather than log
- * lines: nothing else in the system records that the engine decided an onboarding owes something.
+ * The three facts the agreement feature records. The links an onboarding start creates are work the
+ * engine started on its own initiative, which is why they are audit rows rather than log lines:
+ * nothing else in the system records that the engine decided an onboarding owes something.
  */
 export const AGREEMENT_AUDIT_ACTIONS = [
   'agreement.version_published',
@@ -754,12 +753,11 @@ export type ApiFailureAuditInput = {
 export const AGREEMENT_AUDIT_RESOURCE_TYPE = 'agreement';
 
 /**
- * What caused a link to exist: the onboarding's own workflow declaring the family at start, the
- * publish fan-out reaching an onboarding that was already behind, or an operator linking it by
- * hand. Reading the trail, this is the difference between a link the user was always going to be
- * asked for and one the engine imposed on an onboarding already in flight.
+ * What caused a link to exist: the onboarding's own workflow declaring the family at start, or an
+ * operator linking it by hand. Rows written by an earlier build may carry `version_published`, the
+ * publish fan-out that no longer exists.
  */
-export type AgreementLinkOrigin = 'onboarding_start' | 'version_published' | 'manual';
+export type AgreementLinkOrigin = 'onboarding_start' | 'manual';
 
 /** What caused a link to flip: the declaring step's acceptance field, or the accept endpoint. */
 export type AgreementAcceptOrigin = 'step_submit' | 'manual';
@@ -768,8 +766,6 @@ export type AgreementVersionPublishedAuditMetadata = {
   key: string;
   type: AgreementType;
   version: number;
-  /** How many onboardings the publish linked — the fan-out's size, as it was decided. */
-  linkedOnboardings: number;
 };
 
 export type AgreementLinkedAuditMetadata = {
