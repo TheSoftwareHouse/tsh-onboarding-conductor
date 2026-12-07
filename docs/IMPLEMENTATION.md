@@ -615,7 +615,7 @@ The projection is shared with the CSV export (§8, Export): `listPersistedDataFi
 and the export therefore show the same fields. `CustomersModule` imports `WorkflowsModule` and must
 never import `OnboardingsModule`, which imports it; the onboarding and agreement entities are reached
 through the transaction's `manager`. No document expiry is stored, so the page shows "Not known"
-until Story 3.4. Decision record [0061](decisions/0061-customer-detail-reads.md) has the reasoning.
+until Story 3.4. Decision record [0062](decisions/0062-customer-detail-reads.md) has the reasoning.
 
 ### Two registries instead of a checked-in schema
 
