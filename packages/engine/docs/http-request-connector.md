@@ -91,6 +91,16 @@ URL parser reads either as navigation. `payload` and `secrets` values, and every
 `request.query`, `request.headers` and `request.body`, are not changed by this: `request.query`
 values are encoded when the query string is built, and the rest is not part of the URL.
 
+## Announcing a new customer
+
+To tell the consumer's endpoint about a new customer, put an `http-call` step after the `create-customer` step and send `{{execution.customerId}}`, `{{execution.onboardingId}}` and `{{execution.customerExternalId}}` in its body. `test/customer-created-notification.e2e-spec.ts` is the executable example ([spec](../test/customer-created-notification.e2e-spec.ts)); the reader-facing version is the guide "Announcing a new customer" on the documentation site.
+
+- The call fires on the client's submit of the `http-call` step, not on the `create-customer` submit. A front end or BFF must submit the field-less step with `{}`.
+- Write `{{execution.customerExternalId}}` as a whole JSON value. It is `null` when no external ID was passed at start; embedded in text it fails the call.
+- Do not put the call on the step that creates the customer. A connector on that step sees `customerId: null`, because the customer is created only after the step is accepted (ADR 0057 section 1).
+- One step calls one endpoint. To reach several targets, the consumer fans out, or the workflow chains several `http-call` steps.
+- The `notify` step type does not do this. It delivers an e-mail or SMS to the person, and its delivery adapters read only their mapped `payload` keys, never `execution.*`.
+
 ## Secrets
 
 Values that must not live in workflow JSON come from the `HTTP_CONNECTOR_SECRETS` environment

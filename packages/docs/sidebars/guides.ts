@@ -13,6 +13,7 @@ const sidebars: SidebarsConfig = {
         'introduction',
         'getting-started',
         'your-first-onboarding',
+        'announcing-a-new-customer',
         'configuration',
         'extending',
       ],
