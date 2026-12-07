@@ -1,6 +1,6 @@
-# 0059. The admin customer API reads customers, looks them up by external ID and changes it
+# 0061. The admin customer API reads customers, looks them up by external ID and changes it
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-03
 - **Tags:** customers, api, auth, audit, persistence
 - **Supersedes:** —

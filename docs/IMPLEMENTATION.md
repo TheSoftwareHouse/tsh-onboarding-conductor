@@ -575,7 +575,7 @@ onboardings keep the value they ran with), and writes the `customer.external_id_
 `(organization_id, external_id)` stays the last line of defence. The customer is read through
 `GET /v1/admin/customers` (filter `externalId`) and `GET /v1/admin/customers/:id`; both answer
 `404 CUSTOMER_NOT_FOUND` for another organization's id exactly as for an unknown one. Decision
-record [0059](decisions/0059-customer-api-external-id.md) has the reasoning.
+record [0061](decisions/0061-customer-api-external-id.md) has the reasoning.
 
 **Searching the list.** `GET /v1/admin/customers?search=` matches the customer ID exactly, only when
 the text is a UUID (`isUUID`; any other text would make Postgres fail with `invalid input syntax for

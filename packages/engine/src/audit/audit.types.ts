@@ -192,7 +192,7 @@ export type AgreementAuditAction = (typeof AGREEMENT_AUDIT_ACTIONS)[number];
 
 /**
  * An operator setting, changing or clearing a customer's external ID through the admin API
- * (ADR 0059), or reading the customer's collected data (ADR 0062).
+ * (ADR 0061), or reading the customer's collected data (ADR 0062).
  */
 export const CUSTOMER_AUDIT_ACTIONS = [
   'customer.external_id_changed',

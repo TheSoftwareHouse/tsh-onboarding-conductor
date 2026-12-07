@@ -33,7 +33,7 @@ import { UpdateCustomerRequestDto } from './dto/update-customer.request.dto';
 /**
  * Admin surface for the organization's customers: read one, find one by its external ID, and set,
  * change or clear that ID. Every route is guarded; API-key access for integrators is a later
- * story (ADR 0059).
+ * story (ADR 0061).
  */
 @ApiTags(API_TAGS.adminCustomers.name)
 @Controller('v1/admin/customers')
