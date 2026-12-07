@@ -28,6 +28,8 @@ describe('admin permissions', () => {
         'workflow:publish',
         'agreement:read',
         'agreement:write',
+        'customer:read',
+        'customer:write',
       ].sort(),
     );
   });

@@ -15,6 +15,8 @@ One product version covers the whole monorepo. Every pull request adds its line 
   `create-customer` sends the consumer's endpoint the customer ID, the onboarding ID and the
   external ID (`null` when none was set). An e2e spec checks the sent body against the stored
   customer.
+- Admin API — `GET /v1/admin/customers` (filter `externalId`, paginated as `{ items, meta }`), `GET /v1/admin/customers/:id` and `PATCH /v1/admin/customers/:id` read a customer and set, change or clear its external ID. A change rewrites the copy on the customer's unfinished onboardings, writes `customer.external_id_changed` to the audit log, and answers `409 CUSTOMER_EXTERNAL_ID_TAKEN` when a customer, or an unfinished onboarding without a customer, already holds the value, the rule starting an onboarding applies. Another organization's customer is `404 CUSTOMER_NOT_FOUND`.
+- Admin API — A `customer` permission (`read`, `write`) gates those routes; `admin` and `manager` hold both, and `GET /v1/admin/session` lists them.
 - Organization ownership — Agreements, workflows and onboardings belong to an organization
   (`organization_id`, a foreign key to better-auth's `auth."organization"` with `ON DELETE RESTRICT`).
   Migration `0004` creates a `Default organisation` when none exists, or adopts the oldest, and

@@ -21,6 +21,8 @@ const MEMBER_PERMISSIONS = [
   'workflow:publish',
   'agreement:read',
   'agreement:write',
+  'customer:read',
+  'customer:write',
 ];
 
 const OWNER_PERMISSIONS = [

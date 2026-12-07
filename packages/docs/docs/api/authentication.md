@@ -84,11 +84,11 @@ Send the code to `POST /v1/auth/two-factor/verify-totp` with that challenge cook
 
 Authorization is by organization. An operator belongs to organizations as an `admin` or a `manager`, and the session has one active organization (the oldest one they belong to, until they switch). Each route names the permission it needs, and the operator's role in the active organization must hold it. A platform `superadmin` holds every permission and is also an `admin` member of every organization, kept so by the engine; their membership follows the platform role, so changing or removing it from the organization is refused with `403` `SUPERADMIN_MEMBERSHIP`. There is no `owner` and no `member` role: a request that sends `role: "owner"` or `role: "member"` is refused with `400` `Role not found: <role>`.
 
-| Role                   | Holds                                                                                                                                                                                                          |
-| ---------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Organization `admin`   | Every permission below                                                                                                                                                                                         |
-| Organization `manager` | `onboarding:read`, `onboarding:review`, `onboarding:export`, `workflow:read`, `workflow:write`, `workflow:publish`, `agreement:read` and `agreement:write`; no `connector`, `encryption` or `audit` permission |
-| Platform `superadmin`  | Every permission below, in any organization or none; an `admin` member of every organization                                                                                                                   |
+| Role                   | Holds                                                                                                                                                                                                                                             |
+| ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Organization `admin`   | Every permission below                                                                                                                                                                                                                            |
+| Organization `manager` | `onboarding:read`, `onboarding:review`, `onboarding:export`, `workflow:read`, `workflow:write`, `workflow:publish`, `agreement:read`, `agreement:write`, `customer:read` and `customer:write`; no `connector`, `encryption` or `audit` permission |
+| Platform `superadmin`  | Every permission below, in any organization or none; an `admin` member of every organization                                                                                                                                                      |
 
 | Permission          | Routes                                                                          |
 | ------------------- | ------------------------------------------------------------------------------- |
@@ -105,6 +105,8 @@ Authorization is by organization. An operator belongs to organizations as an `ad
 | `audit:read`        | `GET /v1/admin/audit`                                                           |
 | `agreement:read`    | `GET /v1/admin/agreements`                                                      |
 | `agreement:write`   | Publishing an agreement version, and linking one to an onboarding               |
+| `customer:read`     | `GET /v1/admin/customers` and `GET /v1/admin/customers/{id}`                    |
+| `customer:write`    | `PATCH /v1/admin/customers/{id}`                                                |
 
 ### Refusals
 
@@ -151,7 +153,9 @@ $ curl -s -b cookies.txt http://localhost:3000/v1/admin/session
     "workflow:write",
     "workflow:publish",
     "agreement:read",
-    "agreement:write"
+    "agreement:write",
+    "customer:read",
+    "customer:write"
   ]
 }
 ```
