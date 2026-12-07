@@ -185,6 +185,10 @@ class InMemoryWorkflowsRepository {
     this.inScope(scopes),
   );
 
+  findPublished = jest.fn(async (_manager: unknown, scopes: readonly WorkflowScope[]) =>
+    this.inScope(scopes).filter((row) => row.status === 'published'),
+  );
+
   findRevision = jest.fn(
     async (_manager: unknown, scopes: readonly WorkflowScope[], name: string, version: number) =>
       this.inScope(scopes).find((row) => row.workflow.key === name && row.version === version) ??
@@ -574,6 +578,19 @@ describe('WorkflowRegistryService', () => {
     });
 
     await expect(registry.getById('base')).rejects.toThrow(WorkflowNotFoundException);
+  });
+
+  describe('listDeclaredAgreementKeys', () => {
+    it('groups keys across published workflows and ignores drafts and retired versions', async () => {
+      repository.rows.set('other@1', createStoredWorkflow('other', 1, 'published'));
+      repository.rows.set('drafted@1', createStoredWorkflow('drafted', 1, 'draft'));
+      repository.rows.set('retired@1', createStoredWorkflow('retired', 1, 'retired'));
+      repository.rows.set('base@2', createStoredWorkflow('base', 2, 'published'));
+
+      const declared = await service.listDeclaredAgreementKeys();
+
+      expect([...declared]).toEqual([['base-terms', ['base', 'other']]]);
+    });
   });
 
   describe('listForAdmin', () => {

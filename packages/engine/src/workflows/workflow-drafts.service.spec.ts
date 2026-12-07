@@ -1,4 +1,6 @@
 import type { DataSource, EntityManager } from 'typeorm';
+import type { AgreementKeyCatalog } from '../agreements/agreement-key-catalog';
+import { DraftAgreementNotPublishedException } from './errors/draft-agreement-not-published.exception';
 import type { AuditService } from '../audit/audit.service';
 import { WorkflowDraftExistsException } from './errors/workflow-draft-exists.exception';
 import { WorkflowDraftInUseException } from './errors/workflow-draft-in-use.exception';
@@ -79,7 +81,7 @@ const createService = () => {
     getActiveScopes: jest.fn().mockReturnValue(ACTIVE_SCOPES),
   } as unknown as jest.Mocked<WorkflowRegistryService>;
   const compilation = {
-    compile: jest.fn().mockResolvedValue({}),
+    compile: jest.fn().mockResolvedValue({ definition: {} }),
   } as unknown as jest.Mocked<WorkflowCompilationService>;
   const fileLoader = {
     hasRevision: jest.fn().mockResolvedValue(false),
@@ -88,12 +90,17 @@ const createService = () => {
     logWorkflowDraft: jest.fn().mockResolvedValue(undefined),
   } as unknown as jest.Mocked<AuditService>;
 
+  const agreements = {
+    findUnpublished: jest.fn().mockResolvedValue([]),
+  } as unknown as jest.Mocked<AgreementKeyCatalog>;
+
   return {
     dataSource,
     repository,
     compilation,
     fileLoader,
     audit,
+    agreements,
     service: new WorkflowDraftsService(
       dataSource,
       repository,
@@ -101,6 +108,7 @@ const createService = () => {
       compilation,
       fileLoader,
       audit,
+      agreements,
     ),
   };
 };
@@ -590,6 +598,53 @@ describe('WorkflowDraftsService', () => {
         actorId: OPERATOR,
         resourceId: 'version-uuid',
         metadata: { workflowId: 'flow', version: 3 },
+      });
+    });
+
+    describe('declared agreements', () => {
+      const declare = (context: ReturnType<typeof setup>, keys: string[]) =>
+        context.compilation.compile.mockResolvedValue({
+          definition: { agreements: keys.map((key) => ({ key })) },
+        } as never);
+
+      it('refuses with the first key that has no published version and writes nothing', async () => {
+        const context = setup();
+
+        declare(context, ['terms', 'privacy', 'marketing']);
+        context.agreements.findUnpublished.mockResolvedValue(['privacy', 'marketing']);
+
+        const error = await context.service.publish('flow', 3, OPERATOR).catch((e: unknown) => e);
+
+        expect(error).toBeInstanceOf(DraftAgreementNotPublishedException);
+        expect(error).toMatchObject({
+          response: { code: 'AGREEMENT_NOT_PUBLISHED', key: 'privacy' },
+        });
+        expect(context.agreements.findUnpublished).toHaveBeenCalledWith(manager, [
+          'terms',
+          'privacy',
+          'marketing',
+        ]);
+        expectNothingWritten(context);
+      });
+
+      it('publishes when every declared key resolves', async () => {
+        const context = setup();
+
+        declare(context, ['terms']);
+        context.agreements.findUnpublished.mockResolvedValue([]);
+
+        await expect(context.service.publish('flow', 3, OPERATOR)).resolves.toMatchObject({
+          version: 3,
+        });
+        expect(context.repository.publishDraft).toHaveBeenCalled();
+      });
+
+      it('never queries agreements for a document declaring none', async () => {
+        const context = setup();
+
+        await context.service.publish('flow', 3, OPERATOR);
+
+        expect(context.agreements.findUnpublished).not.toHaveBeenCalled();
       });
     });
 

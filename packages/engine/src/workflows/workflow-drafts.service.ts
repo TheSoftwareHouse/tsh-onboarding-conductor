@@ -1,5 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { DataSource, EntityManager } from 'typeorm';
+import { AgreementKeyCatalog } from '../agreements/agreement-key-catalog';
 import { AuditService } from '../audit/audit.service';
 import { isUniqueViolation } from '../database/unique-violation';
 import type { AdminWorkflowDraftResponseDto } from './dto/admin-workflow-draft.response.dto';
@@ -7,6 +8,7 @@ import type { AdminWorkflowPublicationResponseDto } from './dto/admin-workflow-p
 import type { AdminWorkflowVersionDocumentResponseDto } from './dto/admin-workflow-version-document.response.dto';
 import { MAX_WORKFLOW_VERSION } from './dto/workflow-version.params.dto';
 import type { WorkflowVersionEntity } from './entity/workflow-version.entity';
+import { DraftAgreementNotPublishedException } from './errors/draft-agreement-not-published.exception';
 import { WorkflowDraftExistsException } from './errors/workflow-draft-exists.exception';
 import { WorkflowDraftInUseException } from './errors/workflow-draft-in-use.exception';
 import { WorkflowInvalidException } from './errors/workflow-invalid.exception';
@@ -53,6 +55,7 @@ export class WorkflowDraftsService {
     private readonly workflowCompilationService: WorkflowCompilationService,
     private readonly workflowFileLoaderService: WorkflowFileLoaderService,
     private readonly auditService: AuditService,
+    private readonly agreementKeyCatalog: AgreementKeyCatalog,
   ) {}
 
   async create(document: unknown, operator: string): Promise<AdminWorkflowDraftResponseDto> {
@@ -197,7 +200,15 @@ export class WorkflowDraftsService {
         throw new WorkflowVersionExistsException(workflowId, version);
       }
 
-      await this.workflowCompilationService.compile(draft.definition, manager);
+      const { definition } = await this.workflowCompilationService.compile(
+        draft.definition,
+        manager,
+      );
+
+      await this.assertAgreementsPublished(
+        manager,
+        (definition.agreements ?? []).map(({ key }) => key),
+      );
 
       const published = await this.workflowsRepository.publishDraft(
         manager,
@@ -219,6 +230,22 @@ export class WorkflowDraftsService {
 
       return { ...this.toResponse(published), name: label ?? published.workflow.name ?? null };
     });
+  }
+
+  /** Refuses with the first declared key that has no published version, as an onboarding start does. */
+  private async assertAgreementsPublished(
+    manager: EntityManager,
+    keys: readonly string[],
+  ): Promise<void> {
+    if (keys.length === 0) {
+      return;
+    }
+
+    const [missing] = await this.agreementKeyCatalog.findUnpublished(manager, keys);
+
+    if (missing !== undefined) {
+      throw new DraftAgreementNotPublishedException(missing);
+    }
   }
 
   /** Writes the document's `name` to the family unless a non-draft revision outranks this one; returns what it wrote. */

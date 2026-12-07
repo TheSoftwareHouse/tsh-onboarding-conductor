@@ -22,6 +22,7 @@ export const WORKFLOW_DRAFT_ERROR_CODES = [
   'WORKFLOW_CONNECTOR_DECLARATION_INVALID',
   'WORKFLOW_SOURCE_KEY_CONFLICT',
   'WORKFLOW_NOT_FOUND',
+  'AGREEMENT_NOT_PUBLISHED',
 ] as const;
 
 /** The refusals the engine names on a draft route; each gets its own operator-facing copy in the route. */
@@ -31,6 +32,7 @@ const draftErrorBodySchema = z.object({
   code: z.enum(WORKFLOW_DRAFT_ERROR_CODES),
   reason: z.string().optional(),
   path: z.string().optional(),
+  key: z.string().optional(),
   message: z.string().optional(),
 });
 
@@ -46,11 +48,11 @@ export function isDraftErrorCode(code: string | null): code is WorkflowDraftErro
 /** The engine's named refusal with its detail, or `null` for any failure it did not name — auth, network, 5xx. */
 export function readDraftError(
   error: ApiError,
-): { code: WorkflowDraftErrorCode; reason?: string; path?: string } | null {
+): { code: WorkflowDraftErrorCode; reason?: string; path?: string; key?: string } | null {
   const parsed = draftErrorBodySchema.safeParse(error.body);
   if (!parsed.success) return null;
-  const { code, reason, path } = parsed.data;
-  return { code, reason, path };
+  const { code, reason, path, key } = parsed.data;
+  return { code, reason, path, key };
 }
 
 const workflowDraftSchema = z.object({

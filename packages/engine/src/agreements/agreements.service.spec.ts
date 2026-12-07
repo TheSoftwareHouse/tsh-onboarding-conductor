@@ -1,3 +1,4 @@
+import { Logger } from '@nestjs/common';
 import { DataSource, EntityManager } from 'typeorm';
 import { AuditService } from '../audit/audit.service';
 import { OnboardingEntity } from '../onboardings/entity/onboarding.entity';
@@ -10,6 +11,7 @@ import { Workflow } from '../workflows/domain/workflow';
 import { WorkflowEntity } from '../workflows/entity/workflow.entity';
 import { WorkflowVersionEntity } from '../workflows/entity/workflow-version.entity';
 import { WorkflowRegistryService } from '../workflows/workflow-registry.service';
+import { AgreementKeyCatalog } from './agreement-key-catalog';
 import { AgreementsRepository } from './agreements.repository';
 import { AgreementsService } from './agreements.service';
 import { ListAgreementsQueryDto } from './dto/list-agreements.query.dto';
@@ -106,6 +108,8 @@ function createSut() {
     logAgreement: jest.fn(),
   } as unknown as jest.Mocked<AuditService>;
 
+  const agreementKeyCatalog = new AgreementKeyCatalog(agreementsRepository);
+
   return {
     order,
     manager,
@@ -123,11 +127,71 @@ function createSut() {
       workflowRegistryService,
       webhookService,
       auditService,
+      agreementKeyCatalog,
     ),
   };
 }
 
 describe('AgreementsService', () => {
+  describe('onApplicationBootstrap', () => {
+    const declare = (entries: Array<[string, string[]]>) => new Map(entries);
+
+    it('warns once per missing key in the pinned format', async () => {
+      const context = createSut();
+      const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation();
+      context.workflowRegistryService.listDeclaredAgreementKeys = jest.fn().mockResolvedValue(
+        declare([
+          ['gone', ['wf-a', 'wf-b']],
+          [KEY, ['wf-a']],
+        ]),
+      );
+      context.agreementsRepository.findLatestForKeys.mockResolvedValue(
+        new Map([[KEY, createAgreement(1)]]),
+      );
+
+      await context.sut.onApplicationBootstrap();
+
+      expect(context.agreementsRepository.findLatestForKeys).toHaveBeenCalledWith(context.manager, [
+        'gone',
+        KEY,
+      ]);
+      expect(warn).toHaveBeenCalledTimes(1);
+      expect(warn).toHaveBeenCalledWith(
+        'AGREEMENT_NOT_PUBLISHED key=gone workflows=wf-a,wf-b: onboarding starts of these workflows fail until a version is published',
+      );
+    });
+
+    it('logs nothing when every key resolves', async () => {
+      const context = createSut();
+      const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation();
+      const error = jest.spyOn(Logger.prototype, 'error').mockImplementation();
+      context.workflowRegistryService.listDeclaredAgreementKeys = jest
+        .fn()
+        .mockResolvedValue(declare([[KEY, ['wf-a']]]));
+      context.agreementsRepository.findLatestForKeys.mockResolvedValue(
+        new Map([[KEY, createAgreement(1)]]),
+      );
+
+      await context.sut.onApplicationBootstrap();
+
+      expect(warn).not.toHaveBeenCalled();
+      expect(error).not.toHaveBeenCalled();
+    });
+
+    it('logs at error without throwing when the lookup fails', async () => {
+      const context = createSut();
+      const error = jest.spyOn(Logger.prototype, 'error').mockImplementation();
+      context.workflowRegistryService.listDeclaredAgreementKeys = jest
+        .fn()
+        .mockRejectedValue(new Error('db down'));
+
+      await expect(context.sut.onApplicationBootstrap()).resolves.toBeUndefined();
+
+      expect(error).toHaveBeenCalledTimes(1);
+      expect(error).toHaveBeenCalledWith('AGREEMENT_BOOT_CHECK_FAILED reason=db down');
+    });
+  });
+
   describe('publish', () => {
     it('links every onboarding behind the new version and notifies each of them once', async () => {
       const context = createSut();

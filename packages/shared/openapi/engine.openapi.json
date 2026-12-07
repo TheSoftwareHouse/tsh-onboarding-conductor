@@ -2824,7 +2824,7 @@
     },
     "/v1/admin/workflows/{workflowId}/versions/{version}/publish": {
       "post": {
-        "description": "Compiles the stored draft exactly as the compile route does and, when it passes, makes it published. Publishing is permanent: a published version can no longer be edited or deleted. Unpinned starts are served the new version at once. A root `name` of 1 to 200 characters in the document relabels the family unless a higher non-draft version exists. It never retires another version. A draft below or at a published version of the family answers `409 WORKFLOW_VERSION_NOT_LATEST`, and one whose id and version a workflow file also declares answers `409 WORKFLOW_VERSION_EXISTS`.",
+        "description": "Compiles the stored draft exactly as the compile route does and, when it passes, makes it published. Publishing is permanent: a published version can no longer be edited or deleted. Unpinned starts are served the new version at once. A root `name` of 1 to 200 characters in the document relabels the family unless a higher non-draft version exists. It never retires another version. A draft below or at a published version of the family answers `409 WORKFLOW_VERSION_NOT_LATEST`, and one whose id and version a workflow file also declares answers `409 WORKFLOW_VERSION_EXISTS`. A draft declaring an agreement `key` with no published version answers `409 AGREEMENT_NOT_PUBLISHED`; publish the agreement and send the same request again.",
         "operationId": "publishWorkflowDraft",
         "parameters": [
           {
@@ -2971,7 +2971,7 @@
             }
           },
           "409": {
-            "description": "`WORKFLOW_VERSION_NOT_DRAFT`: The revision is not a draft; carries `workflowId`, `version` and `status`.\n\n`WORKFLOW_VERSION_NOT_LATEST`: The family already has a published version at or above the draft's; carries `workflowId`, `version` and `latestPublishedVersion`.\n\n`WORKFLOW_VERSION_EXISTS`: A revision with this workflow id and version already exists; carries `workflowId` and `version`.\n\n`WORKFLOW_SOURCE_KEY_CONFLICT`: Another stored workflow already owns this source key; carries `sourceKey` and `conflictingWorkflowId`.",
+            "description": "`WORKFLOW_VERSION_NOT_DRAFT`: The revision is not a draft; carries `workflowId`, `version` and `status`.\n\n`WORKFLOW_VERSION_NOT_LATEST`: The family already has a published version at or above the draft's; carries `workflowId`, `version` and `latestPublishedVersion`.\n\n`WORKFLOW_VERSION_EXISTS`: A revision with this workflow id and version already exists; carries `workflowId` and `version`.\n\n`WORKFLOW_SOURCE_KEY_CONFLICT`: Another stored workflow already owns this source key; carries `sourceKey` and `conflictingWorkflowId`.\n\n`AGREEMENT_NOT_PUBLISHED`: The draft declares an agreement family nobody has published a version of; `key` names it. Publish the agreement, then send the same request again. Not worth retrying automatically.",
             "content": {
               "application/json": {
                 "schema": {
@@ -2988,7 +2988,8 @@
                             "WORKFLOW_VERSION_NOT_DRAFT",
                             "WORKFLOW_VERSION_NOT_LATEST",
                             "WORKFLOW_VERSION_EXISTS",
-                            "WORKFLOW_SOURCE_KEY_CONFLICT"
+                            "WORKFLOW_SOURCE_KEY_CONFLICT",
+                            "AGREEMENT_NOT_PUBLISHED"
                           ]
                         }
                       }

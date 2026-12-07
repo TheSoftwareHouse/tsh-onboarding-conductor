@@ -436,6 +436,18 @@ export class WorkflowsRepository {
     });
   }
 
+  /** Every published version in the scopes, with its definition; retired and draft rows stay in the database. */
+  async findPublished(
+    manager: EntityManager,
+    scopes: readonly WorkflowScope[],
+  ): Promise<WorkflowVersionEntity[]> {
+    return manager.getRepository(WorkflowVersionEntity).find({
+      where: { workflow: { scope: In([...scopes]) }, status: PUBLISHED_WORKFLOW_STATUS },
+      relations: { workflow: true },
+      order: { workflow: { key: 'ASC' }, version: 'ASC' },
+    });
+  }
+
   /** Startup diagnostics only: whether any workflow at all can be started. */
   async countPublished(manager: EntityManager, scopes: readonly WorkflowScope[]): Promise<number> {
     return manager.getRepository(WorkflowVersionEntity).count({

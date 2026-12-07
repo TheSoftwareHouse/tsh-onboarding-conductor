@@ -38,6 +38,7 @@ import {
   WorkflowStepConnectorWithFallbacksResponseDto,
 } from './dto/workflow-definition.response.dto';
 import { WorkflowVersionParamsDto } from './dto/workflow-version.params.dto';
+import { DraftAgreementNotPublishedException } from './errors/draft-agreement-not-published.exception';
 import { WorkflowConnectorDeclarationInvalidException } from './errors/workflow-connector-declaration-invalid.exception';
 import { WorkflowConnectorSelectionInvalidException } from './errors/workflow-connector-selection-invalid.exception';
 import { WorkflowDraftExistsException } from './errors/workflow-draft-exists.exception';
@@ -355,7 +356,9 @@ export class WorkflowsController {
       'characters in the document relabels the family unless a higher non-draft version exists. ' +
       'It never retires another version. A draft below or at a published version of the family ' +
       'answers `409 WORKFLOW_VERSION_NOT_LATEST`, and one whose id and version a workflow file ' +
-      'also declares answers `409 WORKFLOW_VERSION_EXISTS`.',
+      'also declares answers `409 WORKFLOW_VERSION_EXISTS`. A draft declaring an agreement `key` ' +
+      'with no published version answers `409 AGREEMENT_NOT_PUBLISHED`; publish the agreement and ' +
+      'send the same request again.',
   })
   @ApiParam(WORKFLOW_ID_PARAM)
   @ApiParam(VERSION_PARAM)
@@ -372,6 +375,7 @@ export class WorkflowsController {
     WorkflowInvalidException,
     WorkflowConnectorDeclarationInvalidException,
     WorkflowSourceKeyConflictException,
+    DraftAgreementNotPublishedException,
   )
   publish(
     @Param() { workflowId, version }: WorkflowVersionParamsDto,

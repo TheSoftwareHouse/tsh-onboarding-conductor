@@ -2,6 +2,7 @@ import { ConfigModule } from '@nestjs/config';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { Module, forwardRef } from '@nestjs/common';
 import { AuditModule } from '../audit/audit.module';
+import { AgreementKeyCatalogModule } from '../agreements/agreement-key-catalog.module';
 import { AuthModule } from '../auth/auth.module';
 import { ConnectorsModule } from '../connectors/connectors.module';
 import { OrganizationsModule } from '../organizations/organizations.module';
@@ -22,6 +23,7 @@ import { WorkflowsController } from './workflows.controller';
   imports: [
     ConfigModule,
     forwardRef(() => ConnectorsModule),
+    AgreementKeyCatalogModule,
     AuditModule,
     OrganizationsModule,
     forwardRef(() => AuthModule),

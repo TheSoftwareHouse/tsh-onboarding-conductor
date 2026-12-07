@@ -18,9 +18,12 @@ const LATEST_ID = `${FAMILY_PREFIX}latest`;
 const INVALID_ID = `${FAMILY_PREFIX}invalid`;
 const CONFLICT_ID = `${FAMILY_PREFIX}conflict`;
 const SHADOWED_ID = `${FAMILY_PREFIX}shadowed`;
+const AGREEMENT_ID = `${FAMILY_PREFIX}agreement`;
 const UNKNOWN_ID = `${FAMILY_PREFIX}unknown`;
 const RACE_A_ID = `${FAMILY_PREFIX}race-a`;
 const RACE_B_ID = `${FAMILY_PREFIX}race-b`;
+/** A family no other suite publishes, so its first publish is the one the test makes. */
+const AGREEMENT_KEY = 'publishing-e2e-terms';
 const RACE_SOURCE_KEY = 'publishing_e2e_race_source_key';
 /** The fixture family whose connector `sourceKey` the conflicting draft repeats. */
 const SOURCE_KEY_OWNER_ID = 'scoring';
@@ -45,6 +48,20 @@ const validDocument = (id: string, version: number, name: string) => ({
     { name: 'approved', type: 'terminal', config: { outcome: 'approved' } },
   ],
 });
+
+/** A valid document whose entry step collects acceptance of `AGREEMENT_KEY`. */
+const agreementDocument = (id: string, version: number) => {
+  const document = validDocument(id, version, 'Publishing E2E agreement');
+  document.steps[0].config.fields = {
+    ...document.steps[0].config.fields,
+    accepted: { type: 'boolean', required: true },
+  } as never;
+
+  return {
+    ...document,
+    agreements: [{ key: AGREEMENT_KEY, step: 'collect_email', acceptedWhen: 'accepted' }],
+  };
+};
 
 /** Parses as JSON and saves, but is no workflow: publishing must refuse it. */
 const invalidDocument = (id: string, version: number) => ({
@@ -174,6 +191,7 @@ describe('Admin workflow publishing (e2e)', () => {
   afterAll(async () => {
     if (dataSource?.isInitialized) {
       await purgeFamilies();
+      await dataSource.query('DELETE FROM agreements WHERE key = $1', [AGREEMENT_KEY]);
       await deleteOperators(app!);
     }
 
@@ -329,6 +347,27 @@ describe('Admin workflow publishing (e2e)', () => {
 
       expect(response.body).toMatchObject({ code: 'WORKFLOW_INVALID' });
       expect(await findRows(INVALID_ID)).toMatchObject([{ version: 1, status: 'draft' }]);
+    });
+
+    it('answers 409 AGREEMENT_NOT_PUBLISHED for an unpublished agreement key, then publishes once it exists', async () => {
+      await dataSource.query('DELETE FROM agreements WHERE key = $1', [AGREEMENT_KEY]);
+      await createDraft(agreementDocument(AGREEMENT_ID, 1)).expect(201);
+
+      const refused = await publish(AGREEMENT_ID, 1).expect(409);
+
+      expect(refused.body).toEqual({
+        code: 'AGREEMENT_NOT_PUBLISHED',
+        message: 'AGREEMENT_NOT_PUBLISHED',
+        key: AGREEMENT_KEY,
+      });
+      expect(await findRows(AGREEMENT_ID)).toMatchObject([{ version: 1, status: 'draft' }]);
+
+      await authed(http().post('/v1/admin/agreements'))
+        .send({ key: AGREEMENT_KEY, type: 'terms_and_conditions' })
+        .expect(201);
+
+      await publish(AGREEMENT_ID, 1).expect(200);
+      expect(await findRows(AGREEMENT_ID)).toMatchObject([{ version: 1, status: 'published' }]);
     });
 
     it('answers 409 WORKFLOW_SOURCE_KEY_CONFLICT for a sourceKey another family owns and keeps it a draft', async () => {
