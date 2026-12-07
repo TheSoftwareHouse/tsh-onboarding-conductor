@@ -190,7 +190,7 @@ export const AGREEMENT_AUDIT_ACTIONS = [
 
 export type AgreementAuditAction = (typeof AGREEMENT_AUDIT_ACTIONS)[number];
 
-/** An operator setting, changing or clearing a customer's external ID through the admin API (ADR 0059). */
+/** An operator setting, changing or clearing a customer's external ID through the admin API (ADR 0061). */
 export const CUSTOMER_AUDIT_ACTIONS = ['customer.external_id_changed'] as const;
 
 export type CustomerAuditAction = (typeof CUSTOMER_AUDIT_ACTIONS)[number];
