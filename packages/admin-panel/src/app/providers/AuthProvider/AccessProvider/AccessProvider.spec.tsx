@@ -24,6 +24,8 @@ const MEMBER_PERMISSIONS = [
   'workflow:publish',
   'agreement:read',
   'agreement:write',
+  'customer:read',
+  'customer:write',
 ];
 
 function buildSession(overrides: Partial<AdminSession>): AdminSession {

@@ -2569,6 +2569,7 @@ describe('OnboardingsService', () => {
             manager,
             DEFAULT_ORGANIZATION_ID,
             EXISTING_ID,
+            'pessimistic_read',
           );
           expect(harness.repository.createInitial).toHaveBeenCalledWith(
             manager,
@@ -2718,15 +2719,13 @@ describe('OnboardingsService', () => {
       const harness = createHarness({
         workflowOverrides: { findCustomerDeclaration: jest.fn().mockReturnValue(declaration) },
       });
-      (harness.customersRepository.findByExternalId as jest.Mock).mockResolvedValue({
-        id: CREATED_CUSTOMER_ID,
-      });
+      (harness.customersRepository.isExternalIdClaimed as jest.Mock).mockResolvedValue(true);
 
       await expect(
         harness.service.start({ workflowId: 'w', customerExternalId: 'crm-1' }),
       ).rejects.toBeInstanceOf(CustomerExternalIdTakenException);
 
-      expect(harness.customersRepository.findByExternalId).toHaveBeenCalledWith(
+      expect(harness.customersRepository.isExternalIdClaimed).toHaveBeenCalledWith(
         manager,
         DEFAULT_ORGANIZATION_ID,
         'crm-1',
@@ -2738,13 +2737,13 @@ describe('OnboardingsService', () => {
       const harness = createHarness({
         workflowOverrides: { findCustomerDeclaration: jest.fn().mockReturnValue(declaration) },
       });
-      (harness.repository.existsOpenWithoutCustomer as jest.Mock).mockResolvedValue(true);
+      (harness.customersRepository.isExternalIdClaimed as jest.Mock).mockResolvedValue(true);
 
       await expect(
         harness.service.start({ workflowId: 'w', customerExternalId: 'crm-1' }),
       ).rejects.toBeInstanceOf(CustomerExternalIdTakenException);
 
-      expect(harness.repository.existsOpenWithoutCustomer).toHaveBeenCalledWith(
+      expect(harness.customersRepository.isExternalIdClaimed).toHaveBeenCalledWith(
         manager,
         DEFAULT_ORGANIZATION_ID,
         'crm-1',
@@ -2762,8 +2761,7 @@ describe('OnboardingsService', () => {
         customerId: null,
       } as unknown as CreateOnboardingDto);
 
-      expect(harness.customersRepository.findByExternalId).not.toHaveBeenCalled();
-      expect(harness.repository.existsOpenWithoutCustomer).not.toHaveBeenCalled();
+      expect(harness.customersRepository.isExternalIdClaimed).not.toHaveBeenCalled();
       expect(harness.repository.createInitial).toHaveBeenCalledWith(
         manager,
         expect.objectContaining({ customerExternalId: null }),
@@ -2792,14 +2790,12 @@ describe('OnboardingsService', () => {
       (harness.customersRepository.lockExternalId as jest.Mock).mockImplementation(async () => {
         order.push('lock');
       });
-      (harness.customersRepository.findByExternalId as jest.Mock).mockImplementation(async () => {
-        order.push('findCustomer');
-        return null;
-      });
-      (harness.repository.existsOpenWithoutCustomer as jest.Mock).mockImplementation(async () => {
-        order.push('findOpenOnboarding');
-        return false;
-      });
+      (harness.customersRepository.isExternalIdClaimed as jest.Mock).mockImplementation(
+        async () => {
+          order.push('checkClaimed');
+          return false;
+        },
+      );
       (harness.repository.createInitial as jest.Mock).mockImplementation(async (_tx, data) => {
         order.push('createInitial');
         return data;
@@ -2807,7 +2803,7 @@ describe('OnboardingsService', () => {
 
       await harness.service.start({ workflowId: 'w', customerExternalId: 'crm-1' });
 
-      expect(order).toEqual(['lock', 'findCustomer', 'findOpenOnboarding', 'createInitial']);
+      expect(order).toEqual(['lock', 'checkClaimed', 'createInitial']);
       expect(harness.customersRepository.lockExternalId).toHaveBeenCalledWith(
         manager,
         DEFAULT_ORGANIZATION_ID,

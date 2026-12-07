@@ -211,6 +211,8 @@ describe('Admin endpoint authentication (e2e)', () => {
           'workflow:publish',
           'agreement:read',
           'agreement:write',
+          'customer:read',
+          'customer:write',
         ],
       });
 
@@ -249,6 +251,8 @@ describe('Admin endpoint authentication (e2e)', () => {
       expect(response.body.permissions).toEqual(
         expect.arrayContaining([
           'connector:write',
+          'customer:read',
+          'customer:write',
           'audit:read',
           'member:update',
           'invitation:create',

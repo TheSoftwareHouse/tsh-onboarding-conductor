@@ -140,11 +140,13 @@ export class OnboardingsService {
       let customerExternalId = externalId;
 
       if (existingCustomerId !== null) {
-        // No advisory lock: linking claims no external id, the customer's own is only copied.
+        // Linking claims no external id, so no advisory lock; the customer's own is copied under a
+        // shared row lock, which a change of that id waits for, so the copy cannot go stale.
         const customer = await this.customersRepository.findById(
           manager,
           organizationId,
           existingCustomerId,
+          'pessimistic_read',
         );
 
         if (customer === null) {
@@ -159,12 +161,7 @@ export class OnboardingsService {
         await this.customersRepository.lockExternalId(manager, organizationId, externalId);
 
         if (
-          (await this.customersRepository.findByExternalId(manager, organizationId, externalId)) ||
-          (await this.onboardingsRepository.existsOpenWithoutCustomer(
-            manager,
-            organizationId,
-            externalId,
-          ))
+          await this.customersRepository.isExternalIdClaimed(manager, organizationId, externalId)
         ) {
           throw new CustomerExternalIdTakenException();
         }
