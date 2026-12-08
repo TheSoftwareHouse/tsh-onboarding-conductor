@@ -23,13 +23,17 @@ import {
   type AdminSession,
   type AdminSessionVerifierPort,
 } from './admin-session-verifier.port';
-import { hasSuperadminRole, type AdminPermission } from './domain/admin-permissions';
+import {
+  formatPermissions,
+  hasSuperadminRole,
+  type AdminPermission,
+} from './domain/admin-permissions';
 import { AdminOriginRefusedException } from './errors/admin-origin-refused.exception';
 import { AdminPermissionMissingException } from './errors/admin-permission-missing.exception';
 import { AdminSessionRequiredException } from './errors/admin-session-required.exception';
 import { AuthUnavailableException } from './errors/auth-unavailable.exception';
 
-/** Metadata key `AdminRoute(permission)` writes on a handler and this guard reads. */
+/** Metadata key `AdminRoute(...permissions)` writes on a handler and this guard reads. */
 export const ADMIN_PERMISSION_METADATA = 'admin:permission';
 
 /** Metadata key `AnyRoleAdminRoute()` writes: any valid session is granted, whatever its role. */
@@ -105,7 +109,7 @@ function toOperator(session: AdminSession): AdminOperatorIdentity {
  *    A request without `Origin` comes from no browser and passes on to the session check.
  * 3. No valid session: 401 `ADMIN_SESSION_REQUIRED`.
  * 4. A route marked `AnyRoleAdminRoute()` grants any valid session. Otherwise a `superadmin` platform role is granted; otherwise the member's role in the active
- *    organization must hold the route's permission, else 403 `ADMIN_PERMISSION_MISSING`
+ *    organization must hold every permission the route declares, else 403 `ADMIN_PERMISSION_MISSING`
  *    (also when there is no active organization, or the route declares no permission).
  * 5. The auth store unreachable at any step: 503 `AUTH_UNAVAILABLE`.
  *
@@ -167,7 +171,7 @@ export class AdminSessionGuard implements CanActivate, OnModuleDestroy {
       throw new AdminOriginRefusedException();
     }
 
-    const permission = this.reflector.get<AdminPermission | undefined>(
+    const permissions = this.reflector.get<readonly AdminPermission[] | undefined>(
       ADMIN_PERMISSION_METADATA,
       context.getHandler(),
     );
@@ -177,7 +181,7 @@ export class AdminSessionGuard implements CanActivate, OnModuleDestroy {
       true;
 
     try {
-      return await this.decide(request, endpoint, this.verifier, permission, anyRole);
+      return await this.decide(request, endpoint, this.verifier, permissions, anyRole);
     } catch (error) {
       if (!(error instanceof AdminSessionVerifierUnavailableError)) {
         throw error;
@@ -200,7 +204,7 @@ export class AdminSessionGuard implements CanActivate, OnModuleDestroy {
     request: AdminAuthenticatedRequest,
     endpoint: AdminAccessEndpoint,
     verifier: AdminSessionVerifierPort,
-    permission: AdminPermission | undefined,
+    permissions: readonly AdminPermission[] | undefined,
     anyRole: boolean,
   ): Promise<boolean> {
     const session = await verifier.resolve(request.headers);
@@ -226,20 +230,21 @@ export class AdminSessionGuard implements CanActivate, OnModuleDestroy {
       anyRole ||
       hasSuperadminRole(session.platformRole) ||
       (session.activeOrganizationId !== null &&
-        permission !== undefined &&
-        (await verifier.hasPermission(request.headers, permission)));
+        permissions !== undefined &&
+        permissions.length > 0 &&
+        (await verifier.hasPermission(request.headers, permissions)));
 
     if (!permitted) {
       this.logger.warn(
         `AUTH_PERMISSION_MISSING userId=${quoteForLog(session.userId)} required=${quoteForLog(
-          permission ? `${permission.resource}:${permission.action}` : 'none declared',
+          permissions?.length ? formatPermissions(permissions) : 'none declared',
         )}`,
       );
       this.recordAccess({
         outcome: 'permission_missing',
         endpoint,
         operator,
-        requiredPermission: permission,
+        requiredPermission: permissions,
       });
 
       throw new AdminPermissionMissingException();

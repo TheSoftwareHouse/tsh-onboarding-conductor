@@ -714,6 +714,18 @@ describe('WorkflowsRepository', () => {
     });
   });
 
+  it('reads only draft and published revisions, ordered by workflow key then version', async () => {
+    const harness = createHarness();
+
+    await harness.sut.findDraftAndPublished(harness.manager, ['users']);
+
+    expect(harness.entityRepositoryMock.find).toHaveBeenCalledWith({
+      where: { workflow: { scope: In(['users']) }, status: In(['draft', 'published']) },
+      relations: { workflow: true },
+      order: { workflow: { key: 'ASC' }, version: 'ASC' },
+    });
+  });
+
   it('resolves a pinned revision by its workflow key whatever its status', async () => {
     const harness = createHarness();
 

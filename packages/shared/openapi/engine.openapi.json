@@ -1140,8 +1140,8 @@
         ]
       },
       "get": {
-        "description": "One page of published versions across every family, or one family when `key` narrows it, ordered by key and then newest version first.",
-        "operationId": "listAgreements",
+        "description": "One page of agreement families ordered by key, each with its current version, how many versions it has, how many workflows declare it and when it was last published.",
+        "operationId": "listAgreementFamilies",
         "parameters": [
           {
             "name": "page",
@@ -1167,14 +1167,12 @@
             }
           },
           {
-            "name": "key",
+            "name": "search",
             "required": false,
             "in": "query",
-            "description": "Only versions of this family.",
+            "description": "Case-insensitive substring match against the agreement key.",
             "schema": {
               "maxLength": 100,
-              "pattern": "^[a-z0-9][a-z0-9-]*$",
-              "example": "eu-b2c-terms",
               "type": "string"
             }
           },
@@ -1190,11 +1188,11 @@
         ],
         "responses": {
           "200": {
-            "description": "One page of published versions.",
+            "description": "One page of families.",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ListAgreementsResponseDto"
+                  "$ref": "#/components/schemas/ListAgreementFamiliesResponseDto"
                 }
               }
             }
@@ -1291,7 +1289,357 @@
             "adminSession": []
           }
         ],
-        "summary": "List published agreement versions",
+        "summary": "List agreement families",
+        "tags": [
+          "Admin: agreements"
+        ]
+      }
+    },
+    "/v1/admin/agreements/{key}/versions": {
+      "get": {
+        "description": "One page of the family's published versions, newest first; the current one is marked.",
+        "operationId": "listAgreementVersions",
+        "parameters": [
+          {
+            "name": "key",
+            "required": true,
+            "in": "path",
+            "description": "The agreement family key.",
+            "schema": {
+              "maxLength": 100,
+              "pattern": "^[a-z0-9][a-z0-9-]*$",
+              "example": "eu-b2c-terms",
+              "type": "string"
+            }
+          },
+          {
+            "name": "page",
+            "required": false,
+            "in": "query",
+            "description": "The page to read, counted from 1.",
+            "schema": {
+              "minimum": 1,
+              "default": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "name": "limit",
+            "required": false,
+            "in": "query",
+            "description": "Rows per page.",
+            "schema": {
+              "minimum": 1,
+              "maximum": 100,
+              "default": 20,
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "One page of versions.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ListAgreementVersionsResponseDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The body or query violates its declared shape; `message` names each violated rule.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NestHttpError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`ADMIN_SESSION_REQUIRED`: There is no valid admin session; sign in again.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ApiError"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "ADMIN_SESSION_REQUIRED"
+                          ]
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`ADMIN_ORIGIN_REFUSED`: A write sent from a page on another origin. The session cookie travels with any same-site request, so the origin is what tells the panel's own write from a forged one.\n\n`ADMIN_PERMISSION_MISSING`: The session is valid but neither the platform role nor the active organization grants the permission this route needs; signing in again cannot fix this.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ApiError"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "ADMIN_ORIGIN_REFUSED",
+                            "ADMIN_PERMISSION_MISSING"
+                          ]
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`AGREEMENT_FAMILY_NOT_FOUND`: No agreement family has this key.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ApiError"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "AGREEMENT_FAMILY_NOT_FOUND"
+                          ]
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`AUTH_UNAVAILABLE`: The auth store could not be reached, so the session was never judged. Retry.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ApiError"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "AUTH_UNAVAILABLE"
+                          ]
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "adminSession": []
+          }
+        ],
+        "summary": "List an agreement family's versions",
+        "tags": [
+          "Admin: agreements"
+        ]
+      }
+    },
+    "/v1/admin/agreements/{key}/workflows": {
+      "get": {
+        "description": "One page of the workflows, ordered by id, with a non-retired revision (drafts included) whose `agreements` declares the key, and which revisions and steps do. Needs `workflow:read` as well as `agreement:read`, because it returns workflow data.",
+        "operationId": "listAgreementWorkflows",
+        "parameters": [
+          {
+            "name": "key",
+            "required": true,
+            "in": "path",
+            "description": "The agreement family key.",
+            "schema": {
+              "maxLength": 100,
+              "pattern": "^[a-z0-9][a-z0-9-]*$",
+              "example": "eu-b2c-terms",
+              "type": "string"
+            }
+          },
+          {
+            "name": "page",
+            "required": false,
+            "in": "query",
+            "description": "The page to read, counted from 1.",
+            "schema": {
+              "minimum": 1,
+              "default": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "name": "limit",
+            "required": false,
+            "in": "query",
+            "description": "Rows per page.",
+            "schema": {
+              "minimum": 1,
+              "maximum": 100,
+              "default": 20,
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "One page of workflows.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ListAgreementWorkflowsResponseDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The body or query violates its declared shape; `message` names each violated rule.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NestHttpError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`ADMIN_SESSION_REQUIRED`: There is no valid admin session; sign in again.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ApiError"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "ADMIN_SESSION_REQUIRED"
+                          ]
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`ADMIN_ORIGIN_REFUSED`: A write sent from a page on another origin. The session cookie travels with any same-site request, so the origin is what tells the panel's own write from a forged one.\n\n`ADMIN_PERMISSION_MISSING`: The session is valid but neither the platform role nor the active organization grants the permission this route needs; signing in again cannot fix this.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ApiError"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "ADMIN_ORIGIN_REFUSED",
+                            "ADMIN_PERMISSION_MISSING"
+                          ]
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`AGREEMENT_FAMILY_NOT_FOUND`: No agreement family has this key.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ApiError"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "AGREEMENT_FAMILY_NOT_FOUND"
+                          ]
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`AUTH_UNAVAILABLE`: The auth store could not be reached, so the session was never judged. Retry.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ApiError"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "AUTH_UNAVAILABLE"
+                          ]
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "adminSession": []
+          }
+        ],
+        "summary": "List the workflows that declare an agreement",
         "tags": [
           "Admin: agreements"
         ]
@@ -8637,7 +8985,77 @@
           "linkedOnboardings"
         ]
       },
-      "AgreementResponseDto": {
+      "AgreementFamilyResponseDto": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string",
+            "maxLength": 100,
+            "description": "The family key.",
+            "example": "eu-b2c-terms"
+          },
+          "type": {
+            "description": "What an agreement family is: terms, or a privacy notice. A property of the family rather than of one version, so every version published under one `key` classifies the same way.",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/AgreementType"
+              }
+            ]
+          },
+          "currentVersion": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "description": "The highest published version, or `null` when none is published."
+          },
+          "versionCount": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Published versions of the family."
+          },
+          "usedByCount": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Workflows with a non-retired revision, drafts included, that declares the key."
+          },
+          "lastPublishedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When the latest version was published, or `null` when none is."
+          }
+        },
+        "required": [
+          "key",
+          "type",
+          "currentVersion",
+          "versionCount",
+          "usedByCount",
+          "lastPublishedAt"
+        ]
+      },
+      "ListAgreementFamiliesResponseDto": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AgreementFamilyResponseDto"
+            }
+          },
+          "meta": {
+            "$ref": "#/components/schemas/PaginatedMetaResponseDto"
+          }
+        },
+        "required": [
+          "items",
+          "meta"
+        ]
+      },
+      "AgreementVersionResponseDto": {
         "type": "object",
         "properties": {
           "id": {
@@ -8667,6 +9085,10 @@
           "publishedAt": {
             "type": "string",
             "format": "date-time"
+          },
+          "current": {
+            "type": "boolean",
+            "description": "Whether this is the family's current (highest) version."
           }
         },
         "required": [
@@ -8674,16 +9096,94 @@
           "key",
           "type",
           "version",
-          "publishedAt"
+          "publishedAt",
+          "current"
         ]
       },
-      "ListAgreementsResponseDto": {
+      "ListAgreementVersionsResponseDto": {
         "type": "object",
         "properties": {
           "items": {
             "type": "array",
             "items": {
-              "$ref": "#/components/schemas/AgreementResponseDto"
+              "$ref": "#/components/schemas/AgreementVersionResponseDto"
+            }
+          },
+          "meta": {
+            "$ref": "#/components/schemas/PaginatedMetaResponseDto"
+          }
+        },
+        "required": [
+          "items",
+          "meta"
+        ]
+      },
+      "AgreementWorkflowRevisionResponseDto": {
+        "type": "object",
+        "properties": {
+          "version": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "The revision number."
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "draft",
+              "published"
+            ],
+            "description": "Retired revisions are not listed."
+          },
+          "step": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The step that collects the acceptance, or `null` when the declaration names none."
+          }
+        },
+        "required": [
+          "version",
+          "status",
+          "step"
+        ]
+      },
+      "AgreementWorkflowResponseDto": {
+        "type": "object",
+        "properties": {
+          "workflowId": {
+            "type": "string",
+            "description": "The workflow id.",
+            "example": "eu-b2c-individual-kyc-eea"
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The workflow name, when it has one."
+          },
+          "revisions": {
+            "description": "The revisions declaring the agreement, oldest first.",
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AgreementWorkflowRevisionResponseDto"
+            }
+          }
+        },
+        "required": [
+          "workflowId",
+          "name",
+          "revisions"
+        ]
+      },
+      "ListAgreementWorkflowsResponseDto": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AgreementWorkflowResponseDto"
             }
           },
           "meta": {

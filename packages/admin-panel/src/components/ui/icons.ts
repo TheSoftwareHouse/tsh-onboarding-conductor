@@ -9,6 +9,7 @@ import ChevronRight from '@material-symbols/svg-300/outlined/chevron_right.svg?r
 import CorporateFare from '@material-symbols/svg-300/outlined/corporate_fare.svg?react';
 import Close from '@material-symbols/svg-300/outlined/close.svg?react';
 import Delete from '@material-symbols/svg-300/outlined/delete.svg?react';
+import Description from '@material-symbols/svg-300/outlined/description.svg?react';
 import Download from '@material-symbols/svg-300/outlined/download.svg?react';
 import ErrorIcon from '@material-symbols/svg-300/outlined/error.svg?react';
 import Group from '@material-symbols/svg-300/outlined/group.svg?react';
@@ -56,6 +57,7 @@ export {
   Close,
   CorporateFare,
   Delete,
+  Description,
   Download,
   ErrorIcon,
   Group,

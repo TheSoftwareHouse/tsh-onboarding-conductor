@@ -42,3 +42,14 @@ export function resolvePageJump(value: string, totalPages: number): number | nul
 
   return Math.min(Math.max(Number(requested), DEFAULT_PAGE), lastPage);
 }
+
+/** The "Showing from–to of total noun." line above a paginated table. */
+export function describeRange(
+  window: Pick<PaginationWindow, 'page' | 'limit' | 'total'>,
+  noun: string,
+): string {
+  const from = (window.page - 1) * window.limit + 1;
+  const to = Math.min(window.page * window.limit, window.total);
+
+  return `Showing ${from}–${to} of ${window.total} ${noun}.`;
+}

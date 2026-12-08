@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { resolvePageJump } from './pagination';
+import { describeRange, resolvePageJump } from './pagination';
 
 describe('resolvePageJump', () => {
   it('resolves a page inside the reported window as typed', () => {
@@ -27,5 +27,19 @@ describe('resolvePageJump', () => {
 
   it('still offers a first page for a window the endpoint reported as empty', () => {
     expect(resolvePageJump('1', 0)).toBe(1);
+  });
+});
+
+describe('describeRange', () => {
+  it('describes a full page inside the window', () => {
+    expect(describeRange({ page: 2, limit: 20, total: 45 }, 'agreements')).toBe(
+      'Showing 21–40 of 45 agreements.',
+    );
+  });
+
+  it('ends a short last page at the total', () => {
+    expect(describeRange({ page: 3, limit: 20, total: 45 }, 'agreements')).toBe(
+      'Showing 41–45 of 45 agreements.',
+    );
   });
 });

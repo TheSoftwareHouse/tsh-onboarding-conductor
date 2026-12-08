@@ -185,6 +185,19 @@ class InMemoryWorkflowsRepository {
     this.inScope(scopes),
   );
 
+  findDraftAndPublished = jest.fn(async (_manager: unknown, scopes: readonly WorkflowScope[]) =>
+    this.inScope(scopes)
+      .filter((row) => row.status === 'draft' || row.status === 'published')
+      .sort(
+        (left, right) =>
+          (left.workflow.key < right.workflow.key
+            ? -1
+            : left.workflow.key > right.workflow.key
+              ? 1
+              : 0) || left.version - right.version,
+      ),
+  );
+
   findPublished = jest.fn(async (_manager: unknown, scopes: readonly WorkflowScope[]) =>
     this.inScope(scopes).filter((row) => row.status === 'published'),
   );
@@ -590,6 +603,122 @@ describe('WorkflowRegistryService', () => {
       const declared = await service.listDeclaredAgreementKeys();
 
       expect([...declared]).toEqual([['base-terms', ['base', 'other']]]);
+    });
+  });
+
+  describe('listAgreementReferences', () => {
+    const acceptance = { step: 'accept_terms', acceptedWhen: 'acceptedTerms' };
+    const declaring = (
+      name: string,
+      version: number,
+      status: WorkflowStatus,
+      agreements: unknown,
+      label: string | null = null,
+    ): WorkflowVersionEntity => {
+      const row = createStoredWorkflow(name, version, status, 'users', label);
+
+      row.definition = { ...row.definition, agreements };
+
+      return row;
+    };
+
+    it('counts published and draft revisions with their status and step, and skips retired ones', async () => {
+      const registry = await createRegistry({
+        files: [],
+        repository: new InMemoryWorkflowsRepository([
+          declaring(
+            'alpha',
+            1,
+            'published',
+            [{ key: 'terms', step: 'accept_terms', acceptedWhen: 'acceptedTerms' }],
+            'Alpha',
+          ),
+          declaring('alpha', 2, 'draft', [{ key: 'terms' }]),
+          declaring('alpha', 3, 'retired', [{ ...acceptance, key: 'terms' }]),
+          declaring('gone', 1, 'retired', [{ ...acceptance, key: 'retired-only' }]),
+        ]),
+      });
+
+      const references = await registry.listAgreementReferences();
+
+      expect([...references]).toEqual([
+        [
+          'terms',
+          [
+            {
+              workflowId: 'alpha',
+              name: 'Alpha',
+              revisions: [
+                { version: 1, status: 'published', step: 'accept_terms' },
+                { version: 2, status: 'draft', step: null },
+              ],
+            },
+          ],
+        ],
+      ]);
+    });
+
+    it('counts a draft whose document fails normalization', async () => {
+      const registry = await createRegistry({
+        files: [],
+        repository: new InMemoryWorkflowsRepository([
+          declaring('half-written', 1, 'draft', [{ key: 'terms' }]),
+        ]),
+      });
+      const draft = (await registry.listAgreementReferences()).get('terms');
+
+      expect(draft?.[0].revisions).toEqual([{ version: 1, status: 'draft', step: null }]);
+    });
+
+    it('skips malformed entries and non-array agreements', async () => {
+      const registry = await createRegistry({
+        files: [],
+        repository: new InMemoryWorkflowsRepository([
+          declaring('alpha', 1, 'draft', [
+            null,
+            'terms',
+            { key: 7 },
+            {},
+            { key: 'terms', step: 5 },
+          ]),
+          declaring('beta', 1, 'draft', { key: 'terms' }),
+          declaring('gamma', 1, 'draft', undefined),
+        ]),
+      });
+
+      const references = await registry.listAgreementReferences();
+
+      expect([...references]).toEqual([
+        [
+          'terms',
+          [
+            {
+              workflowId: 'alpha',
+              name: null,
+              revisions: [{ version: 1, status: 'draft', step: null }],
+            },
+          ],
+        ],
+      ]);
+    });
+
+    it('groups by key, orders workflows by id, and lists each version once', async () => {
+      const registry = await createRegistry({
+        files: [],
+        repository: new InMemoryWorkflowsRepository([
+          declaring('zeta', 1, 'draft', [{ key: 'terms' }, { key: 'terms' }, { key: 'privacy' }]),
+          declaring('alpha', 1, 'draft', [{ key: 'terms' }]),
+        ]),
+      });
+
+      const references = await registry.listAgreementReferences();
+
+      expect(references.get('terms')?.map(({ workflowId }) => workflowId)).toEqual([
+        'alpha',
+        'zeta',
+      ]);
+      expect(references.get('terms')?.[1].revisions).toHaveLength(1);
+      expect(references.get('privacy')?.map(({ workflowId }) => workflowId)).toEqual(['zeta']);
     });
   });
 

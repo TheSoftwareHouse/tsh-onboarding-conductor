@@ -63,12 +63,22 @@ export class BetterAuthSessionVerifier implements AdminSessionVerifierPort {
     }
   }
 
-  async hasPermission(headers: IncomingHttpHeaders, permission: AdminPermission): Promise<boolean> {
+  async hasPermission(
+    headers: IncomingHttpHeaders,
+    permissions: readonly AdminPermission[],
+  ): Promise<boolean> {
+    const requested: Record<string, string[]> = {};
+
+    for (const { resource, action } of permissions) {
+      requested[resource] = [...(requested[resource] ?? []), action];
+    }
+
     try {
       const { fromNodeHeaders } = await loadBetterAuth();
+      // better-auth's default connector is AND: every resource named must be granted.
       const result = await this.api.hasPermission({
         headers: fromNodeHeaders(headers),
-        body: { permissions: { [permission.resource]: [permission.action] } },
+        body: { permissions: requested },
       });
 
       return result.success === true;

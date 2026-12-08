@@ -29,7 +29,7 @@ archive with the bump.
   error a service re-throws, as the connector executor does on `propagate` — the route also carries
   `frameworkError(500, …)`: Nest answers those with its own envelope, and a coded `500` alone would
   promise a `code` the route does not always send.
-- **Admin handlers** are marked `@AdminRoute({ resource, action })`
+- **Admin handlers** are marked `@AdminRoute({ resource, action }, …)`, every permission named required
   (`src/auth/admin-route.decorator.ts`), never a bare `@UseGuards(AdminSessionGuard)` and never an
   `@ApiSecurity` or `@ApiCookieAuth` by hand: the decorator applies the guard, stores the
   permission and documents the cookie security scheme and the three auth refusals in one step so the

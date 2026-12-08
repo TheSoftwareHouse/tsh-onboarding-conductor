@@ -14,6 +14,11 @@ export type AdminPermission = {
   [R in AdminResource]: { resource: R; action: (typeof ADMIN_PERMISSION_STATEMENTS)[R][number] };
 }[AdminResource];
 
+/** Permissions as `resource:action`, comma-separated, for logs and audit rows. */
+export function formatPermissions(permissions: readonly AdminPermission[]): string {
+  return permissions.map(({ resource, action }) => `${resource}:${action}`).join(',');
+}
+
 type AdminStatements = {
   [R in AdminResource]: readonly (typeof ADMIN_PERMISSION_STATEMENTS)[R][number][];
 };
