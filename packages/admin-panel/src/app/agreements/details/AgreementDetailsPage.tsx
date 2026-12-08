@@ -12,21 +12,15 @@ import { TableResults } from '@/components/ui/TableResults/TableResults';
 import { Typography } from '@/components/ui/Typography/Typography';
 import { ADMIN_ROUTES } from '@/constants/routes';
 import { formatDateTime } from '@/lib/format-date-time';
-import { DEFAULT_PAGE, type PaginationWindow } from '@/lib/pagination';
+import { DEFAULT_PAGE, describeRange } from '@/lib/pagination';
+import { useAccess } from '@/lib/use-access';
 import { AGREEMENT_TYPE_LABELS } from '../constants/agreement-types';
 import { AgreementTabs } from './components/AgreementTabs';
 import { AgreementVersionsTable } from './components/AgreementVersionsTable';
 import { AgreementWorkflowsTable } from './components/AgreementWorkflowsTable';
 import { useAgreementDetailsSearchParams } from './hooks/useAgreementDetailsSearchParams';
+import { AGREEMENTS_PAGE_SIZE } from '../utils/filter-agreements';
 import { stripAgreementDetailsParams } from './utils/agreement-details-search-params';
-
-const PAGE_SIZE = 20;
-
-function describeRange(pagination: PaginationWindow, noun: string): string {
-  const from = (pagination.page - 1) * pagination.limit + 1;
-  const to = Math.min(pagination.page * pagination.limit, pagination.total);
-  return `Showing ${from}–${to} of ${pagination.total} ${noun}.`;
-}
 
 function MetaItem({ label, children }: { label: string; children: ReactNode }): ReactElement {
   return (
@@ -43,6 +37,9 @@ function MetaItem({ label, children }: { label: string; children: ReactNode }): 
 export function AgreementDetailsPage(): ReactElement {
   const { agreementKey = '' } = useParams();
   const params = useAgreementDetailsSearchParams();
+  // The Workflows tab lists workflow data, so the engine also requires workflow:read for it.
+  const canReadWorkflows = useAccess().can('workflow:read');
+  const view = canReadWorkflows ? params.view : 'versions';
   const { search } = useLocation();
   const backTo = {
     pathname: ADMIN_ROUTES.agreements.root,
@@ -50,14 +47,17 @@ export function AgreementDetailsPage(): ReactElement {
   };
 
   // The first page carries the header's facts: newest first, so it holds the current version and the last publish.
-  const head = useQuery(agreementQueries.versions(agreementKey, DEFAULT_PAGE, PAGE_SIZE));
+  const head = useQuery(
+    agreementQueries.versions(agreementKey, DEFAULT_PAGE, AGREEMENTS_PAGE_SIZE),
+  );
   const versions = useQuery({
-    ...agreementQueries.versions(agreementKey, params.versionsPage, PAGE_SIZE),
+    ...agreementQueries.versions(agreementKey, params.versionsPage, AGREEMENTS_PAGE_SIZE),
     enabled: head.isSuccess,
   });
+  // The reference scan reads every workflow revision, so it waits for the Workflows tab; its count shows from then on.
   const workflows = useQuery({
-    ...agreementQueries.workflows(agreementKey, params.workflowsPage, PAGE_SIZE),
-    enabled: head.isSuccess,
+    ...agreementQueries.workflows(agreementKey, params.workflowsPage, AGREEMENTS_PAGE_SIZE),
+    enabled: head.isSuccess && view === 'workflows',
   });
 
   const newest: AgreementVersion | undefined = head.data?.records[0];
@@ -184,7 +184,7 @@ export function AgreementDetailsPage(): ReactElement {
         </MetaItem>
       </div>
       <AgreementTabs
-        value={params.view}
+        value={view}
         onValueChange={params.setView}
         versionsCount={head.data.pagination.total}
         workflowsCount={workflowsWindow?.total ?? null}
@@ -209,24 +209,26 @@ export function AgreementDetailsPage(): ReactElement {
           </TableResults>
         }
         workflows={
-          <TableResults
-            statusMessage={
-              workflowsState === undefined && workflowsWindow !== null
-                ? describeRange(workflowsWindow, 'workflows')
-                : null
-            }
-            regionLabel="Workflows results"
-            paginationLabel="Workflows pages"
-            state={workflowsState}
-            pagination={workflowsWindow}
-            paginationDisabled={workflows.isFetching}
-            onPageChange={params.setWorkflowsPage}
-          >
-            <AgreementWorkflowsTable
-              agreementKey={agreementKey}
-              records={workflows.data?.records ?? []}
-            />
-          </TableResults>
+          canReadWorkflows && (
+            <TableResults
+              statusMessage={
+                workflowsState === undefined && workflowsWindow !== null
+                  ? describeRange(workflowsWindow, 'workflows')
+                  : null
+              }
+              regionLabel="Workflows results"
+              paginationLabel="Workflows pages"
+              state={workflowsState}
+              pagination={workflowsWindow}
+              paginationDisabled={workflows.isFetching}
+              onPageChange={params.setWorkflowsPage}
+            >
+              <AgreementWorkflowsTable
+                agreementKey={agreementKey}
+                records={workflows.data?.records ?? []}
+              />
+            </TableResults>
+          )
         }
       />
     </div>

@@ -46,10 +46,9 @@ describe('ConnectorsController', () => {
     const handler = ConnectorsController.prototype.listOptions;
 
     expect(Reflect.getMetadata(GUARDS_METADATA, handler)).toContain(AdminSessionGuard);
-    expect(Reflect.getMetadata(ADMIN_PERMISSION_METADATA, handler)).toEqual({
-      resource: 'workflow',
-      action: 'read',
-    });
+    expect(Reflect.getMetadata(ADMIN_PERMISSION_METADATA, handler)).toEqual([
+      { resource: 'workflow', action: 'read' },
+    ]);
   });
 
   it('declares options before the :connectorId route, which would otherwise take it', () => {
@@ -84,10 +83,9 @@ describe('ConnectorsController', () => {
     const handler = ConnectorsController.prototype[method];
 
     expect(Reflect.getMetadata(GUARDS_METADATA, handler)).toContain(AdminSessionGuard);
-    expect(Reflect.getMetadata(ADMIN_PERMISSION_METADATA, handler)).toEqual({
-      resource: 'connector',
-      action,
-    });
+    expect(Reflect.getMetadata(ADMIN_PERMISSION_METADATA, handler)).toEqual([
+      { resource: 'connector', action },
+    ]);
   });
 
   describe('list', () => {

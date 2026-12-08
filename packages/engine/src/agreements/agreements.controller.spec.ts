@@ -59,15 +59,23 @@ describe('AgreementsController', () => {
     ['publish', 'write'],
     ['listFamilies', 'read'],
     ['listVersions', 'read'],
-    ['listWorkflows', 'read'],
   ] as const)('guards %s with the agreement:%s permission', (method, action) => {
     const handler = AgreementsController.prototype[method];
 
     expect(Reflect.getMetadata(GUARDS_METADATA, handler)).toEqual([AdminSessionGuard]);
-    expect(Reflect.getMetadata(ADMIN_PERMISSION_METADATA, handler)).toEqual({
-      resource: 'agreement',
-      action,
-    });
+    expect(Reflect.getMetadata(ADMIN_PERMISSION_METADATA, handler)).toEqual([
+      { resource: 'agreement', action },
+    ]);
+  });
+
+  it('guards listWorkflows with agreement:read and workflow:read, since it returns workflow data', () => {
+    const handler = AgreementsController.prototype.listWorkflows;
+
+    expect(Reflect.getMetadata(GUARDS_METADATA, handler)).toEqual([AdminSessionGuard]);
+    expect(Reflect.getMetadata(ADMIN_PERMISSION_METADATA, handler)).toEqual([
+      { resource: 'agreement', action: 'read' },
+      { resource: 'workflow', action: 'read' },
+    ]);
   });
 
   describe('publish', () => {

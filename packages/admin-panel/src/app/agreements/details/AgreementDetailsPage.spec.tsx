@@ -17,6 +17,8 @@ import {
   type AgreementWorkflow,
   type AgreementWorkflowsPage,
 } from '@/api/agreements/agreement-workflows';
+import type { EnginePermission } from '@/api/session/session';
+import { AccessContext, type Access } from '@/lib/use-access';
 import { AgreementDetailsPage } from './AgreementDetailsPage';
 
 vi.mock('@/api/agreements/agreement-versions', async (importOriginal) => {
@@ -82,16 +84,31 @@ function workflowsPage(records: AgreementWorkflow[], page = 1, total = records.l
   } satisfies AgreementWorkflowsPage;
 }
 
-function renderPage(path = `/agreements/${KEY}`): void {
+function accessWith(permissions: readonly EnginePermission[]): Access {
+  return {
+    can: (permission) => permissions.includes(permission),
+    canInOrganization: () => false,
+    isSuperadmin: false,
+    organizationRole: 'manager',
+    platformRole: null,
+  };
+}
+
+function renderPage(
+  path = `/agreements/${KEY}`,
+  permissions: readonly EnginePermission[] = ['agreement:read', 'workflow:read'],
+): void {
   window.history.replaceState(null, '', path);
 
   render(
     <BrowserRouter>
       <NuqsAdapter>
         <QueryClientProvider client={createQueryClient()}>
-          <Routes>
-            <Route path="/agreements/:agreementKey" element={<AgreementDetailsPage />} />
-          </Routes>
+          <AccessContext.Provider value={accessWith(permissions)}>
+            <Routes>
+              <Route path="/agreements/:agreementKey" element={<AgreementDetailsPage />} />
+            </Routes>
+          </AccessContext.Provider>
         </QueryClientProvider>
       </NuqsAdapter>
     </BrowserRouter>,
@@ -140,13 +157,17 @@ describe('AgreementDetailsPage', () => {
     expect(screen.getByRole('status')).toHaveTextContent('Showing 1–2 of 2 versions.');
   });
 
-  it('shows the counts on both tabs', async () => {
+  it('counts the versions at once and the workflows only once their tab opens', async () => {
+    const user = userEvent.setup();
     renderPage();
 
     expect(await screen.findByRole('tab', { name: 'Versions 2' })).toBeInTheDocument();
-    await waitFor(() => {
-      expect(screen.getByRole('tab', { name: 'Workflows 2' })).toBeInTheDocument();
-    });
+    expect(screen.getByRole('tab', { name: 'Workflows' })).toBeInTheDocument();
+    expect(mockedWorkflows).not.toHaveBeenCalled();
+
+    await user.click(screen.getByRole('tab', { name: 'Workflows' }));
+
+    expect(await screen.findByRole('tab', { name: 'Workflows 2' })).toBeInTheDocument();
   });
 
   it('lists the workflows with versions, the draft tag and steps', async () => {
@@ -168,6 +189,17 @@ describe('AgreementDetailsPage', () => {
     expect(within(rows[2]).getByText('draft')).toBeInTheDocument();
     expect(within(rows[2]).getByText('—')).toBeInTheDocument();
     expect(mockedWorkflows).toHaveBeenCalledWith(KEY, 1, 20);
+  });
+
+  it('hides the Workflows tab from an operator without workflow:read', async () => {
+    renderPage(`/agreements/${KEY}?view=workflows`, ['agreement:read']);
+
+    expect(await screen.findByRole('tab', { name: 'Versions 2' })).toHaveAttribute(
+      'aria-selected',
+      'true',
+    );
+    expect(screen.queryByRole('tab', { name: /Workflows/ })).not.toBeInTheDocument();
+    expect(mockedWorkflows).not.toHaveBeenCalled();
   });
 
   it('opens the workflows tab from the URL and pages it', async () => {

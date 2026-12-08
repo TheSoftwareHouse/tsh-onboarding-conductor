@@ -1,5 +1,6 @@
 import 'reflect-metadata';
 import { randomUUID } from 'node:crypto';
+import { Controller, Get, Module } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { NestExpressApplication } from '@nestjs/platform-express';
 import { Test } from '@nestjs/testing';
@@ -32,7 +33,29 @@ process.env.ADMIN_PANEL_ORIGIN = PANEL_ORIGIN;
 process.env.ADMIN_AUTH_ENABLED = 'true';
 
 import { AppModule } from '../src/app.module';
+import { AuditModule } from '../src/audit/audit.module';
+import { AdminRoute } from '../src/auth/admin-route.decorator';
+import { AuthModule } from '../src/auth/auth.module';
 import { BETTER_AUTH_POOL } from '../src/auth/better-auth/better-auth.tokens';
+
+const PERMISSION_PROBE_ROUTE = '/v1/e2e/permission-probe';
+
+/**
+ * A route only this spec mounts, needing two permissions of which `manager` holds one, so the
+ * real better-auth check is seen refusing a role that lacks any of them. No production route can
+ * show that: every role holding `agreement:read` also holds `workflow:read`.
+ */
+@Controller('v1/e2e/permission-probe')
+class PermissionProbeController {
+  @Get()
+  @AdminRoute({ resource: 'workflow', action: 'read' }, { resource: 'connector', action: 'read' })
+  probe(): { ok: true } {
+    return { ok: true };
+  }
+}
+
+@Module({ imports: [AuthModule, AuditModule], controllers: [PermissionProbeController] })
+class PermissionProbeModule {}
 
 /**
  * This spec demotes superadmins to assert the last-superadmin rule and boots the seed twice, so it
@@ -66,7 +89,9 @@ const WRITE_ROUTE = '/v1/admin/encryption/keys';
  * the developer's `.env` carries would win.
  */
 async function bootApp(config: Record<string, string> = {}): Promise<NestExpressApplication> {
-  const moduleRef = await Test.createTestingModule({ imports: [AppModule] }).compile();
+  const moduleRef = await Test.createTestingModule({
+    imports: [AppModule, PermissionProbeModule],
+  }).compile();
   const configService = moduleRef.get(ConfigService);
   for (const [key, value] of Object.entries(config)) {
     configService.set(key, value);
@@ -181,6 +206,40 @@ describe('Admin endpoint authentication (e2e)', () => {
       .expect(403);
 
     expect(response.body.code).toBe('ADMIN_PERMISSION_MISSING');
+  });
+
+  describe('a route naming several permissions', () => {
+    it('refuses a manager, who holds workflow:read but not connector:read', async () => {
+      const operator = await createOperator(app, { organizationRole: 'manager', twoFactor: true });
+
+      const response = await request(app.getHttpServer())
+        .get(PERMISSION_PROBE_ROUTE)
+        .set('Cookie', operator.cookie)
+        .expect(403);
+
+      expect(response.body.code).toBe('ADMIN_PERMISSION_MISSING');
+    });
+
+    it('grants an admin, who holds both', async () => {
+      const operator = await createOperator(app, { organizationRole: 'admin', twoFactor: true });
+
+      await request(app.getHttpServer())
+        .get(PERMISSION_PROBE_ROUTE)
+        .set('Cookie', operator.cookie)
+        .expect(200, { ok: true });
+    });
+
+    it('lets a manager past the guard of GET /v1/admin/agreements/:key/workflows, which needs agreement:read and workflow:read', async () => {
+      const operator = await createOperator(app, { organizationRole: 'manager', twoFactor: true });
+
+      // Past the guard, an unknown key reaches the handler and answers its own 404.
+      const response = await request(app.getHttpServer())
+        .get('/v1/admin/agreements/no-such-agreement/workflows')
+        .set('Cookie', operator.cookie)
+        .expect(404);
+
+      expect(response.body.code).toBe('AGREEMENT_FAMILY_NOT_FOUND');
+    });
   });
 
   describe('GET /v1/admin/session', () => {

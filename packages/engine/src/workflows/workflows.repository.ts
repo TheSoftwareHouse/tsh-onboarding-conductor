@@ -365,6 +365,21 @@ export class WorkflowsRepository {
     });
   }
 
+  /** Every draft and published revision with its definition, ordered by workflow key then version; retired ones stay in the database. */
+  async findDraftAndPublished(
+    manager: EntityManager,
+    scopes: readonly WorkflowScope[],
+  ): Promise<WorkflowVersionEntity[]> {
+    return manager.getRepository(WorkflowVersionEntity).find({
+      where: {
+        workflow: { scope: In([...scopes]) },
+        status: In([DRAFT_WORKFLOW_STATUS, PUBLISHED_WORKFLOW_STATUS]),
+      },
+      relations: { workflow: true },
+      order: { workflow: { key: 'ASC' }, version: 'ASC' },
+    });
+  }
+
   /**
    * Resolves one pinned revision whatever its status. The caller decides what a
    * draft or a retired revision means; the repository only reports what is stored.

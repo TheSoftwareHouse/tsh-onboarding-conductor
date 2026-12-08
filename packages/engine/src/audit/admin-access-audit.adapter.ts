@@ -5,6 +5,7 @@ import type {
   AdminAccessAuditPort,
   AdminOperatorIdentity,
 } from '../auth/admin-access-audit.port';
+import { formatPermissions } from '../auth/domain/admin-permissions';
 import { AuditService } from './audit.service';
 import {
   ADMIN_ACCESS_UNKNOWN_ACTOR,
@@ -75,7 +76,7 @@ export function toAdminAccessAuditInput(event: AdminAccessAuditEvent): AdminAcce
                 requiredPermission:
                   typeof event.requiredPermission === 'string'
                     ? event.requiredPermission
-                    : `${event.requiredPermission.resource}:${event.requiredPermission.action}`,
+                    : formatPermissions(event.requiredPermission),
               }
             : {}),
         },

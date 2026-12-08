@@ -11,7 +11,8 @@ export interface AgreementTabsProps {
   versionsCount: number | null;
   workflowsCount: number | null;
   versions: ReactNode;
-  workflows: ReactNode;
+  /** `false` hides the Workflows tab, for an operator without workflow:read. */
+  workflows: ReactNode | false;
 }
 
 const tab = tv({
@@ -61,14 +62,16 @@ export function AgreementTabs({
         className="flex flex-none items-end border-b border-border-rule px-8"
       >
         {renderTab('versions', 'Versions', versionsCount)}
-        {renderTab('workflows', 'Workflows', workflowsCount)}
+        {workflows !== false && renderTab('workflows', 'Workflows', workflowsCount)}
       </Tabs.List>
       <Tabs.Panel value="versions" className="flex min-h-0 flex-1 flex-col">
         {versions}
       </Tabs.Panel>
-      <Tabs.Panel value="workflows" className="flex min-h-0 flex-1 flex-col">
-        {workflows}
-      </Tabs.Panel>
+      {workflows !== false && (
+        <Tabs.Panel value="workflows" className="flex min-h-0 flex-1 flex-col">
+          {workflows}
+        </Tabs.Panel>
+      )}
     </Tabs.Root>
   );
 }

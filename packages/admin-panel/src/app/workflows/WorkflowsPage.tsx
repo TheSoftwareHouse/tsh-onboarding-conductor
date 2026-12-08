@@ -10,6 +10,7 @@ import { Loader } from '@/components/ui/Loader/Loader';
 import { PageHeader } from '@/components/ui/PageHeader/PageHeader';
 import { LoadFailure } from '@/components/ui/LoadFailure/LoadFailure';
 import { PermissionGate } from '@/components/ui/PermissionGate/PermissionGate';
+import { describeRange } from '@/lib/pagination';
 import {
   countActiveAdminWorkflowFilters,
   DEFAULT_ADMIN_WORKFLOW_FILTERS,
@@ -106,9 +107,7 @@ export function WorkflowsPage({ eyebrow, title }: AdminPageProps): ReactElement 
       );
     }
   } else {
-    const from = (pagination.page - 1) * pagination.limit + 1;
-    const to = Math.min(pagination.page * pagination.limit, pagination.total);
-    statusMessage = `Showing ${from}–${to} of ${pagination.total} workflows.`;
+    statusMessage = describeRange(pagination, 'workflows');
     visibleRecords = records;
   }
 

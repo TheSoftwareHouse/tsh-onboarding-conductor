@@ -25,7 +25,10 @@ One product version covers the whole monorepo. Every pull request adds its line 
   revisions, drafts included, declare an agreement key. The admin panel gains an Agreements page under
   Build (`agreement:read`): a list of families with Search and Type filters, and a details page per
   family with Versions and Workflows tabs
-  ([ADR 0060](docs/decisions/0060-agreement-family-routes.md)).
+  ([ADR 0060](docs/decisions/0060-agreement-family-routes.md)). `/:key/workflows` also requires
+  `workflow:read`, and the Workflows tab is hidden without it.
+- Admin API — `@AdminRoute` accepts several permissions and grants a route only when the operator's
+  role holds all of them; an `auth.permission_missing` row lists them comma-separated.
 - Organization ownership — Agreements, workflows and onboardings belong to an organization
   (`organization_id`, a foreign key to better-auth's `auth."organization"` with `ON DELETE RESTRICT`).
   Migration `0004` creates a `Default organisation` when none exists, or adopts the oldest, and

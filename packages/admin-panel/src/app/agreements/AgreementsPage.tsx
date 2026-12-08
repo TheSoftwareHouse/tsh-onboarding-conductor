@@ -9,6 +9,7 @@ import { EmptyState } from '@/components/ui/EmptyState/EmptyState';
 import { Loader } from '@/components/ui/Loader/Loader';
 import { PageHeader } from '@/components/ui/PageHeader/PageHeader';
 import { LoadFailure } from '@/components/ui/LoadFailure/LoadFailure';
+import { describeRange } from '@/lib/pagination';
 import {
   countActiveAgreementFilters,
   DEFAULT_AGREEMENT_FILTERS,
@@ -99,9 +100,7 @@ export function AgreementsPage({ eyebrow, title }: AdminPageProps): ReactElement
       );
     }
   } else {
-    const from = (pagination.page - 1) * pagination.limit + 1;
-    const to = Math.min(pagination.page * pagination.limit, pagination.total);
-    statusMessage = `Showing ${from}–${to} of ${pagination.total} agreements.`;
+    statusMessage = describeRange(pagination, 'agreements');
     visibleRecords = records;
   }
 

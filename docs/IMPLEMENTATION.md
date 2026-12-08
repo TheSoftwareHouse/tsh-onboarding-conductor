@@ -3281,8 +3281,8 @@ shutdown. `better-auth migrate` is never run, and `advanced.database.validateSch
 library never diffs or touches the schema at runtime. Agreements, workflows and
 onboardings each belong to an organization (§9); nothing in a query filters by it yet.
 
-**Guard.** `@AdminRoute(permission)` (`src/auth/admin-route.decorator.ts`) applies
-`AdminSessionGuard` (`src/auth/admin-session.guard.ts`), stores the permission as metadata and writes
+**Guard.** `@AdminRoute(...permissions)` (`src/auth/admin-route.decorator.ts`) applies
+`AdminSessionGuard` (`src/auth/admin-session.guard.ts`), stores the permissions as metadata and writes
 the cookie security scheme and the three refusals into the OpenAPI document in one step, so the two
 cannot disagree. The guard decides in this order:
 
@@ -3290,8 +3290,10 @@ cannot disagree. The guard decides in this order:
 2. No valid session: `401 ADMIN_SESSION_REQUIRED`.
 3. A route marked `@AnyRoleAdminRoute()` (only `GET /v1/admin/session`): any valid session is granted.
    Otherwise platform role `superadmin`: granted. Otherwise the member's role in the session's active
-   organization must hold the route's permission; no active organization, or a role without the
-   permission, is `403 ADMIN_PERMISSION_MISSING`.
+   organization must hold every permission the route names, checked in one better-auth
+   `hasPermission` call; no active organization, or a role missing any of them, is
+   `403 ADMIN_PERMISSION_MISSING`, and the `auth.permission_missing` row lists them comma-separated
+   (`agreement:read,workflow:read`).
 4. The `auth` schema unreachable at any step: `503 AUTH_UNAVAILABLE`, so an engine-side fault never
    sends operators off to sign in again.
 
@@ -3357,7 +3359,7 @@ state it:
 | `encryption:read`   | `GET /v1/admin/encryption`                                                                                                                                                             |
 | `encryption:write`  | `PATCH /v1/admin/encryption`, `PATCH …/rotation`, `POST …/keys`, `POST …/reencryption`                                                                                                 |
 | `audit:read`        | `GET /v1/admin/audit`                                                                                                                                                                  |
-| `agreement:read`    | `GET /v1/admin/agreements`, `GET /v1/admin/agreements/:key/versions` and `/workflows`                                                                                                  |
+| `agreement:read`    | `GET /v1/admin/agreements`, `GET /v1/admin/agreements/:key/versions`; with `workflow:read`, `/:key/workflows`, which returns workflow data                                             |
 | `agreement:write`   | `POST /v1/admin/agreements`, `POST /v1/onboardings/:id/agreements`                                                                                                                     |
 | `customer:read`     | `GET /v1/admin/customers`, `GET /v1/admin/customers/:id`, `…/:id/onboardings`, `…/:id/agreements`, `…/:id/data`                                                                        |
 | `customer:write`    | `PATCH /v1/admin/customers/:id`                                                                                                                                                        |
@@ -4507,6 +4509,8 @@ at zero), Last published, and a row opens `/agreements/:key`. The details page
 then a **Versions** | **Workflows** tab pair selected by `?view=`, each with its own pager (`?versionsPage=`, `?workflowsPage=`,
 20 rows). Versions lists Version, Status (Current or Superseded), Published and Version ID from `/:key/versions`; Workflows lists each workflow
 with the revisions that declare the key and the step that accepts it, from `/:key/workflows`, and links to the workflow's details.
+`/:key/workflows` is fetched only while the Workflows tab is open, because it scans every stored revision, so that tab's count
+appears once the tab has been opened. An operator without `workflow:read` does not see the tab, and `?view=workflows` falls back to Versions.
 The first versions page also feeds the header; a 404 on it shows "Agreement not found" with a link back to the filtered list, and a key the engine rejects (`400`) shows the load-failure state.
 
 The Connectors section is a 280px connector-type nav beside a single scrolling column of cards for

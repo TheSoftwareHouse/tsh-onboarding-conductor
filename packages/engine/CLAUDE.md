@@ -28,7 +28,7 @@ it before changing any of those areas; this file only orients within the package
   HTTP/transport concerns.
 - Keep types local to the owning module or class until real reuse establishes a
   boundary. Do not create shared type modules preemptively.
-- Admin routes are marked `@AdminRoute({ resource, action })` (`src/auth/admin-route.decorator.ts`),
+- Admin routes are marked `@AdminRoute({ resource, action }, …)` (`src/auth/admin-route.decorator.ts`; every permission named is required),
   never a bare `@UseGuards(AdminSessionGuard)`: the decorator applies the guard, stores the permission
   and writes its contract into the OpenAPI document, so the three cannot disagree. A new admin route
   names a permission from `ADMIN_PERMISSION_STATEMENTS` (`src/auth/domain/admin-permissions.ts`); a

@@ -4,7 +4,7 @@ import { useQuery } from '@tanstack/react-query';
 import type { PlatformUser } from '@/api/platform/platform';
 import { platformQueries } from '@/api/platform/platform-queries';
 import type { AdminPageProps } from '@/lib/admin-page';
-import { DEFAULT_PAGE, PAGE_SIZES, type PaginationWindow } from '@/lib/pagination';
+import { DEFAULT_PAGE, PAGE_SIZES, describeRange, type PaginationWindow } from '@/lib/pagination';
 import { Button } from '@/components/ui/Button/Button';
 import { EmptyState } from '@/components/ui/EmptyState/EmptyState';
 import { Loader } from '@/components/ui/Loader/Loader';
@@ -70,9 +70,7 @@ export function UsersPage({ eyebrow, title }: AdminPageProps): ReactElement {
       state = <EmptyState title="No users yet" />;
     }
   } else {
-    const from = (page - 1) * PAGE_SIZE + 1;
-    const to = Math.min(page * PAGE_SIZE, total);
-    statusMessage = `Showing ${from}–${to} of ${total} users.`;
+    statusMessage = describeRange({ page, limit: PAGE_SIZE, total }, 'users');
     pagination = { page, limit: PAGE_SIZE, total, totalPages: Math.ceil(total / PAGE_SIZE) };
   }
 

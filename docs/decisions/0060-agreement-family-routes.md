@@ -12,7 +12,8 @@
 moves to `GET /v1/admin/agreements/:key/versions`. A third route,
 `GET /v1/admin/agreements/:key/workflows`, lists the workflows that reference the key. This mirrors
 [0032](0032-admin-workflows-list.md): the family list at the root, the detail collections under the
-key. All three need `agreement:read` and are paginated like every admin list.
+key. All three need `agreement:read`; `/:key/workflows` also needs `workflow:read`, because it returns
+workflow ids, names, revisions and step ids. All three are paginated like every admin list.
 
 1. **Family list.** Ordered by `key`, filterable by `search` (case-insensitive substring over `key`,
    `%`/`_`/`\` escaped) and `type`. A row is `key`, `type`, `currentVersion` (the version
@@ -29,8 +30,15 @@ key. All three need `agreement:read` and are paginated like every admin list.
 4. **Unknown key.** Both `:key` routes answer `404 AGREEMENT_FAMILY_NOT_FOUND`, distinct from
    `AGREEMENT_NOT_FOUND`, which names an unknown version id. A key that does not match
    `AGREEMENT_KEY_PATTERN` answers `400 VALIDATION_ERROR`.
-5. **Unchanged.** `POST /v1/admin/agreements` and the public agreement routes keep their contracts.
+5. **Several permissions on one route.** `@AdminRoute` takes one or more permissions and grants the
+   route only when the operator's role holds all of them, checked in one better-auth `hasPermission`
+   call (its default `AND`). A refusal's `auth.permission_missing` row lists them comma-separated in
+   `requiredPermission` (`agreement:read,workflow:read`). This extends
+   [0053](0053-better-auth-for-admin-authentication.md)'s one permission per route.
+6. **Unchanged.** `POST /v1/admin/agreements` and the public agreement routes keep their contracts.
    No organisation filter yet (Story 1.3; [0054](0054-engine-data-belongs-to-an-organization.md) §4).
+   Story 1.3 must scope the family list, the family lookup and the reference scan by organisation,
+   or `usedByCount` counts other organisations' workflows.
 
 ## Context
 

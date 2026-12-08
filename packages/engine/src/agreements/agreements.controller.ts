@@ -129,13 +129,14 @@ export class AgreementsController {
   }
 
   @Get(':key/workflows')
-  @AdminRoute({ resource: 'agreement', action: 'read' })
+  @AdminRoute({ resource: 'agreement', action: 'read' }, { resource: 'workflow', action: 'read' })
   @ApiOperation({
     operationId: 'listAgreementWorkflows',
     summary: 'List the workflows that declare an agreement',
     description:
       'One page of the workflows, ordered by id, with a non-retired revision (drafts included) ' +
-      'whose `agreements` declares the key, and which revisions and steps do.',
+      'whose `agreements` declares the key, and which revisions and steps do. Needs `workflow:read` ' +
+      'as well as `agreement:read`, because it returns workflow data.',
   })
   @ApiParam(KEY_PARAM)
   @ApiOkResponse({ type: ListAgreementWorkflowsResponseDto, description: 'One page of workflows.' })

@@ -1472,7 +1472,7 @@
     },
     "/v1/admin/agreements/{key}/workflows": {
       "get": {
-        "description": "One page of the workflows, ordered by id, with a non-retired revision (drafts included) whose `agreements` declares the key, and which revisions and steps do.",
+        "description": "One page of the workflows, ordered by id, with a non-retired revision (drafts included) whose `agreements` declares the key, and which revisions and steps do. Needs `workflow:read` as well as `agreement:read`, because it returns workflow data.",
         "operationId": "listAgreementWorkflows",
         "parameters": [
           {

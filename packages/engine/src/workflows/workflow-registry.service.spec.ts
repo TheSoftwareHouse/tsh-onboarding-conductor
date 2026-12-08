@@ -185,6 +185,19 @@ class InMemoryWorkflowsRepository {
     this.inScope(scopes),
   );
 
+  findDraftAndPublished = jest.fn(async (_manager: unknown, scopes: readonly WorkflowScope[]) =>
+    this.inScope(scopes)
+      .filter((row) => row.status === 'draft' || row.status === 'published')
+      .sort(
+        (left, right) =>
+          (left.workflow.key < right.workflow.key
+            ? -1
+            : left.workflow.key > right.workflow.key
+              ? 1
+              : 0) || left.version - right.version,
+      ),
+  );
+
   findPublished = jest.fn(async (_manager: unknown, scopes: readonly WorkflowScope[]) =>
     this.inScope(scopes).filter((row) => row.status === 'published'),
   );
