@@ -7,6 +7,7 @@ import {
   AssignmentTurnedIn,
   Cable,
   CorporateFare,
+  Description,
   Group,
   Lock,
   ManageAccounts,
@@ -15,6 +16,8 @@ import {
   VpnKey,
   type IconComponent,
 } from '@/components/ui/icons';
+import { AgreementsPage } from './agreements/AgreementsPage';
+import { AgreementDetailsPage } from './agreements/details/AgreementDetailsPage';
 import { AccountPage } from './account/AccountPage';
 import { AuditPage } from './audit/AuditPage';
 import { ConnectorsPage } from './connectors/ConnectorsPage';
@@ -80,6 +83,14 @@ export const ADMIN_SECTIONS: readonly AdminSection[] = [
     icon: AccountTree,
     Component: WorkflowsPage,
     requires: 'workflow:read',
+  },
+  {
+    path: ADMIN_ROUTES.agreements.root,
+    label: 'Agreements',
+    group: 'Build',
+    icon: Description,
+    Component: AgreementsPage,
+    requires: 'agreement:read',
   },
   {
     path: ADMIN_ROUTES.connectors.root,
@@ -162,6 +173,7 @@ export const ADMIN_DETAIL_ROUTES: readonly AdminRoute[] = [
   { path: ADMIN_ROUTES.onboardings.detailsPattern, element: <OnboardingDetailsPage /> },
   { path: ADMIN_ROUTES.workflows.detailsPattern, element: <WorkflowDetailsPage /> },
   { path: ADMIN_ROUTES.customers.detailsPattern, element: <CustomerDetailsPage /> },
+  { path: ADMIN_ROUTES.agreements.detailsPattern, element: <AgreementDetailsPage /> },
 ];
 
 /** Section an operator lands on when no path — or an unknown one — is requested. */

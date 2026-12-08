@@ -71,13 +71,14 @@ afterEach(() => {
 });
 
 describe('AppSidebar', () => {
-  it('lists only Onboardings, Customers, Workflows, Organization and Account for a member', () => {
+  it('lists only Onboardings, Customers, Workflows, Agreements, Organization and Account for a member', () => {
     const nav = renderSidebar('user', { permissions: MEMBER_PERMISSIONS });
 
     expect(listedLinks(nav)).toEqual([
       'Onboardings',
       'Customers',
       'Workflows',
+      'Agreements',
       'Organization',
       'Account',
     ]);
@@ -94,6 +95,7 @@ describe('AppSidebar', () => {
       'Customers',
       'Logs',
       'Workflows',
+      'Agreements',
       'Connectors',
       'Encryption',
       'Organization',
@@ -109,6 +111,7 @@ describe('AppSidebar', () => {
       'Customers',
       'Logs',
       'Workflows',
+      'Agreements',
       'Connectors',
       'Encryption',
       'Organization',

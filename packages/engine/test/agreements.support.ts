@@ -29,12 +29,16 @@ export async function ensureAgreementPublished(
   type: AgreementType,
 ): Promise<void> {
   const published = await request(app.getHttpServer())
-    .get('/v1/admin/agreements')
-    .query({ key, limit: 1 })
-    .expect(200);
+    .get(`/v1/admin/agreements/${key}/versions`)
+    .query({ limit: 1 });
 
-  if (published.body.meta.pagination.total > 0) {
+  // 404 AGREEMENT_FAMILY_NOT_FOUND means nothing is published under the key yet.
+  if (published.status === 200) {
     return;
+  }
+
+  if (published.status !== 404) {
+    throw new Error(`Listing versions of ${key} answered ${published.status}`);
   }
 
   await request(app.getHttpServer()).post('/v1/admin/agreements').send({ key, type }).expect(201);

@@ -255,52 +255,113 @@ describe('AgreementsRepository', () => {
     });
   });
 
-  describe('findForAdmin', () => {
-    it('filters on key and type as bound parameters and orders versions newest first', async () => {
+  describe('findFamilyByKey', () => {
+    it('returns the family row, or undefined for an unknown key', async () => {
       const harness = createHarness();
-      const rows = [Object.assign(new AgreementVersionEntity(), { agreementVersionId: 'a' })];
-      const queryBuilder = createQueryBuilderMock(rows, 1);
-      (harness.agreementVersionRepositoryMock.createQueryBuilder as jest.Mock).mockReturnValue(
-        queryBuilder,
-      );
+      const family = Object.assign(new AgreementEntity(), { id: 'agreement-1' });
+      (harness.agreementRepositoryMock.findOne as jest.Mock).mockResolvedValueOnce(family);
 
-      const result = await harness.sut.findForAdmin(harness.manager, {
-        key: 'eu-b2c-terms',
+      await expect(harness.sut.findFamilyByKey(harness.manager, 'eu-b2c-terms')).resolves.toBe(
+        family,
+      );
+      expect(harness.agreementRepositoryMock.findOne).toHaveBeenCalledWith({
+        where: { key: 'eu-b2c-terms' },
+      });
+      await expect(
+        harness.sut.findFamilyByKey(harness.manager, 'missing'),
+      ).resolves.toBeUndefined();
+    });
+  });
+
+  describe('listFamilies', () => {
+    it('binds an escaped search and the type, and maps the counts', async () => {
+      const harness = createHarness();
+      (harness.manager.query as jest.Mock)
+        .mockResolvedValueOnce([{ total: '1' }])
+        .mockResolvedValueOnce([
+          {
+            key: 'eu_terms',
+            type: 'terms_and_conditions',
+            current_version: 2,
+            version_count: '2',
+            last_published_at: publishedAt,
+          },
+        ]);
+
+      const result = await harness.sut.listFamilies(harness.manager, {
+        search: 'eu_%',
         type: 'terms_and_conditions',
+        page: 2,
+        limit: 5,
       });
 
-      expect(harness.agreementVersionRepositoryMock.createQueryBuilder).toHaveBeenCalledWith(
-        'version',
-      );
-      expect(queryBuilder.innerJoinAndSelect).toHaveBeenCalledWith(
-        'version.agreement',
-        'agreement',
-      );
-      expect(queryBuilder.andWhere).toHaveBeenNthCalledWith(1, 'agreement.key = :key', {
-        key: 'eu-b2c-terms',
+      const [[countSql, countParameters], [pageSql, pageParameters]] = (
+        harness.manager.query as jest.Mock
+      ).mock.calls;
+
+      expect(countSql).toContain('a.key ILIKE $1');
+      expect(countSql).toContain('a.type = $2::varchar');
+      expect(countParameters).toEqual(['%eu\\_\\%%', 'terms_and_conditions']);
+      expect(pageSql).toContain('ORDER BY a.key ASC');
+      expect(pageParameters).toEqual(['%eu\\_\\%%', 'terms_and_conditions', 5, 5]);
+      expect(result).toEqual({
+        items: [
+          {
+            key: 'eu_terms',
+            type: 'terms_and_conditions',
+            currentVersion: 2,
+            versionCount: 2,
+            lastPublishedAt: publishedAt,
+          },
+        ],
+        total: 1,
+        page: 2,
+        limit: 5,
+        totalPages: 1,
       });
-      expect(queryBuilder.andWhere).toHaveBeenNthCalledWith(2, 'agreement.type = :type', {
-        type: 'terms_and_conditions',
-      });
-      expect(queryBuilder.orderBy).toHaveBeenCalledWith('agreement.key', 'ASC');
-      expect(queryBuilder.addOrderBy).toHaveBeenCalledWith('version.version', 'DESC');
-      expect(queryBuilder.skip).toHaveBeenCalledWith(0);
-      expect(queryBuilder.take).toHaveBeenCalledWith(20);
-      expect(result).toEqual({ items: rows, total: 1, page: 1, limit: 20, totalPages: 1 });
     });
 
-    it('applies no filter and the requested window when none was named', async () => {
+    it('applies no filter and the default window when none was named', async () => {
       const harness = createHarness();
-      const queryBuilder = createQueryBuilderMock([], 0);
+      (harness.manager.query as jest.Mock)
+        .mockResolvedValueOnce([{ total: '0' }])
+        .mockResolvedValueOnce([]);
+
+      const result = await harness.sut.listFamilies(harness.manager);
+
+      const [[, countParameters], [, pageParameters]] = (harness.manager.query as jest.Mock).mock
+        .calls;
+
+      expect(countParameters).toEqual([]);
+      expect(pageParameters).toEqual([20, 0]);
+      expect(result).toEqual({ items: [], total: 0, page: 1, limit: 20, totalPages: 0 });
+    });
+  });
+
+  describe('listVersions', () => {
+    it('lists one family versions newest first within the window', async () => {
+      const harness = createHarness();
+      const rows = [Object.assign(new AgreementVersionEntity(), { agreementVersionId: 'a' })];
+      const queryBuilder = {
+        ...createQueryBuilderMock(rows, 1),
+        where: jest.fn().mockReturnThis(),
+      };
       (harness.agreementVersionRepositoryMock.createQueryBuilder as jest.Mock).mockReturnValue(
         queryBuilder,
       );
 
-      await harness.sut.findForAdmin(harness.manager, { page: 3, limit: 5 });
+      const result = await harness.sut.listVersions(harness.manager, 'agreement-1', {
+        page: 3,
+        limit: 5,
+      });
 
-      expect(queryBuilder.andWhere).not.toHaveBeenCalled();
+      expect(queryBuilder.where).toHaveBeenCalledWith('version.agreementId = :agreementId', {
+        agreementId: 'agreement-1',
+      });
+      expect(queryBuilder.orderBy).toHaveBeenCalledWith('version.version', 'DESC');
       expect(queryBuilder.skip).toHaveBeenCalledWith(10);
       expect(queryBuilder.take).toHaveBeenCalledWith(5);
+      expect(result.items).toBe(rows);
     });
   });
 });

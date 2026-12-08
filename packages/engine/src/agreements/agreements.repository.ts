@@ -1,11 +1,13 @@
 import { Injectable } from '@nestjs/common';
 import { EntityManager } from 'typeorm';
 import {
+  countTotalPages,
   paginateQueryBuilder,
   resolvePaginationWindow,
   type PaginatedResult,
   type PaginationWindow,
 } from '../pagination';
+import { escapeLikeValue } from '../database/escape-like-value';
 import { OrganizationsRepository } from '../organizations/organizations.repository';
 import { generateUuidV7 } from '../utils/uuid.util';
 import { type AgreementType } from './agreement.types';
@@ -13,10 +15,27 @@ import { AgreementEntity } from './entity/agreement.entity';
 import { AgreementVersionEntity } from './entity/agreement-version.entity';
 import { AgreementTypeMismatchException } from './errors/agreement-type-mismatch.exception';
 
-/** What the published-versions listing narrows on, beside the inherited `page`/`limit` window. */
-export interface AgreementListFilters extends Partial<PaginationWindow> {
-  key?: string;
+/** What the family listing narrows on, beside the inherited `page`/`limit` window. */
+export interface AgreementFamilyFilters extends Partial<PaginationWindow> {
+  search?: string;
   type?: AgreementType;
+}
+
+/** One agreement family with the counts the listing computes. */
+export interface AgreementFamily {
+  key: string;
+  type: AgreementType;
+  currentVersion: number | null;
+  versionCount: number;
+  lastPublishedAt: Date | null;
+}
+
+interface AgreementFamilyRow {
+  key: string;
+  type: AgreementType;
+  current_version: number | null;
+  version_count: string;
+  last_published_at: Date | null;
 }
 
 /** One `agreement_versions` row as Postgres hands it back from a statement written by hand. */
@@ -160,29 +179,83 @@ export class AgreementsRepository {
     return version ?? undefined;
   }
 
-  /**
-   * Published versions for the admin listing, newest version first within a family. Both filters
-   * are bound parameters, and the ordering is total so consecutive pages cannot overlap.
-   */
-  async findForAdmin(
+  /** One family by its key, or `undefined` when the key matches no row. */
+  async findFamilyByKey(manager: EntityManager, key: string): Promise<AgreementEntity | undefined> {
+    const family = await manager.getRepository(AgreementEntity).findOne({ where: { key } });
+
+    return family ?? undefined;
+  }
+
+  /** One page of families with their computed counts, ordered by key. */
+  async listFamilies(
     manager: EntityManager,
-    filters?: AgreementListFilters,
+    filters?: AgreementFamilyFilters,
+  ): Promise<PaginatedResult<AgreementFamily>> {
+    const { page, limit } = resolvePaginationWindow(filters);
+    const conditions: string[] = ['TRUE'];
+    const parameters: unknown[] = [];
+
+    if (filters?.search !== undefined) {
+      parameters.push(`%${escapeLikeValue(filters.search)}%`);
+      conditions.push(`a.key ILIKE $${parameters.length} ESCAPE '\\'`);
+    }
+
+    if (filters?.type !== undefined) {
+      parameters.push(filters.type);
+      conditions.push(`a.type = $${parameters.length}::varchar`);
+    }
+
+    const predicate = conditions.join(' AND ');
+    const [{ total }] = await manager.query<{ total: string }[]>(
+      `SELECT count(*) AS total FROM agreements a WHERE ${predicate}`,
+      parameters,
+    );
+    const rows = await manager.query<AgreementFamilyRow[]>(
+      `SELECT a.key AS key,
+              a.type AS type,
+              current_version.version AS current_version,
+              count(av.agreement_version_id) AS version_count,
+              max(av.published_at) AS last_published_at
+         FROM agreements a
+         LEFT JOIN agreement_versions av ON av.agreement_id = a.id
+         LEFT JOIN agreement_versions current_version
+           ON current_version.agreement_version_id = a.current_version_id
+        WHERE ${predicate}
+        GROUP BY a.id, current_version.version
+        ORDER BY a.key ASC
+        LIMIT $${parameters.length + 1} OFFSET $${parameters.length + 2}`,
+      [...parameters, limit, (page - 1) * limit],
+    );
+    const totalCount = Number(total ?? 0);
+
+    return {
+      items: rows.map((row) => ({
+        key: row.key,
+        type: row.type,
+        currentVersion: row.current_version,
+        versionCount: Number(row.version_count),
+        lastPublishedAt: row.last_published_at,
+      })),
+      total: totalCount,
+      page,
+      limit,
+      totalPages: countTotalPages(totalCount, limit),
+    };
+  }
+
+  /** One page of a family's published versions, newest first. */
+  async listVersions(
+    manager: EntityManager,
+    agreementId: string,
+    window?: Partial<PaginationWindow>,
   ): Promise<PaginatedResult<AgreementVersionEntity>> {
     const queryBuilder = manager
       .getRepository(AgreementVersionEntity)
       .createQueryBuilder('version')
-      .innerJoinAndSelect('version.agreement', 'agreement');
+      .innerJoinAndSelect('version.agreement', 'agreement')
+      .where('version.agreementId = :agreementId', { agreementId })
+      .orderBy('version.version', 'DESC');
 
-    if (filters?.key !== undefined) {
-      queryBuilder.andWhere('agreement.key = :key', { key: filters.key });
-    }
-
-    if (filters?.type !== undefined) {
-      queryBuilder.andWhere('agreement.type = :type', { type: filters.type });
-    }
-
-    queryBuilder.orderBy('agreement.key', 'ASC').addOrderBy('version.version', 'DESC');
-
-    return paginateQueryBuilder(queryBuilder, resolvePaginationWindow(filters));
+    return paginateQueryBuilder(queryBuilder, resolvePaginationWindow(window));
   }
 }

@@ -568,9 +568,8 @@ describe('Agreements (e2e)', () => {
   describe('linking a version to one onboarding', () => {
     it('creates the link once and notifies once, however many times it is called', async () => {
       const onboardingId = await startOnboarding(PLAIN_WORKFLOW_ID);
-      const notice = (
-        await http().get('/v1/admin/agreements').query({ key: NOTICE_KEY }).expect(200)
-      ).body.items[0] as { id: string; version: number };
+      const notice = (await http().get(`/v1/admin/agreements/${NOTICE_KEY}/versions`).expect(200))
+        .body.items[0] as { id: string; version: number };
 
       const created = await http()
         .post(`/v1/onboardings/${onboardingId}/agreements`)
