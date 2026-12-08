@@ -1281,7 +1281,8 @@ explicit and forcing the caller to handle each.
    `FOR UPDATE` so it does not block rows referencing this one. When the onboarding has a customer,
    `CustomersRepository.lockCustomerVerification` then takes `pg_advisory_xact_lock` on
    `customer-verification:<customerId>`, so submits of one customer's onboardings serialize around
-   the KYC connector's open-verification check (§4).
+   the KYC connector's open-verification check (§4). The lock covers every submit of an onboarding
+   with a customer, not only KYC steps, and is held across the provider calls of that submit.
 3. Snapshot pre-mutation status/step (used by the error-path webhook, §6).
 4. Reject if already `approved` or `completedAt != null` — `409 ONBOARDING_COMPLETED`.
 5. Reject a client submit while the row is parked: `pendingConnector` set and no
@@ -1910,8 +1911,10 @@ by anything the connector returns.
 `null` when it has none. Before any provider call, when `customerId` is set, `execute()` asks
 `AwaitingCallbackConnectorResolver.hasOpenVerification({customerId, connectorId,
 excludeOnboardingId})`: true when another unfinished onboarding of the customer is parked on this
-connector, or holds `kycOutcome: 'retry'` in its context from any KYC connector (a retry verdict
-clears the park while the person resubmits). Then nothing is sent and the step answers retryable
+connector, or holds `kycOutcome: 'retry'` in its context from any KYC connector while its current
+step can still lead to a step bound to a KYC connector (a retry verdict clears the park while the
+person resubmits; once the workflow has moved past every KYC step, for example a retry routed to
+manual review and approved, the retry no longer blocks). Then nothing is sent and the step answers retryable
 `invalid-data` with reason `KYC_CUSTOMER_VERIFICATION_IN_PROGRESS` on the first document's
 `sourceField`, so the client sees `400 INVALID_STEP_DATA` and the onboarding stays on the step. It
 is a returned result, never a throw, because the executor retries a thrown adapter error and falls
@@ -1924,11 +1927,12 @@ race-free by taking `pg_advisory_xact_lock` on `customer-verification:<customerI
 customer's onboardings cannot both pass; a park commits before the lock is released. An onboarding
 with no customer is untouched.
 
-Two errors `provider.submit` may throw before any upload are caught inside `execute()`, like
+Three errors `provider.submit` may throw before any upload are caught inside `execute()`, like
 `KycDocumentUnsupportedError`, so the executor never retries them or falls back. Each answers
 retryable `invalid-data` on the first document field and is logged with ids only:
 `KycApplicantLevelMismatchError` → `KYC_APPLICANT_LEVEL_MISMATCH`, and
-`KycApplicantFinallyRejectedError` → `KYC_APPLICANT_FINALLY_REJECTED`. Only `sumsub_kyc` throws them
+`KycApplicantFinallyRejectedError` → `KYC_APPLICANT_FINALLY_REJECTED`, and
+`KycApplicantInReviewError` → `KYC_CUSTOMER_VERIFICATION_IN_PROGRESS`. Only `sumsub_kyc` throws them
 (below). A `rejected()` result is not used: KYC steps route only on `success` and `kycOutcome`, and
 `ConnectorRejectionReason` is a closed list in `@tsh/ddl-schema`.
 
@@ -2077,17 +2081,24 @@ customer and the onboarding id otherwise, so every onboarding of one customer re
 `createApplicant` answers `409` for an existing `externalUserId` and returns that applicant's id
 (`{applicantId, existing}`). The `providerReference` is the applicant id.
 
-When `createApplicant` returned an existing applicant, `submit` reads its status
-(`GET /resources/applicants/{id}/status`) before any upload; a fresh applicant costs no extra call:
+When `createApplicant` returned an existing applicant and the onboarding has a customer, `submit`
+reads its status (`GET /resources/applicants/{id}/status`) before any upload. A fresh applicant, and
+an onboarding without a customer resubmitting to its own applicant after a retry, cost no extra call
+and behave as before:
+
+- review `pending`, `queued`, `prechecked` or `onHold` → `KycApplicantInReviewError`
+  (`KYC_CUSTOMER_VERIFICATION_IN_PROGRESS`): the provider still reviews an earlier submission, for
+  example of an onboarding an operator has just rejected;
 
 - last review `RED` with `reviewRejectType` `FINAL` → `KycApplicantFinallyRejectedError`
   (`KYC_APPLICANT_FINALLY_REJECTED`): a finally rejected customer stays rejected, nothing is
   uploaded, and the onboarding stays on the step;
-- a `levelName` other than the step's (a missing one counts as another) → by the optional
+- a `levelName` other than the step's → by the optional
   `providerConfig` key `existingApplicantLevel`, `"refuse"` (the default) throws
   `KycApplicantLevelMismatchError` (`KYC_APPLICANT_LEVEL_MISMATCH`), and `"move"` calls
   `SumsubClient.moveToLevel` (`POST /resources/applicants/{id}/moveToLevel?name=<levelName>`) and
-  continues. Moving is the consumer's choice, never imposed. Any other value fails
+  continues. Moving is the consumer's choice, never imposed. A status without `levelName` skips
+  this check and logs `SUMSUB_APPLICANT_LEVEL_UNKNOWN`. Any other value fails
   `validateDeclaration` at startup. Not yet checked against live Sumsub: that the status carries
   `levelName`, and that a duplicate `externalUserId` answers `409`.
 

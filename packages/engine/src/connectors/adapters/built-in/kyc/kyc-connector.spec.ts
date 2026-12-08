@@ -15,6 +15,7 @@ import { KycConnector } from './kyc-connector';
 import {
   type KycCallbackEvent,
   KycApplicantFinallyRejectedError,
+  KycApplicantInReviewError,
   KycApplicantLevelMismatchError,
   KycDocumentUnsupportedError,
   type KycProvider,
@@ -452,6 +453,25 @@ describe('KycConnector', () => {
       );
       expect(loggedLines(logSpy, 'KYC_APPLICANT_FINALLY_REJECTED')).toEqual([
         `KYC_APPLICANT_FINALLY_REJECTED connectorId=${CONNECTOR_ID} onboardingId=${ONBOARDING_ID}`,
+      ]);
+    });
+
+    it('answers retryable invalid data on the first document field when the applicant is still in review', async () => {
+      const deps = createDeps();
+      const logSpy = jest.spyOn(Logger.prototype, 'log').mockImplementation(() => undefined);
+      deps.provider.submit.mockRejectedValueOnce(new KycApplicantInReviewError(CONNECTOR_ID));
+
+      const result = await createConnector(deps).execute(createCustomerInput());
+
+      expect(result).toEqual(
+        ConnectorExecutionResult.invalidData(
+          { idFrontDocumentId: ['KYC_CUSTOMER_VERIFICATION_IN_PROGRESS'] },
+          { [ConnectorExecutionMetadataFlag.RETRYABLE_INVALID_DATA]: true },
+        ),
+      );
+      expect(loggedLines(logSpy, 'KYC_CUSTOMER_VERIFICATION_IN_PROGRESS')).toEqual([
+        `KYC_CUSTOMER_VERIFICATION_IN_PROGRESS connectorId=${CONNECTOR_ID} ` +
+          `onboardingId=${ONBOARDING_ID}`,
       ]);
     });
 

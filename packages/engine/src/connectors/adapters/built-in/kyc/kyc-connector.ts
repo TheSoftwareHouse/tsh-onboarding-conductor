@@ -49,6 +49,7 @@ import {
 } from './kyc-outcome';
 import {
   KycApplicantFinallyRejectedError,
+  KycApplicantInReviewError,
   KycApplicantLevelMismatchError,
   type KycCallbackEvent,
   KycDocumentUnsupportedError,
@@ -178,6 +179,18 @@ export abstract class KycConnector<
 
         return ConnectorExecutionResult.invalidData(
           { [firstDocumentField]: [KYC_APPLICANT_LEVEL_MISMATCH] },
+          { [ConnectorExecutionMetadataFlag.RETRYABLE_INVALID_DATA]: true },
+        );
+      }
+
+      if (error instanceof KycApplicantInReviewError) {
+        this.logger.log(
+          `KYC_CUSTOMER_VERIFICATION_IN_PROGRESS connectorId=${this.id} ` +
+            `onboardingId=${input.execution.onboardingId}`,
+        );
+
+        return ConnectorExecutionResult.invalidData(
+          { [firstDocumentField]: [KYC_CUSTOMER_VERIFICATION_IN_PROGRESS] },
           { [ConnectorExecutionMetadataFlag.RETRYABLE_INVALID_DATA]: true },
         );
       }

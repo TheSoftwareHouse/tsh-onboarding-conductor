@@ -10,6 +10,7 @@ import type { KycConfig } from '../kyc/kyc-config';
 import type { KycRetryTarget } from '../kyc/kyc-contract';
 import {
   KycApplicantFinallyRejectedError,
+  KycApplicantInReviewError,
   KycApplicantLevelMismatchError,
   type KycCallbackEvent,
   type KycDocument,
@@ -119,6 +120,13 @@ export interface SumsubCallbackEvent extends KycCallbackEvent {
   readonly providerReference: string;
 }
 
+// Sumsub review states in which the applicant is still being worked on: nothing is uploaded or moved.
+const IN_REVIEW_STATUSES: ReadonlySet<string> = new Set([
+  'pending',
+  'queued',
+  'prechecked',
+  'onHold',
+]);
 const HINT_ON_HOLD = 'on_hold';
 const HINT_REVIEWED = 'reviewed';
 
@@ -174,9 +182,12 @@ export class SumsubKycProvider implements KycProvider<SumsubCallbackEvent> {
       },
     );
 
-    if (existing) {
+    // Only a customer's applicant is checked: an onboarding without a customer meets its own
+    // earlier applicant here (a retry resubmission) and behaves as before.
+    if (existing && submission.customerId !== null) {
       await this.assertExistingApplicantUsable(
         credentials,
+        submission.onboardingId,
         applicantId,
         levelName,
         existingApplicantLevel,
@@ -357,18 +368,23 @@ export class SumsubKycProvider implements KycProvider<SumsubCallbackEvent> {
   }
 
   /**
-   * A reused applicant is read before any upload: a final rejection ends the customer's
-   * verification (ADR 0063 point 7), and another level is refused or moved as configured
-   * (point 6). `levelName` comes from the `/status` answer; a status without one counts as
-   * another level, since the applicant cannot be shown to be on the step's.
+   * A reused applicant is read before any upload: one still in review is not touched, a final
+   * rejection ends the customer's verification (ADR 0063 point 7), and another level is refused or
+   * moved as configured (point 6). `levelName` comes from the `/status` answer; a status without
+   * one cannot be compared, so the level check is skipped.
    */
   private async assertExistingApplicantUsable(
     credentials: SumsubCredentials,
+    onboardingId: string,
     applicantId: string,
     levelName: string,
     existingApplicantLevel: SumsubExistingApplicantLevel,
   ): Promise<void> {
     const status = await this.sumsubClient.findApplicantStatus(credentials, applicantId);
+
+    if (IN_REVIEW_STATUSES.has(status.reviewStatus)) {
+      throw new KycApplicantInReviewError(this.id);
+    }
 
     if (
       status.reviewResult?.reviewAnswer === 'RED' &&
@@ -377,12 +393,21 @@ export class SumsubKycProvider implements KycProvider<SumsubCallbackEvent> {
       throw new KycApplicantFinallyRejectedError(this.id);
     }
 
+    if (status.levelName === undefined) {
+      this.logger.log(
+        `SUMSUB_APPLICANT_LEVEL_UNKNOWN connectorId=${this.id} onboardingId=${onboardingId} ` +
+          `applicantId=${applicantId}`,
+      );
+
+      return;
+    }
+
     if (status.levelName === levelName) {
       return;
     }
 
     if (existingApplicantLevel === 'refuse') {
-      throw new KycApplicantLevelMismatchError(this.id, status.levelName ?? 'unknown', levelName);
+      throw new KycApplicantLevelMismatchError(this.id, status.levelName, levelName);
     }
 
     await this.sumsubClient.moveToLevel(credentials, applicantId, levelName);

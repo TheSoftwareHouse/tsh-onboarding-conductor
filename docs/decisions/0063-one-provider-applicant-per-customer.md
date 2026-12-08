@@ -35,8 +35,13 @@ the onboarding's park, not through an identifier the provider echoes back.
 5. **One open verification per customer.** A KYC step of an onboarding linked to a customer
    refuses to submit while another unfinished onboarding of the same customer still has an open
    verification. A verification is open while that onboarding is parked on the same connector, or
-   while its context holds `kycOutcome: "retry"` from any KYC connector, because a retry verdict
-   clears the park while the person resubmits.
+   while its context holds `kycOutcome: "retry"` from any KYC connector and its current step can
+   still lead to a step bound to a KYC connector, because a retry verdict clears the park while
+   the person resubmits. Once the workflow has moved past every KYC step (for example a retry
+   routed to manual review and approved), the retry no longer blocks (developer, 2026-12-08).
+   - A reused Sumsub applicant whose review is `pending`, `queued`, `prechecked` or `onHold` is
+     refused the same way, before any upload, so an operator rejecting the first onboarding
+     while the provider still reviews it does not lead to a failed upload.
    - The submit answers `400 INVALID_STEP_DATA` and is rolled back, like any retryable invalid
      data. The reason `KYC_CUSTOMER_VERIFICATION_IN_PROGRESS` sits on the step's first document
      field, and nothing is sent to the provider.

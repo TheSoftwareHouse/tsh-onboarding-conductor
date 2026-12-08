@@ -98,6 +98,17 @@ export class KycApplicantFinallyRejectedError extends Error {
 }
 
 /**
+ * The customer's existing applicant is still being reviewed by the provider. Thrown by `submit`
+ * before any upload or level move.
+ */
+export class KycApplicantInReviewError extends Error {
+  constructor(readonly providerId: string) {
+    super(`${providerId} applicant is still in review`);
+    this.name = 'KycApplicantInReviewError';
+  }
+}
+
+/**
  * A provider webhook, reduced to what the kernel acts on. `actionable: false` re-parks the step
  * without reading a verdict; `hint` is the provider's own classification, passed back to it
  * untouched. A provider that needs more of the webhook later extends this type.

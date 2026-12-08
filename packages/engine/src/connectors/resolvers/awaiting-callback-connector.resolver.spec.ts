@@ -311,10 +311,76 @@ describe('AwaitingCallbackConnectorResolver', () => {
         await expect(resolver.hasOpenVerification(input)).resolves.toBe(false);
       });
 
-      it('is true for a retry verdict with no park, from any connector', async () => {
-        const { resolver } = buildQueryResolver([other({ context: { kycOutcome: 'retry' } })]);
+      /** A compiled workflow as `describeDefinition` reports it: steps, transitions, connector types. */
+      const describedWorkflow = () => ({
+        describeDefinition: () => ({
+          steps: [
+            {
+              name: 'submit_kyc',
+              transitions: [
+                { status: 'success', target: 'manual_review' },
+                { status: 'rejected', target: null },
+              ],
+              connectors: [{ type: 'kyc', fallbacks: [] }],
+            },
+            {
+              name: 'manual_review',
+              transitions: [{ status: 'success', target: 'provision_account' }],
+              connectors: [],
+            },
+            {
+              name: 'provision_account',
+              transitions: [{ status: 'success', target: 'await_account' }],
+              connectors: [{ type: 'custom', fallbacks: [] }],
+            },
+            { name: 'await_account', transitions: [], connectors: [] },
+          ],
+        }),
+      });
+      const retry = { kycOutcome: 'retry' };
+
+      it('is true for a retry verdict on a step that can still reach a KYC step', async () => {
+        const { resolver } = buildQueryResolver(
+          [other({ currentStep: 'submit_kyc', context: retry })],
+          describedWorkflow(),
+        );
 
         await expect(resolver.hasOpenVerification(input)).resolves.toBe(true);
+      });
+
+      it('is false for a retry verdict on a step past every KYC step', async () => {
+        const { resolver } = buildQueryResolver(
+          [other({ currentStep: 'provision_account', context: retry })],
+          describedWorkflow(),
+        );
+
+        await expect(resolver.hasOpenVerification(input)).resolves.toBe(false);
+      });
+
+      it('is true for a retry verdict when its workflow version is not found', async () => {
+        const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation();
+        const { resolver } = buildQueryResolver([other({ context: retry })], {
+          describeDefinition: () => {
+            throw new Error('not found');
+          },
+        });
+
+        await expect(resolver.hasOpenVerification(input)).resolves.toBe(true);
+        expect(warn).toHaveBeenCalledWith(expect.stringContaining('KYC_RETRY_WORKFLOW_NOT_FOUND'));
+
+        warn.mockRestore();
+      });
+
+      it('is true for a retry verdict when its step is not in the workflow', async () => {
+        const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation();
+        const { resolver } = buildQueryResolver(
+          [other({ currentStep: 'gone', context: retry })],
+          describedWorkflow(),
+        );
+
+        await expect(resolver.hasOpenVerification(input)).resolves.toBe(true);
+
+        warn.mockRestore();
       });
 
       it('is false for another outcome with no park', async () => {

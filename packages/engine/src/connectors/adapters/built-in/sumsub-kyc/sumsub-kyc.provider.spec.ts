@@ -2,6 +2,7 @@ import { Logger } from '@nestjs/common';
 import { parseKycConfig } from '../kyc/kyc-config';
 import {
   KycApplicantFinallyRejectedError,
+  KycApplicantInReviewError,
   KycApplicantLevelMismatchError,
   type KycSubmission,
 } from '../kyc/kyc-provider.port';
@@ -75,6 +76,8 @@ const SUBMISSION: KycSubmission = {
     answers: { purposeOfAccount: 'savings' },
   },
 };
+
+const CUSTOMER_SUBMISSION: KycSubmission = { ...SUBMISSION, customerId: CUSTOMER_ID };
 
 const LEVEL = {
   name: 'individual-standard-v2',
@@ -312,10 +315,51 @@ describe('SumsubKycProvider', () => {
         return created;
       };
 
+      it('without a customer (an onboarding retry) is reused without a status call', async () => {
+        const { client, provider } = withStatus({ levelName: 'other-level' });
+
+        await expect(
+          provider.submit(settings, { ...SUBMISSION, customerId: null }),
+        ).resolves.toEqual({ providerReference: 'applicant-1' });
+        expect(client.findApplicantStatus).not.toHaveBeenCalled();
+        expect(client.moveToLevel).not.toHaveBeenCalled();
+        expect(client.uploadIdDoc).toHaveBeenCalled();
+      });
+
+      it.each(['pending', 'queued', 'prechecked', 'onHold'])(
+        'in review (%s) is refused before any upload or move',
+        async (reviewStatus) => {
+          const { client, provider } = withStatus({
+            reviewStatus,
+            levelName: 'other-level',
+          });
+
+          await expect(provider.submit(settings, CUSTOMER_SUBMISSION)).rejects.toEqual(
+            new KycApplicantInReviewError('sumsub_kyc'),
+          );
+          expect(client.moveToLevel).not.toHaveBeenCalled();
+          expect(client.uploadIdDoc).not.toHaveBeenCalled();
+        },
+      );
+
+      it('without a levelName skips the level check and logs the ids only', async () => {
+        const logSpy = jest.spyOn(Logger.prototype, 'log').mockImplementation(() => undefined);
+        const { client, provider } = withStatus({});
+
+        await expect(provider.submit(settings, CUSTOMER_SUBMISSION)).resolves.toBeDefined();
+
+        expect(client.moveToLevel).not.toHaveBeenCalled();
+        expect(client.uploadIdDoc).toHaveBeenCalled();
+        expect(logSpy).toHaveBeenCalledWith(
+          `SUMSUB_APPLICANT_LEVEL_UNKNOWN connectorId=sumsub_kyc onboardingId=${ONBOARDING_ID} ` +
+            'applicantId=applicant-1',
+        );
+      });
+
       it('is reused as is on the same level', async () => {
         const { client, provider } = withStatus({ levelName: 'individual-standard-v2' });
 
-        await expect(provider.submit(settings, SUBMISSION)).resolves.toEqual({
+        await expect(provider.submit(settings, CUSTOMER_SUBMISSION)).resolves.toEqual({
           providerReference: 'applicant-1',
         });
         expect(client.moveToLevel).not.toHaveBeenCalled();
@@ -325,7 +369,7 @@ describe('SumsubKycProvider', () => {
       it('on another level is refused by default, before any upload', async () => {
         const { client, provider } = withStatus({ levelName: 'other-level' });
 
-        await expect(provider.submit(settings, SUBMISSION)).rejects.toEqual(
+        await expect(provider.submit(settings, CUSTOMER_SUBMISSION)).rejects.toEqual(
           new KycApplicantLevelMismatchError('sumsub_kyc', 'other-level', 'individual-standard-v2'),
         );
         expect(client.moveToLevel).not.toHaveBeenCalled();
@@ -343,8 +387,8 @@ describe('SumsubKycProvider', () => {
         });
 
         await provider.submit(settings, {
-          ...SUBMISSION,
-          providerConfig: { ...SUBMISSION.providerConfig, existingApplicantLevel: 'move' },
+          ...CUSTOMER_SUBMISSION,
+          providerConfig: { ...CUSTOMER_SUBMISSION.providerConfig, existingApplicantLevel: 'move' },
         });
 
         expect(client.moveToLevel).toHaveBeenCalledWith(
@@ -361,7 +405,7 @@ describe('SumsubKycProvider', () => {
           reviewResult: { reviewAnswer: 'RED', reviewRejectType: 'FINAL' },
         });
 
-        await expect(provider.submit(settings, SUBMISSION)).rejects.toBeInstanceOf(
+        await expect(provider.submit(settings, CUSTOMER_SUBMISSION)).rejects.toBeInstanceOf(
           KycApplicantFinallyRejectedError,
         );
         expect(client.moveToLevel).not.toHaveBeenCalled();
@@ -374,7 +418,7 @@ describe('SumsubKycProvider', () => {
           reviewResult: { reviewAnswer: 'RED', reviewRejectType: 'RETRY' },
         });
 
-        await expect(provider.submit(settings, SUBMISSION)).resolves.toBeDefined();
+        await expect(provider.submit(settings, CUSTOMER_SUBMISSION)).resolves.toBeDefined();
       });
     });
 
