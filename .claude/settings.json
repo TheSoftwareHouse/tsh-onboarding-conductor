@@ -33,7 +33,6 @@
     "tsh-stack-frontend@tsh-agentic-collections": true,
     "tsh-stack-nodejs@tsh-agentic-collections": true,
     "tsh-product-design@tsh-agentic-collections": true,
-    "tsh-onboarding-conductor-shared@tsh-onboarding-conductor-context": true,
     "tsh-product-management@tsh-agentic-collections": true
   },
   "extraKnownMarketplaces": {
@@ -41,13 +40,6 @@
       "source": {
         "source": "github",
         "repo": "TheSoftwareHouse/agentic-collections"
-      }
-    },
-    "tsh-onboarding-conductor-context": {
-      "source": {
-        "source": "git",
-        "url": "git@github.com:TheSoftwareHouse/tsh-onboarding-conductor-context.git",
-        "sparsePaths": [".claude-plugin", "plugins"]
       }
     }
   }
