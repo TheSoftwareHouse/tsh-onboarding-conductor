@@ -8,6 +8,28 @@ import type {
 import type { ConnectorPendingExecution } from '../ports/connector-execution-result';
 import { OnboardingEntity } from '../../onboardings/entity/onboarding.entity';
 import { WorkflowRegistryService } from '../../workflows/workflow-registry.service';
+import { KYC_OUTCOME_FIELD } from '../adapters/built-in/kyc/kyc-contract';
+
+/**
+ * The `kycOutcome` a retry verdict leaves in an onboarding's context. `@tsh/ddl-schema` owns the
+ * outcome vocabulary as an array only, so the one value this resolver queries by is named here.
+ */
+const KYC_RETRY_OUTCOME = 'retry';
+
+export type AwaitingCallbackConnectorReferenceInput = {
+  readonly connectorId: string;
+  readonly providerReference: string;
+};
+
+export type OpenVerificationInput = {
+  readonly customerId: string;
+  readonly connectorId: string;
+  readonly excludeOnboardingId: string;
+};
+
+/** An onboarding still in progress: neither approved nor completed (as `findConnector` reads it). */
+const UNFINISHED_ONBOARDING_SQL =
+  "onboarding.status <> 'approved' AND onboarding.completed_at IS NULL";
 
 /**
  * Everything a callback handler needs about the connector its onboarding is currently parked on:
@@ -91,6 +113,80 @@ export class AwaitingCallbackConnectorResolver {
     }
 
     return this.resolvePersisted(onboarding, step.connectors, pending, input.connectorId);
+  }
+
+  /**
+   * Finds the onboarding parked at a provider under `providerReference`. The expressions match
+   * the partial index on `pending_connector` exactly. More than one match is a correlation the
+   * engine cannot decide, so it resolves to nothing (ids only in the log).
+   */
+  async findConnectorByReference(
+    input: AwaitingCallbackConnectorReferenceInput,
+  ): Promise<AwaitingCallbackConnectorResolution | undefined> {
+    const onboardings = await this.onboardingsRepository
+      .createQueryBuilder('onboarding')
+      .where(UNFINISHED_ONBOARDING_SQL)
+      .andWhere("(onboarding.pending_connector->>'connectorId') = :connectorId", {
+        connectorId: input.connectorId,
+      })
+      .andWhere("(onboarding.pending_connector->>'providerReference') = :providerReference", {
+        providerReference: input.providerReference,
+      })
+      .getMany();
+
+    if (onboardings.length === 0) {
+      return undefined;
+    }
+
+    if (onboardings.length > 1) {
+      this.logger.warn(
+        `KYC_CALLBACK_REFERENCE_AMBIGUOUS connectorId=${input.connectorId} ` +
+          `onboardingIds=${onboardings.map((onboarding) => onboarding.id).join(',')}`,
+      );
+
+      return undefined;
+    }
+
+    const [onboarding] = onboardings;
+    const pending = onboarding.pendingConnector;
+
+    if (pending === null || onboarding.currentStep === null) {
+      return undefined;
+    }
+
+    const workflow = await this.workflowRegistryService.getByVersionId(
+      onboarding.workflowVersionId,
+    );
+    const step = workflow.findStep(onboarding.currentStep);
+
+    if (!step) {
+      return undefined;
+    }
+
+    return this.resolvePersisted(onboarding, step.connectors, pending, input.connectorId);
+  }
+
+  /**
+   * True when another unfinished onboarding of the customer holds a verification open: parked on
+   * this connector, or in a retry verdict (which clears the park while the person resubmits) from
+   * any KYC connector. The rows are loaded through the repository and judged in code, because
+   * `context` may be encrypted and only the entity transformer can read it.
+   */
+  async hasOpenVerification(input: OpenVerificationInput): Promise<boolean> {
+    const others = await this.onboardingsRepository
+      .createQueryBuilder('onboarding')
+      .where('onboarding.customer_id = :customerId', { customerId: input.customerId })
+      .andWhere('onboarding.id <> :excludeOnboardingId', {
+        excludeOnboardingId: input.excludeOnboardingId,
+      })
+      .andWhere(UNFINISHED_ONBOARDING_SQL)
+      .getMany();
+
+    return others.some(
+      (onboarding) =>
+        onboarding.pendingConnector?.connectorId === input.connectorId ||
+        onboarding.context[KYC_OUTCOME_FIELD] === KYC_RETRY_OUTCOME,
+    );
   }
 
   private resolvePersisted(

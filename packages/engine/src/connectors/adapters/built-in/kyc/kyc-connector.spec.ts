@@ -14,6 +14,8 @@ import { KycConfigInvalidError } from './kyc-config';
 import { KycConnector } from './kyc-connector';
 import {
   type KycCallbackEvent,
+  KycApplicantFinallyRejectedError,
+  KycApplicantLevelMismatchError,
   KycDocumentUnsupportedError,
   type KycProvider,
   type KycVerdict,
@@ -68,6 +70,14 @@ const createInput = (
   payload,
   payloadFieldSources: {},
 });
+
+const CUSTOMER_ID = '7b1f6c52-3d0e-4c57-9a43-5f8e2d6a1b90';
+
+const createCustomerInput = (): ConnectorExecutionInput => {
+  const input = createInput();
+
+  return { ...input, execution: { ...input.execution, customerId: CUSTOMER_ID } };
+};
 
 const createCallbackInput = (): ConnectorCallbackMappingInput => ({
   rawBody: new TextEncoder().encode('{}'),
@@ -126,6 +136,8 @@ const createDeps = () => {
     },
     objectStoragePort: { readObject: jest.fn().mockResolvedValue(Buffer.from([1, 2, 3])) },
     awaitingCallbackConnectorResolver: {
+      findConnectorByReference: jest.fn().mockResolvedValue(undefined),
+      hasOpenVerification: jest.fn().mockResolvedValue(false),
       findConnector: jest.fn().mockResolvedValue({
         connectorOrder: 1,
         onboarding: matchingOnboarding,
@@ -351,6 +363,98 @@ describe('KycConnector', () => {
       ]);
     });
 
+    it('refuses with retryable invalid data on the first document field while the customer is verifying, never calling the provider', async () => {
+      const deps = createDeps();
+      const logSpy = jest.spyOn(Logger.prototype, 'log').mockImplementation(() => undefined);
+      deps.awaitingCallbackConnectorResolver.hasOpenVerification.mockResolvedValue(true);
+
+      const result = await createConnector(deps).execute(createCustomerInput());
+
+      expect(result).toEqual(
+        ConnectorExecutionResult.invalidData(
+          { idFrontDocumentId: ['KYC_CUSTOMER_VERIFICATION_IN_PROGRESS'] },
+          { [ConnectorExecutionMetadataFlag.RETRYABLE_INVALID_DATA]: true },
+        ),
+      );
+      expect(deps.awaitingCallbackConnectorResolver.hasOpenVerification).toHaveBeenCalledWith({
+        customerId: CUSTOMER_ID,
+        connectorId: CONNECTOR_ID,
+        excludeOnboardingId: ONBOARDING_ID,
+      });
+      expect(deps.provider.submit).not.toHaveBeenCalled();
+      expect(loggedLines(logSpy, 'KYC_CUSTOMER_VERIFICATION_IN_PROGRESS')).toEqual([
+        `KYC_CUSTOMER_VERIFICATION_IN_PROGRESS connectorId=${CONNECTOR_ID} ` +
+          `onboardingId=${ONBOARDING_ID} customerId=${CUSTOMER_ID}`,
+      ]);
+    });
+
+    it('submits when the customer has no other open verification', async () => {
+      const deps = createDeps();
+
+      const result = await createConnector(deps).execute(createCustomerInput());
+
+      expect(result).toEqual(
+        ConnectorExecutionResult.accepted({ providerReference: 'reference-1' }),
+      );
+      expect(deps.provider.submit).toHaveBeenCalledWith(
+        deps.settings,
+        expect.objectContaining({ customerId: CUSTOMER_ID }),
+      );
+    });
+
+    it('does not look for an open verification when the onboarding has no customer', async () => {
+      const deps = createDeps();
+
+      await createConnector(deps).execute(createInput());
+
+      expect(deps.awaitingCallbackConnectorResolver.hasOpenVerification).not.toHaveBeenCalled();
+      expect(deps.provider.submit).toHaveBeenCalledWith(
+        deps.settings,
+        expect.objectContaining({ customerId: null }),
+      );
+    });
+
+    it('answers retryable invalid data on the first document field when the applicant sits at another level', async () => {
+      const deps = createDeps();
+      const logSpy = jest.spyOn(Logger.prototype, 'log').mockImplementation(() => undefined);
+      deps.provider.submit.mockRejectedValueOnce(
+        new KycApplicantLevelMismatchError(CONNECTOR_ID, 'other-level', 'basic-level'),
+      );
+
+      const result = await createConnector(deps).execute(createCustomerInput());
+
+      expect(result).toEqual(
+        ConnectorExecutionResult.invalidData(
+          { idFrontDocumentId: ['KYC_APPLICANT_LEVEL_MISMATCH'] },
+          { [ConnectorExecutionMetadataFlag.RETRYABLE_INVALID_DATA]: true },
+        ),
+      );
+      expect(loggedLines(logSpy, 'KYC_APPLICANT_LEVEL_MISMATCH')).toEqual([
+        `KYC_APPLICANT_LEVEL_MISMATCH connectorId=${CONNECTOR_ID} onboardingId=${ONBOARDING_ID} ` +
+          'applicantLevel=other-level levelName=basic-level',
+      ]);
+    });
+
+    it('answers retryable invalid data on the first document field when the applicant was finally rejected', async () => {
+      const deps = createDeps();
+      const logSpy = jest.spyOn(Logger.prototype, 'log').mockImplementation(() => undefined);
+      deps.provider.submit.mockRejectedValueOnce(
+        new KycApplicantFinallyRejectedError(CONNECTOR_ID),
+      );
+
+      const result = await createConnector(deps).execute(createCustomerInput());
+
+      expect(result).toEqual(
+        ConnectorExecutionResult.invalidData(
+          { idFrontDocumentId: ['KYC_APPLICANT_FINALLY_REJECTED'] },
+          { [ConnectorExecutionMetadataFlag.RETRYABLE_INVALID_DATA]: true },
+        ),
+      );
+      expect(loggedLines(logSpy, 'KYC_APPLICANT_FINALLY_REJECTED')).toEqual([
+        `KYC_APPLICANT_FINALLY_REJECTED connectorId=${CONNECTOR_ID} onboardingId=${ONBOARDING_ID}`,
+      ]);
+    });
+
     it('lets a provider failure propagate', async () => {
       const deps = createDeps();
       const failure = new Error('provider unavailable');
@@ -482,6 +586,119 @@ describe('KycConnector', () => {
       const result = await createConnector(deps).mapCallbackResult(createCallbackInput());
 
       expect(result.submittedData).toEqual({ kycOutcome: 'verified' });
+    });
+
+    describe('correlation by provider reference', () => {
+      const OWN_ONBOARDING_ID = '9c3e5a10-8b2d-4f6e-a1d7-3e4b5c6d7e8f';
+
+      const resolveByReference = (deps: ReturnType<typeof createDeps>) => {
+        return {
+          onboarding: { ...deps.matchingOnboarding, id: OWN_ONBOARDING_ID },
+          connector: {
+            id: CONNECTOR_ID,
+            order: 1,
+            config: CONFIG,
+            fieldMapping: IDENTITY_FIELD_MAPPING,
+          },
+          connectorOrder: 1,
+          pendingConnector: {
+            connectorName: 'Fake KYC',
+            connectorId: CONNECTOR_ID,
+            connectorOrder: 1,
+            providerReference: 'reference-1',
+            parkedAt: '2026-10-08T10:00:00.000Z',
+          },
+        };
+      };
+
+      it('finds the onboarding by the reference first, never reaching the fallback', async () => {
+        const deps = createDeps();
+        deps.awaitingCallbackConnectorResolver.findConnectorByReference.mockResolvedValue(
+          resolveByReference(deps),
+        );
+
+        await createConnector(deps).mapCallbackResult(createCallbackInput());
+
+        expect(
+          deps.awaitingCallbackConnectorResolver.findConnectorByReference,
+        ).toHaveBeenCalledWith({ connectorId: CONNECTOR_ID, providerReference: 'reference-1' });
+        expect(deps.awaitingCallbackConnectorResolver.findConnector).not.toHaveBeenCalled();
+      });
+
+      it('returns the onboarding found by the reference, not the id the provider echoed', async () => {
+        const deps = createDeps();
+        deps.provider.parseCallback.mockReturnValue({
+          onboardingId: CUSTOMER_ID,
+          providerReference: 'reference-1',
+          actionable: true,
+        });
+        deps.awaitingCallbackConnectorResolver.findConnectorByReference.mockResolvedValue(
+          resolveByReference(deps),
+        );
+
+        const result = await createConnector(deps).mapCallbackResult(createCallbackInput());
+
+        expect(result.onboardingId).toBe(OWN_ONBOARDING_ID);
+        expect(result.submittedData).toEqual({ kycOutcome: 'verified' });
+      });
+
+      it('acknowledges an echoed customer id on a non-actionable event, re-parking the own onboarding', async () => {
+        const deps = createDeps();
+        deps.provider.parseCallback.mockReturnValue({
+          onboardingId: CUSTOMER_ID,
+          providerReference: 'reference-1',
+          actionable: false,
+        });
+        deps.awaitingCallbackConnectorResolver.findConnectorByReference.mockResolvedValue(
+          resolveByReference(deps),
+        );
+
+        const result = await createConnector(deps).mapCallbackResult(createCallbackInput());
+
+        expect(result.onboardingId).toBe(OWN_ONBOARDING_ID);
+        expect(result.result.isPending()).toBe(true);
+        expect(deps.provider.fetchVerdict).not.toHaveBeenCalled();
+      });
+
+      it('falls back to the onboarding id when the reference matches nothing', async () => {
+        const deps = createDeps();
+
+        const result = await createConnector(deps).mapCallbackResult(createCallbackInput());
+
+        expect(deps.awaitingCallbackConnectorResolver.findConnectorByReference).toHaveBeenCalled();
+        expect(deps.awaitingCallbackConnectorResolver.findConnector).toHaveBeenCalledWith({
+          onboardingId: ONBOARDING_ID,
+          connectorId: CONNECTOR_ID,
+        });
+        expect(result.onboardingId).toBe(ONBOARDING_ID);
+      });
+
+      it('skips the reference lookup for an event with no reference', async () => {
+        const deps = createDeps();
+        deps.provider.parseCallback.mockReturnValue({
+          onboardingId: ONBOARDING_ID,
+          actionable: true,
+        });
+
+        await createConnector(deps).mapCallbackResult(createCallbackInput());
+
+        expect(
+          deps.awaitingCallbackConnectorResolver.findConnectorByReference,
+        ).not.toHaveBeenCalled();
+      });
+
+      it('treats an event with no match by reference and no onboarding id as already applied', async () => {
+        const deps = createDeps();
+        deps.provider.parseCallback.mockReturnValue({
+          providerReference: 'reference-1',
+          actionable: true,
+        });
+
+        await expect(
+          createConnector(deps).mapCallbackResult(createCallbackInput()),
+        ).rejects.toThrow(ConnectorCallbackAlreadyAppliedError);
+        expect(deps.awaitingCallbackConnectorResolver.findConnector).not.toHaveBeenCalled();
+      });
     });
 
     describe('correlation', () => {

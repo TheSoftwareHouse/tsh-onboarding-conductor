@@ -1,6 +1,10 @@
 import { Logger } from '@nestjs/common';
 import { parseKycConfig } from '../kyc/kyc-config';
-import type { KycSubmission } from '../kyc/kyc-provider.port';
+import {
+  KycApplicantFinallyRejectedError,
+  KycApplicantLevelMismatchError,
+  type KycSubmission,
+} from '../kyc/kyc-provider.port';
 import { SumsubConfigInvalidError } from './sumsub-config';
 import {
   SumsubCallbackDigestAlgorithmMismatchError,
@@ -25,8 +29,13 @@ const settings = {
         : (undefined as never),
 };
 
+const CUSTOMER_ID = '7c9e6679-7425-40de-944b-e07fc1f90ae7';
+const FRESH_APPLICANT = { applicantId: 'applicant-1', existing: false };
+const EXISTING_APPLICANT = { applicantId: 'applicant-1', existing: true };
+
 const SUBMISSION: KycSubmission = {
   onboardingId: ONBOARDING_ID,
+  customerId: null,
   sourceKey: 'sumsub',
   providerConfig: {
     levelName: 'individual-standard-v2',
@@ -79,7 +88,8 @@ const LEVEL = {
 
 const createClient = () => ({
   findLevel: jest.fn().mockResolvedValue(LEVEL),
-  createApplicant: jest.fn().mockResolvedValue('applicant-1'),
+  createApplicant: jest.fn().mockResolvedValue(FRESH_APPLICANT),
+  moveToLevel: jest.fn().mockResolvedValue(undefined),
   uploadIdDoc: jest.fn().mockResolvedValue('image-1'),
   submitQuestionnaire: jest.fn().mockResolvedValue(undefined),
   finalizeSubmission: jest.fn().mockResolvedValue(undefined),
@@ -177,6 +187,36 @@ describe('SumsubKycProvider', () => {
       expect(() => provider.validateConfig(providerConfig, config)).toThrow(new RegExp(missing));
     });
 
+    it.each(['refuse', 'move', undefined])('accepts existingApplicantLevel %s', (value) => {
+      const { provider } = createProvider();
+
+      expect(() =>
+        provider.validateConfig(
+          {
+            levelName: 'level',
+            questionnaireDefinitionId: 'questionnaire',
+            existingApplicantLevel: value,
+          },
+          config,
+        ),
+      ).not.toThrow();
+    });
+
+    it('refuses an unknown existingApplicantLevel', () => {
+      const { provider } = createProvider();
+
+      expect(() =>
+        provider.validateConfig(
+          {
+            levelName: 'level',
+            questionnaireDefinitionId: 'questionnaire',
+            existingApplicantLevel: 'merge',
+          },
+          config,
+        ),
+      ).toThrow(/existingApplicantLevel/);
+    });
+
     it('refuses a declaration with no questionnaire path map', () => {
       const { provider } = createProvider();
 
@@ -202,7 +242,7 @@ describe('SumsubKycProvider', () => {
       ] as const) {
         client[name].mockImplementation(async () => {
           order.push(name);
-          return name === 'createApplicant' ? 'applicant-1' : undefined;
+          return name === 'createApplicant' ? FRESH_APPLICANT : undefined;
         });
       }
       client.findLevel.mockImplementation(async () => {
@@ -236,6 +276,105 @@ describe('SumsubKycProvider', () => {
           country: 'POL',
           addresses: [{ street: undefined, town: 'Warsaw', postCode: undefined }],
         }),
+      });
+    });
+
+    it('creates the applicant with the customer id as externalUserId when one is linked', async () => {
+      const { client, provider } = createProvider();
+
+      await provider.submit(settings, { ...SUBMISSION, customerId: CUSTOMER_ID });
+
+      expect(client.createApplicant).toHaveBeenCalledWith(
+        CREDENTIALS,
+        'individual-standard-v2',
+        expect.objectContaining({ externalUserId: CUSTOMER_ID }),
+      );
+    });
+
+    it('reads nothing extra for a freshly created applicant', async () => {
+      const { client, provider } = createProvider();
+
+      await provider.submit(settings, SUBMISSION);
+
+      expect(client.findApplicantStatus).not.toHaveBeenCalled();
+      expect(client.moveToLevel).not.toHaveBeenCalled();
+    });
+
+    describe('an existing applicant', () => {
+      const withStatus = (status: Record<string, unknown>) => {
+        const created = createProvider();
+        created.client.createApplicant.mockResolvedValue(EXISTING_APPLICANT);
+        created.client.findApplicantStatus.mockResolvedValue({
+          reviewStatus: 'completed',
+          ...status,
+        });
+
+        return created;
+      };
+
+      it('is reused as is on the same level', async () => {
+        const { client, provider } = withStatus({ levelName: 'individual-standard-v2' });
+
+        await expect(provider.submit(settings, SUBMISSION)).resolves.toEqual({
+          providerReference: 'applicant-1',
+        });
+        expect(client.moveToLevel).not.toHaveBeenCalled();
+        expect(client.uploadIdDoc).toHaveBeenCalled();
+      });
+
+      it('on another level is refused by default, before any upload', async () => {
+        const { client, provider } = withStatus({ levelName: 'other-level' });
+
+        await expect(provider.submit(settings, SUBMISSION)).rejects.toEqual(
+          new KycApplicantLevelMismatchError('sumsub_kyc', 'other-level', 'individual-standard-v2'),
+        );
+        expect(client.moveToLevel).not.toHaveBeenCalled();
+        expect(client.uploadIdDoc).not.toHaveBeenCalled();
+      });
+
+      it('on another level is moved before the first upload when the step says move', async () => {
+        const { client, provider } = withStatus({ levelName: 'other-level' });
+        const order: string[] = [];
+        client.moveToLevel.mockImplementation(async () => {
+          order.push('moveToLevel');
+        });
+        client.uploadIdDoc.mockImplementation(async () => {
+          order.push('uploadIdDoc');
+        });
+
+        await provider.submit(settings, {
+          ...SUBMISSION,
+          providerConfig: { ...SUBMISSION.providerConfig, existingApplicantLevel: 'move' },
+        });
+
+        expect(client.moveToLevel).toHaveBeenCalledWith(
+          CREDENTIALS,
+          'applicant-1',
+          'individual-standard-v2',
+        );
+        expect(order).toEqual(['moveToLevel', 'uploadIdDoc', 'uploadIdDoc']);
+      });
+
+      it('finally rejected is refused before any upload, whatever its level', async () => {
+        const { client, provider } = withStatus({
+          levelName: 'individual-standard-v2',
+          reviewResult: { reviewAnswer: 'RED', reviewRejectType: 'FINAL' },
+        });
+
+        await expect(provider.submit(settings, SUBMISSION)).rejects.toBeInstanceOf(
+          KycApplicantFinallyRejectedError,
+        );
+        expect(client.moveToLevel).not.toHaveBeenCalled();
+        expect(client.uploadIdDoc).not.toHaveBeenCalled();
+      });
+
+      it('rejected with RETRY is not a final rejection', async () => {
+        const { provider } = withStatus({
+          levelName: 'individual-standard-v2',
+          reviewResult: { reviewAnswer: 'RED', reviewRejectType: 'RETRY' },
+        });
+
+        await expect(provider.submit(settings, SUBMISSION)).resolves.toBeDefined();
       });
     });
 
@@ -335,6 +474,15 @@ describe('SumsubKycProvider', () => {
         providerReference: 'applicant-1',
         actionable: true,
         hint,
+      });
+    });
+
+    it('hands an echoed customer id over as the fallback candidate, keeping the applicant as reference', () => {
+      const { provider } = createProvider();
+
+      expect(provider.parseCallback(callback({ externalUserId: CUSTOMER_ID }))).toMatchObject({
+        onboardingId: CUSTOMER_ID,
+        providerReference: 'applicant-1',
       });
     });
 
@@ -543,7 +691,8 @@ describe('SumsubKycProvider', () => {
           .map((call) => String(call[0]))
           .filter((line) => line.includes('SUMSUB_SCREENING_HIT_UNRESOLVED'));
         expect(lines).toHaveLength(1);
-        expect(lines[0]).toContain(`onboardingId=${ONBOARDING_ID}`);
+        expect(lines[0]).toContain('applicantId=applicant-1');
+        expect(lines[0]).not.toContain('onboardingId');
         expect(lines[0]).toContain('exact');
         expect(lines[0]).toContain('hitCount=1');
         expect(lines[0]).not.toContain('Someone Sanctioned');

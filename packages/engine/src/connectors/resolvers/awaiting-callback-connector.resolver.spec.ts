@@ -199,4 +199,151 @@ describe('AwaitingCallbackConnectorResolver', () => {
       ).resolves.toBeUndefined();
     });
   });
+
+  describe('with a query-built lookup', () => {
+    const parked = (overrides: Partial<Record<string, unknown>> = {}) =>
+      buildOnboarding({
+        pendingConnector: {
+          connectorName: 'Parked',
+          connectorId: 'kyc_a',
+          connectorOrder: 1,
+          providerReference: 'applicant-1',
+        },
+        ...overrides,
+      });
+
+    /** A chainable query builder whose terminal calls resolve to the given rows. */
+    const buildQueryResolver = (
+      rows: readonly unknown[],
+      workflow: unknown = buildWorkflow([]),
+    ) => {
+      const builder: Record<string, jest.Mock> = {};
+
+      for (const method of ['select', 'where', 'andWhere', 'orWhere', 'limit']) {
+        builder[method] = jest.fn().mockReturnValue(builder);
+      }
+
+      builder.getMany = jest.fn().mockResolvedValue(rows);
+      builder.getRawOne = jest.fn().mockResolvedValue(rows[0]);
+
+      const onboardingsRepository = { createQueryBuilder: jest.fn().mockReturnValue(builder) };
+      const resolver = new AwaitingCallbackConnectorResolver(
+        onboardingsRepository as never,
+        { getByVersionId: jest.fn().mockResolvedValue(workflow) } as never,
+      );
+
+      return { resolver, builder };
+    };
+
+    describe('findConnectorByReference', () => {
+      const input = { connectorId: 'kyc_a', providerReference: 'applicant-1' };
+
+      it('resolves the one onboarding parked under the reference', async () => {
+        const onboarding = parked();
+        const declaration = fakeConnector('kyc_a', 1);
+        const { resolver, builder } = buildQueryResolver(
+          [onboarding],
+          buildWorkflow([declaration]),
+        );
+
+        await expect(resolver.findConnectorByReference(input)).resolves.toEqual({
+          connectorOrder: 1,
+          onboarding,
+          connector: declaration,
+          pendingConnector: onboarding.pendingConnector,
+        });
+        expect(builder.andWhere).toHaveBeenCalledWith(
+          "(onboarding.pending_connector->>'connectorId') = :connectorId",
+          { connectorId: 'kyc_a' },
+        );
+        expect(builder.andWhere).toHaveBeenCalledWith(
+          "(onboarding.pending_connector->>'providerReference') = :providerReference",
+          { providerReference: 'applicant-1' },
+        );
+      });
+
+      it('filters out finished onboardings in the query', async () => {
+        const { resolver, builder } = buildQueryResolver([]);
+
+        await expect(resolver.findConnectorByReference(input)).resolves.toBeUndefined();
+        expect(builder.where).toHaveBeenCalledWith(
+          "onboarding.status <> 'approved' AND onboarding.completed_at IS NULL",
+        );
+      });
+
+      it('logs the ids and resolves to nothing when several onboardings match', async () => {
+        const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+        const { resolver } = buildQueryResolver(
+          [parked({ id: 'onboarding-1' }), parked({ id: 'onboarding-2' })],
+          buildWorkflow([fakeConnector('kyc_a', 1)]),
+        );
+
+        await expect(resolver.findConnectorByReference(input)).resolves.toBeUndefined();
+        expect(warn).toHaveBeenCalledWith(
+          'KYC_CALLBACK_REFERENCE_AMBIGUOUS connectorId=kyc_a onboardingIds=onboarding-1,onboarding-2',
+        );
+
+        warn.mockRestore();
+      });
+
+      it('resolves to nothing when the step no longer exists', async () => {
+        const { resolver } = buildQueryResolver([parked()], buildWorkflow([], 'other_step'));
+
+        await expect(resolver.findConnectorByReference(input)).resolves.toBeUndefined();
+      });
+    });
+
+    describe('hasOpenVerification', () => {
+      const input = { customerId: 'customer-1', connectorId: 'kyc_a', excludeOnboardingId: 'o-1' };
+      const other = (overrides: Partial<Record<string, unknown>> = {}) =>
+        buildOnboarding({ id: 'o-2', context: {}, ...overrides });
+      const park = (connectorId: string) => ({ connectorName: 'Parked', connectorId });
+
+      it('is true when another onboarding is parked on the same connector', async () => {
+        const { resolver } = buildQueryResolver([other({ pendingConnector: park('kyc_a') })]);
+
+        await expect(resolver.hasOpenVerification(input)).resolves.toBe(true);
+      });
+
+      it('is false when the other onboarding is parked on another connector', async () => {
+        const { resolver } = buildQueryResolver([other({ pendingConnector: park('kyc_b') })]);
+
+        await expect(resolver.hasOpenVerification(input)).resolves.toBe(false);
+      });
+
+      it('is true for a retry verdict with no park, from any connector', async () => {
+        const { resolver } = buildQueryResolver([other({ context: { kycOutcome: 'retry' } })]);
+
+        await expect(resolver.hasOpenVerification(input)).resolves.toBe(true);
+      });
+
+      it('is false for another outcome with no park', async () => {
+        const { resolver } = buildQueryResolver([other({ context: { kycOutcome: 'verified' } })]);
+
+        await expect(resolver.hasOpenVerification(input)).resolves.toBe(false);
+      });
+
+      it('is false when there are no other onboardings', async () => {
+        const { resolver } = buildQueryResolver([]);
+
+        await expect(resolver.hasOpenVerification(input)).resolves.toBe(false);
+      });
+
+      it('excludes the onboarding itself and finished ones in the query', async () => {
+        const { resolver, builder } = buildQueryResolver([]);
+
+        await resolver.hasOpenVerification(input);
+
+        expect(builder.where).toHaveBeenCalledWith('onboarding.customer_id = :customerId', {
+          customerId: 'customer-1',
+        });
+        expect(builder.andWhere).toHaveBeenCalledWith('onboarding.id <> :excludeOnboardingId', {
+          excludeOnboardingId: 'o-1',
+        });
+        expect(builder.andWhere).toHaveBeenCalledWith(
+          "onboarding.status <> 'approved' AND onboarding.completed_at IS NULL",
+        );
+      });
+    });
+  });
 });

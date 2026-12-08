@@ -2811,6 +2811,25 @@ describe('OnboardingsService', () => {
       );
     });
 
+    it('takes the customer verification lock on submit when the onboarding has a customer', async () => {
+      const { harness } = createSubmitHarness('capture_alias', { customerId: 'customer-1' });
+
+      await harness.service.submit('onboarding-id', { alias: 'a' });
+
+      expect(harness.customersRepository.lockCustomerVerification).toHaveBeenCalledWith(
+        manager,
+        'customer-1',
+      );
+    });
+
+    it('takes no customer verification lock on submit when the onboarding has no customer', async () => {
+      const { harness } = createSubmitHarness('capture_alias', { customerId: null });
+
+      await harness.service.submit('onboarding-id', { alias: 'a' });
+
+      expect(harness.customersRepository.lockCustomerVerification).not.toHaveBeenCalled();
+    });
+
     it('takes no lock when a start carries no external id', async () => {
       const harness = createHarness();
       (harness.repository.createInitial as jest.Mock).mockImplementation(async (_tx, data) => data);

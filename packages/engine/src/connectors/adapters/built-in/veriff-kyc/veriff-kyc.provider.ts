@@ -199,6 +199,7 @@ export class VeriffKycProvider implements KycProvider<VeriffCallbackEvent> {
 
     const session = await this.veriffClient.createSession(credentials, {
       vendorData: submission.onboardingId,
+      ...(submission.customerId ? { endUserId: submission.customerId } : {}),
       person: {
         firstName: applicant.firstName,
         lastName: applicant.lastName,

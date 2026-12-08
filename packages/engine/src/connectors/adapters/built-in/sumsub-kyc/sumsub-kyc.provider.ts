@@ -8,14 +8,16 @@ import type {
 import { toAlpha3 } from '../kyc/kyc-country';
 import type { KycConfig } from '../kyc/kyc-config';
 import type { KycRetryTarget } from '../kyc/kyc-contract';
-import type {
-  KycCallbackEvent,
-  KycDocument,
-  KycPendingReference,
-  KycProvider,
-  KycSubmission,
-  KycSubmissionReceipt,
-  KycVerdict,
+import {
+  KycApplicantFinallyRejectedError,
+  KycApplicantLevelMismatchError,
+  type KycCallbackEvent,
+  type KycDocument,
+  type KycPendingReference,
+  type KycProvider,
+  type KycSubmission,
+  type KycSubmissionReceipt,
+  type KycVerdict,
 } from '../kyc/kyc-provider.port';
 import { buildFixedInfo } from './sumsub-applicant';
 import {
@@ -29,6 +31,7 @@ import {
   requireQuestionnairePathMap,
   SUMSUB_KYC_SETTINGS_SCHEMA,
   SumsubConfigInvalidError,
+  type SumsubExistingApplicantLevel,
 } from './sumsub-config';
 import {
   SUMSUB_CALLBACK_EVENT_APPLICANT_AWAITING_SERVICE,
@@ -151,9 +154,8 @@ export class SumsubKycProvider implements KycProvider<SumsubCallbackEvent> {
     submission: KycSubmission,
   ): Promise<KycSubmissionReceipt> {
     const credentials = this.readCredentials(settings);
-    const { levelName, questionnaireDefinitionId } = parseSumsubProviderConfig(
-      submission.providerConfig,
-    );
+    const { levelName, questionnaireDefinitionId, existingApplicantLevel } =
+      parseSumsubProviderConfig(submission.providerConfig);
     const questionnaire = submission.questionnaire;
 
     if (!questionnaire) {
@@ -162,11 +164,24 @@ export class SumsubKycProvider implements KycProvider<SumsubCallbackEvent> {
 
     await this.assertLevelMatchesDocuments(credentials, levelName, submission.documents);
 
-    const applicantId = await this.sumsubClient.createApplicant(credentials, levelName, {
-      externalUserId: submission.onboardingId,
-      sourceKey: submission.sourceKey,
-      fixedInfo: buildFixedInfo(submission.applicant),
-    });
+    const { applicantId, existing } = await this.sumsubClient.createApplicant(
+      credentials,
+      levelName,
+      {
+        externalUserId: submission.customerId ?? submission.onboardingId,
+        sourceKey: submission.sourceKey,
+        fixedInfo: buildFixedInfo(submission.applicant),
+      },
+    );
+
+    if (existing) {
+      await this.assertExistingApplicantUsable(
+        credentials,
+        applicantId,
+        levelName,
+        existingApplicantLevel,
+      );
+    }
 
     for (const document of submission.documents) {
       await this.sumsubClient.uploadIdDoc(credentials, {
@@ -209,6 +224,8 @@ export class SumsubKycProvider implements KycProvider<SumsubCallbackEvent> {
 
     const record = this.parseCallbackBody(input.rawBody);
     const type = this.requireNonEmptyString(record.type, 'type');
+    // `externalUserId` is a customer id once a customer is linked; the kernel resolves by
+    // `providerReference` first and reads this only as its fallback onboarding-id candidate.
     const event = {
       onboardingId: this.requireNonEmptyString(record.externalUserId, 'externalUserId'),
       providerReference: this.requireNonEmptyString(record.applicantId, 'applicantId'),
@@ -339,6 +356,38 @@ export class SumsubKycProvider implements KycProvider<SumsubCallbackEvent> {
     }
   }
 
+  /**
+   * A reused applicant is read before any upload: a final rejection ends the customer's
+   * verification (ADR 0063 point 7), and another level is refused or moved as configured
+   * (point 6). `levelName` comes from the `/status` answer; a status without one counts as
+   * another level, since the applicant cannot be shown to be on the step's.
+   */
+  private async assertExistingApplicantUsable(
+    credentials: SumsubCredentials,
+    applicantId: string,
+    levelName: string,
+    existingApplicantLevel: SumsubExistingApplicantLevel,
+  ): Promise<void> {
+    const status = await this.sumsubClient.findApplicantStatus(credentials, applicantId);
+
+    if (
+      status.reviewResult?.reviewAnswer === 'RED' &&
+      status.reviewResult.reviewRejectType === 'FINAL'
+    ) {
+      throw new KycApplicantFinallyRejectedError(this.id);
+    }
+
+    if (status.levelName === levelName) {
+      return;
+    }
+
+    if (existingApplicantLevel === 'refuse') {
+      throw new KycApplicantLevelMismatchError(this.id, status.levelName ?? 'unknown', levelName);
+    }
+
+    await this.sumsubClient.moveToLevel(credentials, applicantId, levelName);
+  }
+
   private readLevelDocSetTypes(level: SumsubLevel): readonly string[] {
     return level.docSets.map((entry) => entry.idDocSetType);
   }
@@ -436,7 +485,7 @@ export class SumsubKycProvider implements KycProvider<SumsubCallbackEvent> {
     }
 
     this.logger.log(
-      `SUMSUB_SCREENING_HIT_UNRESOLVED onboardingId=${event.onboardingId} ` +
+      `SUMSUB_SCREENING_HIT_UNRESOLVED applicantId=${event.providerReference} ` +
         `entryKeys=${JSON.stringify(Object.keys(unresolvedHit))} ` +
         `matchStatus=${JSON.stringify(unresolvedHit.matchStatus)} ` +
         `hitCount=${screeningHits?.length ?? 0}`,
