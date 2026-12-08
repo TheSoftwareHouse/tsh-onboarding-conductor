@@ -1,5 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { EntityManager, In } from 'typeorm';
+import { escapeLikeValue } from '../database/escape-like-value';
 import { OrganizationsRepository } from '../organizations/organizations.repository';
 import { countTotalPages, resolvePaginationWindow, type PaginatedResult } from '../pagination';
 import { generateUuidV7 } from '../utils/uuid.util';
@@ -83,9 +84,6 @@ interface AdminWorkflowRawRow {
   created_at: Date;
   updated_at: Date;
 }
-
-// Escapes the wildcards a raw `LIKE`/`ILIKE` pattern would otherwise read from the caller's text.
-const escapeLikeValue = (value: string): string => value.replace(/[\\%_]/g, (char) => `\\${char}`);
 
 /** The `WHERE` predicate shared by the page query and its count, so the two never diverge. */
 const buildAdminWorkflowsPredicate = (

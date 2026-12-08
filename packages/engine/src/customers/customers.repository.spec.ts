@@ -1,6 +1,7 @@
 import { EntityManager, In, IsNull, Not } from 'typeorm';
 import { CustomersRepository } from './customers.repository';
 import { CustomerEntity } from './entity/customer.entity';
+import { OnboardingAgreementEntity } from '../onboardings/entity/onboarding-agreement.entity';
 import { OnboardingEntity } from '../onboardings/entity/onboarding.entity';
 import { CustomerExternalIdTakenError } from './errors/customer-external-id-taken.error';
 
@@ -320,6 +321,165 @@ describe('CustomersRepository', () => {
 
       expect(queryBuilder.andWhere).toHaveBeenCalledWith('customer.externalId = :externalId', {
         externalId: 'crm-1',
+      });
+    });
+
+    it('matches the external id partially and adds no id comparison for a non-UUID search', async () => {
+      const { sut, manager, queryBuilder } = createListHarness();
+
+      await sut.list(manager, 'org-1', { search: '50%_a\\b' });
+
+      expect(queryBuilder.andWhere).toHaveBeenCalledWith(
+        "(customer.externalId ILIKE :pattern ESCAPE '\\')",
+        { pattern: '%50\\%\\_a\\\\b%' },
+      );
+    });
+
+    it('adds the id branch when the search is a UUID', async () => {
+      const { sut, manager, queryBuilder } = createListHarness();
+      const id = '0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b';
+
+      await sut.list(manager, 'org-1', { search: id });
+
+      expect(queryBuilder.andWhere).toHaveBeenCalledWith(
+        "(customer.externalId ILIKE :pattern ESCAPE '\\' OR customer.id = :search)",
+        { pattern: `%${id}%`, search: id },
+      );
+    });
+
+    it('combines the search with the external id filter', async () => {
+      const { sut, manager, queryBuilder } = createListHarness();
+
+      await sut.list(manager, 'org-1', { externalId: 'crm-1', search: 'crm' });
+
+      expect(queryBuilder.andWhere).toHaveBeenCalledTimes(2);
+    });
+  });
+
+  describe('findLatestOnboardings', () => {
+    it('makes no query for an empty list', async () => {
+      const { sut, manager, getRepository } = createHarness();
+
+      const result = await sut.findLatestOnboardings(manager, 'org-1', []);
+
+      expect(result.size).toBe(0);
+      expect(getRepository).not.toHaveBeenCalled();
+    });
+
+    it('scopes to the organization and keys the newest onboarding by customer', async () => {
+      const createdAt = new Date('2026-01-01T00:00:00Z');
+      const queryBuilder = {
+        select: jest.fn().mockReturnThis(),
+        addSelect: jest.fn().mockReturnThis(),
+        distinctOn: jest.fn().mockReturnThis(),
+        where: jest.fn().mockReturnThis(),
+        andWhere: jest.fn().mockReturnThis(),
+        orderBy: jest.fn().mockReturnThis(),
+        addOrderBy: jest.fn().mockReturnThis(),
+        getRawMany: jest
+          .fn()
+          .mockResolvedValue([{ customerId: 'c-1', id: 'o-1', status: 'approved', createdAt }]),
+      };
+      const getRepository = jest
+        .fn()
+        .mockReturnValue({ createQueryBuilder: jest.fn().mockReturnValue(queryBuilder) });
+      const manager = { getRepository } as unknown as EntityManager;
+      const { sut } = createHarness();
+
+      const result = await sut.findLatestOnboardings(manager, 'org-1', ['c-1', 'c-2']);
+
+      expect(getRepository).toHaveBeenCalledWith(OnboardingEntity);
+      expect(queryBuilder.where).toHaveBeenCalledWith(
+        'onboarding.organizationId = :organizationId',
+        { organizationId: 'org-1' },
+      );
+      expect(queryBuilder.andWhere).toHaveBeenCalledWith(
+        'onboarding.customerId IN (:...customerIds)',
+        { customerIds: ['c-1', 'c-2'] },
+      );
+      expect(result.get('c-1')).toEqual({ id: 'o-1', status: 'approved', createdAt });
+      expect(result.has('c-2')).toBe(false);
+    });
+  });
+
+  describe('customer reads', () => {
+    const createBuilder = (rows: unknown[]) => ({
+      innerJoin: jest.fn().mockReturnThis(),
+      select: jest.fn().mockReturnThis(),
+      addSelect: jest.fn().mockReturnThis(),
+      where: jest.fn().mockReturnThis(),
+      andWhere: jest.fn().mockReturnThis(),
+      orderBy: jest.fn().mockReturnThis(),
+      addOrderBy: jest.fn().mockReturnThis(),
+      getRawMany: jest.fn().mockResolvedValue(rows),
+    });
+    const managerFor = (repository: object) =>
+      ({ getRepository: jest.fn().mockReturnValue(repository) }) as unknown as EntityManager;
+
+    it('findOnboardings scopes to the organization and the customer, newest first', async () => {
+      const rows = [{ id: 'o-1', workflowKey: 'kyc', workflowVersion: 2, status: 'approved' }];
+      const queryBuilder = createBuilder(rows);
+      const manager = managerFor({ createQueryBuilder: jest.fn().mockReturnValue(queryBuilder) });
+
+      await expect(
+        new CustomersRepository().findOnboardings(manager, 'org-1', 'c-1'),
+      ).resolves.toBe(rows);
+
+      expect(manager.getRepository).toHaveBeenCalledWith(OnboardingEntity);
+      expect(queryBuilder.where).toHaveBeenCalledWith(
+        'onboarding.organizationId = :organizationId',
+        { organizationId: 'org-1' },
+      );
+      expect(queryBuilder.andWhere).toHaveBeenCalledWith('onboarding.customerId = :customerId', {
+        customerId: 'c-1',
+      });
+      expect(queryBuilder.addSelect).toHaveBeenCalledWith('workflow.key', 'workflowKey');
+      expect(queryBuilder.addSelect).toHaveBeenCalledWith('version.version', 'workflowVersion');
+      expect(queryBuilder.orderBy).toHaveBeenCalledWith('onboarding.createdAt', 'DESC');
+    });
+
+    it('findAcceptedAgreements reads only accepted links, each with its own date', async () => {
+      const rows = [
+        { key: 'terms', type: 'terms_and_conditions', version: 2, onboardingId: 'o-2' },
+        { key: 'terms', type: 'terms_and_conditions', version: 1, onboardingId: 'o-1' },
+      ];
+      const queryBuilder = createBuilder(rows);
+      const manager = managerFor({ createQueryBuilder: jest.fn().mockReturnValue(queryBuilder) });
+
+      await expect(
+        new CustomersRepository().findAcceptedAgreements(manager, 'org-1', 'c-1'),
+      ).resolves.toBe(rows);
+
+      expect(manager.getRepository).toHaveBeenCalledWith(OnboardingAgreementEntity);
+      expect(queryBuilder.where).toHaveBeenCalledWith(
+        'onboarding.organizationId = :organizationId',
+        { organizationId: 'org-1' },
+      );
+      expect(queryBuilder.andWhere).toHaveBeenCalledWith('onboarding.customerId = :customerId', {
+        customerId: 'c-1',
+      });
+      expect(queryBuilder.andWhere).toHaveBeenCalledWith('link.status = :status', {
+        status: 'accepted',
+      });
+      expect(queryBuilder.addSelect).toHaveBeenCalledWith('link.acceptedAt', 'acceptedAt');
+      expect(queryBuilder.addSelect).toHaveBeenCalledWith('version.version', 'version');
+      expect(queryBuilder.orderBy).toHaveBeenCalledWith('link.acceptedAt', 'DESC');
+    });
+
+    it('findOnboardingsWithContext loads full rows of the organization and customer, newest first', async () => {
+      const onboardings = [{ id: 'o-1' }];
+      const find = jest.fn().mockResolvedValue(onboardings);
+      const manager = managerFor({ find });
+
+      await expect(
+        new CustomersRepository().findOnboardingsWithContext(manager, 'org-1', 'c-1'),
+      ).resolves.toBe(onboardings);
+
+      expect(manager.getRepository).toHaveBeenCalledWith(OnboardingEntity);
+      expect(find).toHaveBeenCalledWith({
+        where: { organizationId: 'org-1', customerId: 'c-1' },
+        relations: { workflowVersion: { workflow: true } },
+        order: { createdAt: 'DESC', id: 'DESC' },
       });
     });
   });

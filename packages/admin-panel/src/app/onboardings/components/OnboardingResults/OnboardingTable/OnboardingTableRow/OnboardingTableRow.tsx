@@ -5,7 +5,7 @@ import { LinkedRow, RowLink, Td } from '@/components/ui/DataTable/DataTable';
 import { ArrowForward } from '@/components/ui/icons';
 import { formatDateTime, formatNullableDateTime, formatNullableText } from '@/lib/format-date-time';
 import { ADMIN_ROUTES } from '@/constants/routes';
-import { OnboardingStatusChip } from '../../../OnboardingStatusChip/OnboardingStatusChip';
+import { OnboardingStatusChip } from '@/components/ui/OnboardingStatusChip/OnboardingStatusChip';
 
 export interface OnboardingTableRowProps {
   record: AdminOnboardingSummary;

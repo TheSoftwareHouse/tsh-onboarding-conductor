@@ -11,6 +11,10 @@ One product version covers the whole monorepo. Every pull request adds its line 
 
 ### Added
 
+- Admin panel — A customer opens from the **Customers** list to a details page (`/customers/:customerId`) with its external ID, creation date, every onboarding run (workflow, version, outcome; each links to the onboarding), every agreement version it accepted with its date, the document expiry ("Not known" until it is stored) and the data collected about it. Opening the collected data is written to the audit log.
+- Admin API — `GET /v1/admin/customers/:id/onboardings`, `…/agreements` and `…/data` (`customer:read`) return a customer's onboardings, one row per accepted agreement version with its own `acceptedAt`, and the collected data per onboarding. Each `…/data` call writes one `customer.data_read` audit row before answering, naming the operator, the customer and the onboarding ids and no field value, and fails without returning data when that row cannot be written. Another organization's customer is `404 CUSTOMER_NOT_FOUND`.
+- Admin panel — A **Customers** page under Monitor, for operators with `customer:read`, lists the organization's customers 20 to a page, newest first: customer ID, external ID, creation date and the status of the latest onboarding. One search box finds a customer by its ID or part of its external ID, and the search stays in the URL.
+- Admin API — `GET /v1/admin/customers` accepts `search`, which matches the customer ID exactly (when it is a UUID) or the external ID partially, case-insensitively, and each item reports `latestOnboarding` (`{ id, status, createdAt }`, or `null` for a customer without an onboarding).
 - Documentation — A guide, "Announcing a new customer", shows how an `http-call` step placed after
   `create-customer` sends the consumer's endpoint the customer ID, the onboarding ID and the
   external ID (`null` when none was set). An e2e spec checks the sent body against the stored

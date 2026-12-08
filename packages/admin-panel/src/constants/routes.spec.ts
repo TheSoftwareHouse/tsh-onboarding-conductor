@@ -19,4 +19,12 @@ describe('ADMIN_ROUTES', () => {
       ADMIN_ROUTES.onboardings.details('x').startsWith(`${ADMIN_ROUTES.onboardings.root}/`),
     ).toBe(true);
   });
+
+  it('builds one customer’s details path, encoded, on the same root as its pattern', () => {
+    expect(ADMIN_ROUTES.customers.details('a/b')).toBe('/customers/a%2Fb');
+    expect(ADMIN_ROUTES.customers.detailsPattern).toBe('/customers/:customerId');
+    expect(ADMIN_ROUTES.customers.details('x').startsWith(`${ADMIN_ROUTES.customers.root}/`)).toBe(
+      true,
+    );
+  });
 });

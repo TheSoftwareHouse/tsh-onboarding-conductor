@@ -19,6 +19,7 @@ import LeftPanelOpen from '@material-symbols/svg-300/outlined/left_panel_open.sv
 import Lock from '@material-symbols/svg-300/outlined/lock.svg?react';
 import Logout from '@material-symbols/svg-300/outlined/logout.svg?react';
 import ManageAccounts from '@material-symbols/svg-300/outlined/manage_accounts.svg?react';
+import Person from '@material-symbols/svg-300/outlined/person.svg?react';
 import PriorityHigh from '@material-symbols/svg-300/outlined/priority_high.svg?react';
 import ProgressActivity from '@material-symbols/svg-300/outlined/progress_activity.svg?react';
 import ReceiptLong from '@material-symbols/svg-300/outlined/receipt_long.svg?react';
@@ -65,6 +66,7 @@ export {
   Lock,
   Logout,
   ManageAccounts,
+  Person,
   PriorityHigh,
   ProgressActivity,
   ReceiptLong,
