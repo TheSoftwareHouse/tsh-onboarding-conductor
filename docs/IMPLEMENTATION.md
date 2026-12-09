@@ -2094,10 +2094,13 @@ and behave as before:
   (`KYC_APPLICANT_FINALLY_REJECTED`): a finally rejected customer stays rejected, nothing is
   uploaded, and the onboarding stays on the step;
 - a `levelName` other than the step's → by the optional
-  `providerConfig` key `existingApplicantLevel`, `"refuse"` (the default) throws
+  `providerConfig` key `existingApplicantLevel`, authored under the step's `connector.config` (the
+  step's own config refuses it), `"refuse"` (the default) throws
   `KycApplicantLevelMismatchError` (`KYC_APPLICANT_LEVEL_MISMATCH`), and `"move"` calls
   `SumsubClient.moveToLevel` (`POST /resources/applicants/{id}/moveToLevel?name=<levelName>`) and
-  continues. Moving is the consumer's choice, never imposed. A status without `levelName` skips
+  continues. Moving is the consumer's choice, never imposed: a workflow meant to take a verified
+  customer to another level (enhanced due diligence, say) opts in, and the applicant then stays on
+  that level for the customer's later onboardings (ADR 0063 point 6). A status without `levelName` skips
   this check and logs `SUMSUB_APPLICANT_LEVEL_UNKNOWN`. Any other value fails
   `validateDeclaration` at startup. Not yet checked against live Sumsub: that the status carries
   `levelName`, and that a duplicate `externalUserId` answers `409`.

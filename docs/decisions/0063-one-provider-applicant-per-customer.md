@@ -1,6 +1,6 @@
 # 0063. A KYC provider knows a linked customer by its customer ID, and a callback finds its onboarding by the park's provider reference
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-07
 - **Tags:** customers, connectors, kyc, webhooks, persistence
 - **Supersedes:** —
@@ -59,6 +59,21 @@ the onboarding's park, not through an identifier the provider echoes back.
    - `"move"`: the provider calls `POST /resources/applicants/{applicantId}/moveToLevel` before the
      first upload.
    - The product owner asked on 2026-12-08 not to impose the move, as it is the consumer's decision.
+     On 2026-12-09 they accepted the option as a rare case, on condition that refusing stays the
+     default and moving is a setting of the workflow.
+   - When it happens: a customer's applicant was created at one Sumsub level (say a basic level in
+     their first onboarding), and a later onboarding of the same customer reaches a KYC step whose
+     `levelName` is another one (say an enhanced level). Sumsub checks an applicant against the
+     documents and questionnaire its level asks for, and the customer has only one applicant.
+   - Where it is set: in the workflow, under the KYC step's `connector.config`
+     (`"connector": {"id": "sumsub_kyc", "config": {"existingApplicantLevel": "move"}}`). The step's
+     own config does not accept the key.
+   - When to choose `"move"`: a workflow written to take an already verified customer to another
+     level, for example to raise them to enhanced due diligence. The applicant then stays on the new
+     level for every later onboarding of that customer. Leave the default when a level mismatch
+     means the customer started the wrong onboarding, so an operator or the consumer can decide.
+   - A status that carries no `levelName` skips the comparison and is logged as
+     `SUMSUB_APPLICANT_LEVEL_UNKNOWN`.
 7. **A finally rejected customer is not checked again.** When the reused Sumsub applicant's last
    review is `RED` with `reviewRejectType: FINAL`, nothing is uploaded and the submit answers
    `400 INVALID_STEP_DATA` with the reason `KYC_APPLICANT_FINALLY_REJECTED` on the first document
