@@ -491,3 +491,52 @@ describe('compileWorkflow', () => {
     expect(validateAndNormalizeWorkflow(document).stepsByName.done.terminal).toBe(true);
   });
 });
+
+describe('consents across steps', () => {
+  const consentsStep = (name: string, key: string, next: string): RawWorkflowStep => ({
+    name,
+    type: 'consents',
+    config: { consents: [{ key, acknowledgement: 'accepted', required: true }] },
+    edges: { success: next },
+  });
+
+  it('lets each step collect its own consent, each tracked as an agreement on that step alone', () => {
+    const normalized = validateAndNormalizeWorkflow({
+      ...graph([
+        consentsStep('accept_terms', 'terms', 'accept_marketing'),
+        consentsStep('accept_marketing', 'marketing', 'done'),
+        terminal('done'),
+      ]),
+      agreements: [
+        { key: 'terms', step: 'accept_terms', acceptedWhen: 'termsAccepted' },
+        { key: 'marketing', step: 'accept_marketing', acceptedWhen: 'marketingAccepted' },
+      ],
+    });
+
+    expect(normalized.agreements).toEqual([
+      { key: 'terms', step: 'accept_terms', acceptedWhen: 'termsAccepted' },
+      { key: 'marketing', step: 'accept_marketing', acceptedWhen: 'marketingAccepted' },
+    ]);
+  });
+
+  it('names the authored step that collects a consent a step before it already collects', () => {
+    // `otp-verify` compiles to more than one step, so a compiled index would point past `again`.
+    expect(() =>
+      validateAndNormalizeWorkflow(
+        graph([
+          { name: 'contact', type: 'contact-details', config: {}, edges: { success: 'otp' } },
+          {
+            name: 'otp',
+            type: 'otp-verify',
+            config: { channel: 'sms', connector: { id: 'twilio_sms_otp' } },
+            edges: { verified: 'first', refused: 'rejected' },
+          },
+          consentsStep('first', 'terms', 'again'),
+          consentsStep('again', 'terms', 'done'),
+          terminal('done'),
+          terminal('rejected', 'rejected'),
+        ]),
+      ),
+    ).toThrow(expect.objectContaining({ reason: 'DUPLICATE_FIELD_NAME', path: 'steps[3]' }));
+  });
+});

@@ -177,7 +177,9 @@ level, or one from another branch's schema. Two that recur:
 Two compiled steps share a name, or two fields do. Field names are unique across the **whole
 document**, generated ones included — which is also why only one step per document can declare the
 field set an async callback submits, and so why a document holds at most one
-`kyc-identity-verification` step.
+`kyc-identity-verification` step. A repeated field carries `steps[i]`: the authored step that
+declares it the second time, in document order — two `consents` steps collecting the same `key`
+are the usual cause.
 
 ### `DUPLICATE_TRANSITION`
 

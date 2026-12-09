@@ -10,16 +10,20 @@ const MANUAL_TRANSITION_STATUSES = ['manual.approve', 'manual.reject', 'manual.i
 export const isTerminalStatus = (status: string): boolean =>
   (TERMINAL_WORKFLOW_STATUSES as readonly string[]).includes(status);
 
-/** Field names are unique across the whole workflow, not just within a step. */
+/**
+ * Field names are unique across the whole workflow, not just within a step. A repeat is reported
+ * at the step that declares the field again, so the author is sent to that step rather than left
+ * to search the document.
+ */
 export const collectFieldDeclarations = (
   steps: readonly CompiledWorkflowStep[],
 ): Record<string, WorkflowFieldDeclaration> => {
   const declarationsByName: Record<string, WorkflowFieldDeclaration> = {};
 
-  for (const step of steps) {
+  for (const [stepIndex, step] of steps.entries()) {
     for (const [fieldName, field] of Object.entries(step.data)) {
       if (declarationsByName[fieldName] !== undefined) {
-        failWorkflow('DUPLICATE_FIELD_NAME');
+        failWorkflow('DUPLICATE_FIELD_NAME', `steps[${stepIndex}]`);
       }
 
       declarationsByName[fieldName] = {

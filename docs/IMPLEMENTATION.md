@@ -904,7 +904,8 @@ Failures are reported as `WorkflowInvalidError` with one of nine fixed reasons (
 `UNKNOWN_PROPERTY`, `INVALID_VALUE`, `DUPLICATE_STEP_NAME`, `DUPLICATE_FIELD_NAME`,
 `DUPLICATE_TRANSITION`, `INVALID_TRANSITIONS`, `UNKNOWN_TARGET`, `INVALID_TERMINAL_STEP`). That
 list is treated as a public contract; new field types fail with `INVALID_VALUE` rather than adding
-reasons.
+reasons. A field name declared twice across the document is reported at `steps[i]`, the authored
+step that declares it the second time.
 
 The same validator runs outside the engine: `pnpm workflow:validate`
 (`scripts/validate-workflows.cjs`) loads `@tsh/ddl-schema`'s built `validateAndNormalizeWorkflow`,
@@ -4465,7 +4466,11 @@ document", its body the reason followed by " Fix it in the JSON tab." instead.
   panel repeats the selected step's issues above its sections. Problems no step owns — an
   `initial` or an agreement naming a missing step — head the list as "Workflow settings", which
   opens that panel. The last Validate failure's
-  `steps[i]` path is resolved to a step name (`find-failed-step.ts`) and the node is marked.
+  `steps[i]` path is resolved to a step name (`find-failed-step.ts`), an `agreements[i]` path to the
+  step that agreement names, and the node is marked. The reason is shown as a phrase
+  (`describeInvalidReason` in `constants/draft-messages.ts`, e.g. `DUPLICATE_FIELD_NAME` → "A field
+  another step already stores"), in the status box, above the tabs and in the save and publish
+  toasts; a reason the panel does not know is shown as sent.
 
 The panel imports three ddl-schema subpaths — `workflow-contract`, `step-types`, `workflow-schema` —
 and nothing else from ddl-schema or `@tsh/engine`; an ESLint `no-restricted-imports` rule in

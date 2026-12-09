@@ -274,7 +274,7 @@ export function DraftEditor({ workflowId, version, renderHeader }: DraftEditorPr
           `Editing · draft saved ${formatDateTime(draft.updatedAt)}`
         ),
       })}
-      <ValidationResult outcome={outcome} />
+      <ValidationResult outcome={outcome} failedStep={failure?.step ?? null} />
       <VersionTabs
         value={view ?? 'authored'}
         onValueChange={setView}
