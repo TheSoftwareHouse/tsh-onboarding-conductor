@@ -2705,8 +2705,8 @@ submit's manager, so it stands or falls with its `customer_data_deliveries` row;
 `stepName`, `connectorId` and `connectorName`. `delivery_failed` (entry type `failed`, which is why
 the panel colours it as a failure) is written in its own transaction by the connector executor,
 scheduled and swallowed like `connector.failure_*`, because the submit it failed rolls back; metadata
-is `stepName`, `connectorId`, `reason` (`timeout`, `network` or `status`) and `status` when the
-reason is `status`. Neither carries a field value, the URL, a header or an error message.
+is `reason` (`timeout`, `network` or `status`), `status` when the reason is `status`, `stepName` and
+`connectorId`, in that order so the activity log's three-pair summary shows why. Neither carries a field value, the URL, a header or an error message.
 
 Workflow drafts add `workflow_draft.created`, `workflow_draft.updated`, `workflow_draft.deleted` and
 `workflow_draft.published`, written through `AuditService.logWorkflowDraft` in the same transaction as the write. The resource is

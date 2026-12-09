@@ -2378,11 +2378,12 @@ describe('AuditService', () => {
         hashSelf: null,
         stamp,
       });
+      // Reason and status first: the panel's activity log shows only the first three pairs.
       expect(Object.keys(repository.insert.mock.calls[0][1].metadata)).toEqual([
-        'stepName',
-        'connectorId',
         'reason',
         'status',
+        'stepName',
+        'connectorId',
       ]);
     });
 

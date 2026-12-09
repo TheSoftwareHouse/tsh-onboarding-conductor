@@ -1218,21 +1218,20 @@ export class AuditService {
     };
   }
 
-  /** Allowlists a failed row to the step, the connector, the reason and the status, never a message. */
+  /**
+   * Allowlists a failed row to the reason, the status, the step and the connector, never a message.
+   * The reason and status come first because the panel's activity log shows only the first three
+   * metadata pairs, and they are why the delivery failed.
+   */
   private filterCustomerDataDeliveryFailedMetadata(
     metadata: CustomerDataDeliveryFailedAuditMetadata,
   ): CustomerDataDeliveryFailedAuditMetadata {
-    const safeMetadata: CustomerDataDeliveryFailedAuditMetadata = {
+    return {
+      reason: metadata.reason,
+      ...(metadata.status !== undefined && { status: metadata.status }),
       stepName: metadata.stepName,
       connectorId: metadata.connectorId,
-      reason: metadata.reason,
     };
-
-    if (metadata.status !== undefined) {
-      safeMetadata.status = metadata.status;
-    }
-
-    return safeMetadata;
   }
 
   /**
