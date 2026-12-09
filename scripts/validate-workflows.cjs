@@ -185,9 +185,11 @@ function validateFile(filePath, validate) {
       detail: `${revision}, ${normalized.steps.length} steps, initial=${normalized.initial}`,
     };
   } catch (error) {
-    // The DDL reports a coarse reason and no path. The creating-workflows skill's
-    // references/startup-failures.md maps each reason back to the checks that raise it.
-    return { ok: false, detail: error.reason ?? error.message };
+    // A coarse reason and, when the DDL can say, the authored location (`steps[3]`). The
+    // creating-workflows skill's references/startup-failures.md maps each reason back to the
+    // checks that raise it.
+    const reason = error.reason ?? error.message;
+    return { ok: false, detail: error.path === undefined ? reason : `${reason} at ${error.path}` };
   }
 }
 

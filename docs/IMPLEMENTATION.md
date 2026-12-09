@@ -759,7 +759,8 @@ compiled schema reports afterwards (`steps[k]…`, indexing compiled steps) can 
 type's `compile` and is restated as `steps[i]`, the authored step whose type produced compiled step
 `k`. A semantic invariant checked inside one step — its connectors' field mappings, field
 conditions, scoring and transitions — is located at that step (`steps[i]`); one spanning steps
-carries a reason and no path.
+carries a reason and no path, except a field name declared twice, which is located at the step that
+declares it the second time.
 
 **`compileWorkflowReport`** returns the compiled form _and_ each step's resolved shape — type,
 category, the compiled steps it owns (`compiledStepNames`), and per port the arms it leads along, in
@@ -910,7 +911,7 @@ step that declares it the second time.
 The same validator runs outside the engine: `pnpm workflow:validate`
 (`scripts/validate-workflows.cjs`) loads `@tsh/ddl-schema`'s built `validateAndNormalizeWorkflow`,
 runs it over each scope directory or the paths it is given, and reports the reason a failed startup
-would report — plus the loader's own duplicate `(id, version)` check. A bare run resolves the user
+would report, followed by `at <path>` when the failure carries one — plus the loader's own duplicate `(id, version)` check. A bare run resolves the user
 scope from `WORKFLOWS_USERS_DIR` exactly as the loader does, and paths that match no file exit `1`
 rather than reading as a pass. It carries none of the engine-level checks, which need a running
 engine. A reason names at most the offending step, never the declaration
