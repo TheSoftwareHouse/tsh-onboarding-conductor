@@ -17,6 +17,7 @@ import {
   CONNECTOR_SETTINGS_ACTIONS,
   CONNECTOR_SETTINGS_RESOURCE_TYPE,
   CUSTOMER_AUDIT_ACTIONS,
+  CUSTOMER_DATA_DELIVERY_ACTIONS,
   CUSTOMER_AUDIT_RESOURCE_TYPE,
   WORKFLOW_ACTIONS,
   WORKFLOW_RESOURCE_TYPE,
@@ -61,6 +62,11 @@ import {
   type ConnectorSettingsAuditMetadata,
   type CustomerAuditAction,
   type CustomerAuditInput,
+  type CustomerDataDeliveredAuditInput,
+  type CustomerDataDeliveredAuditMetadata,
+  type CustomerDataDeliveryAuditAction,
+  type CustomerDataDeliveryFailedAuditInput,
+  type CustomerDataDeliveryFailedAuditMetadata,
   type CustomerDataReadAuditInput,
   type CustomerDataReadAuditMetadata,
   type CustomerExternalIdChangedAuditMetadata,
@@ -525,6 +531,56 @@ export class AuditService {
   }
 
   /**
+   * Records that the consumer's endpoint acknowledged an onboarding's customer data, on the
+   * caller's manager so the row stands or falls with the delivery record it describes.
+   */
+  async logCustomerDataDelivered(
+    manager: EntityManager,
+    input: CustomerDataDeliveredAuditInput,
+  ): Promise<unknown> {
+    return this.repository.insert(manager, {
+      actorType: 'system',
+      actorId: 'engine',
+      action: 'customer_data.delivered',
+      entryType: getAuditEntryType('customer_data.delivered'),
+      resourceType: CONNECTOR_FAILURE_RESOURCE_TYPE,
+      resourceId: input.resourceId,
+      metadata: this.filterCustomerDataDeliveredMetadata(input.metadata),
+      before: null,
+      after: null,
+      hashPrev: null,
+      hashSelf: null,
+    });
+  }
+
+  /**
+   * Records that a delivery of customer data failed. Writes in its own transaction, like
+   * `logConnectorFailure` and for the same reason: the executor runs inside the submit's
+   * transaction, and a row on that manager would be rolled back with the failed submit.
+   */
+  async logCustomerDataDeliveryFailed(
+    dataSource: DataSource,
+    input: CustomerDataDeliveryFailedAuditInput,
+  ): Promise<unknown> {
+    return dataSource.transaction((manager) =>
+      this.repository.insert(manager, {
+        actorType: 'system',
+        actorId: 'engine',
+        action: 'customer_data.delivery_failed',
+        entryType: getAuditEntryType('customer_data.delivery_failed'),
+        resourceType: CONNECTOR_FAILURE_RESOURCE_TYPE,
+        resourceId: input.resourceId,
+        metadata: this.filterCustomerDataDeliveryFailedMetadata(input.metadata),
+        before: null,
+        after: null,
+        hashPrev: null,
+        hashSelf: null,
+        stamp: input.stamp,
+      }),
+    );
+  }
+
+  /**
    * Records one rejected or unhandled response on the `/v1` HTTP surface. Writes in its own
    * transaction and with a required `stamp`, like `logConnectorFailure`: the global exception
    * filter schedules this write fire-and-forget rather than joining the failed request's own
@@ -816,6 +872,14 @@ export class AuditService {
       return action === 'customer.data_read'
         ? this.filterCustomerDataReadMetadata(metadata as CustomerDataReadAuditMetadata)
         : this.filterCustomerMetadata(metadata as CustomerExternalIdChangedAuditMetadata);
+    }
+
+    if (action !== undefined && this.isCustomerDataDeliveryAction(action)) {
+      return action === 'customer_data.delivered'
+        ? this.filterCustomerDataDeliveredMetadata(metadata as CustomerDataDeliveredAuditMetadata)
+        : this.filterCustomerDataDeliveryFailedMetadata(
+            metadata as CustomerDataDeliveryFailedAuditMetadata,
+          );
     }
 
     if (action !== undefined && this.isWorkflowDraftAction(action)) {
@@ -1143,6 +1207,34 @@ export class AuditService {
     return safeMetadata;
   }
 
+  /** Allowlists the identifiers of a delivered row; there is no value, URL or header to keep. */
+  private filterCustomerDataDeliveredMetadata(
+    metadata: CustomerDataDeliveredAuditMetadata,
+  ): CustomerDataDeliveredAuditMetadata {
+    return {
+      stepName: metadata.stepName,
+      connectorId: metadata.connectorId,
+      connectorName: metadata.connectorName,
+    };
+  }
+
+  /** Allowlists a failed row to the step, the connector, the reason and the status, never a message. */
+  private filterCustomerDataDeliveryFailedMetadata(
+    metadata: CustomerDataDeliveryFailedAuditMetadata,
+  ): CustomerDataDeliveryFailedAuditMetadata {
+    const safeMetadata: CustomerDataDeliveryFailedAuditMetadata = {
+      stepName: metadata.stepName,
+      connectorId: metadata.connectorId,
+      reason: metadata.reason,
+    };
+
+    if (metadata.status !== undefined) {
+      safeMetadata.status = metadata.status;
+    }
+
+    return safeMetadata;
+  }
+
   /**
    * Allowlists connector-outcome metadata both on the way in and again on the way out through the
    * admin list endpoint, mirroring `filterConnectorFailureMetadata`'s style. Optional fields are
@@ -1356,6 +1448,10 @@ export class AuditService {
 
   private isCustomerAction(action: string): action is CustomerAuditAction {
     return isAuditAction(CUSTOMER_AUDIT_ACTIONS, action);
+  }
+
+  private isCustomerDataDeliveryAction(action: string): action is CustomerDataDeliveryAuditAction {
+    return isAuditAction(CUSTOMER_DATA_DELIVERY_ACTIONS, action);
   }
 
   private isWorkflowDraftAction(action: string): action is WorkflowDraftAuditAction {

@@ -191,7 +191,7 @@ const normalizeStepDefinition = (
   // Last, because a root declaration names a step and one of its fields: both have to be normalized
   // before the binding can be checked against them.
   const agreements = normalizeWorkflowAgreements(definition, stepsByName);
-  const customer = normalizeWorkflowCustomer(definition, stepsByName);
+  const customer = normalizeWorkflowCustomer(definition, stepsByName, initial);
 
   return {
     id: definition.id,

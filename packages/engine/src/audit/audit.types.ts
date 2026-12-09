@@ -2,6 +2,7 @@ import type { ConnectorRejectionReason } from '@tsh/ddl-schema';
 import type { AgreementType } from '../agreements/agreement.types';
 import type { EncryptionKeyRotationInterval } from '../encryption/encryption-key-rotation';
 import type { ConnectorSelectionScope } from '../workflows/domain/connector-selection';
+import type { CustomerDataDeliveryFailureReason } from '../connectors/ports/customer-data-delivery';
 import { generateUuidV7 } from '../utils/uuid.util';
 
 /**
@@ -168,6 +169,18 @@ export const CONNECTOR_OUTCOME_ACTIONS = [
 export type ConnectorOutcomeAuditAction = (typeof CONNECTOR_OUTCOME_ACTIONS)[number];
 
 /**
+ * The consumer's endpoint acknowledged a customer's data, or did not. Filed against the
+ * onboarding. `delivered` is written with the submit that records the delivery; `delivery_failed`
+ * outlives the submit it failed.
+ */
+export const CUSTOMER_DATA_DELIVERY_ACTIONS = [
+  'customer_data.delivered',
+  'customer_data.delivery_failed',
+] as const;
+
+export type CustomerDataDeliveryAuditAction = (typeof CUSTOMER_DATA_DELIVERY_ACTIONS)[number];
+
+/**
  * A rejected or unhandled response on the `/v1` HTTP surface, written by the global exception
  * filter. Files under the request, not a domain resource - a 404 is frequently a request naming
  * an id that never existed, so filing the row under that id would invent resources.
@@ -300,6 +313,7 @@ export type AuditAction =
   | ApiFailureAuditAction
   | AgreementAuditAction
   | CustomerAuditAction
+  | CustomerDataDeliveryAuditAction
   | WorkflowDraftAuditAction
   | PendingConnectorAuditAction
   | EncryptionAuditAction
@@ -396,6 +410,10 @@ export const AUDIT_ACTION_ENTRY_TYPES: Record<AuditAction, AuditEntryType> = {
   'agreement.version_published': 'success',
   'agreement.linked': 'success',
   'agreement.accepted': 'success',
+
+  // Customer data sent to the consumer's endpoint: acknowledged, or not.
+  'customer_data.delivered': 'success',
+  'customer_data.delivery_failed': 'failed',
 
   // Customers: an external ID change went through.
   'customer.external_id_changed': 'success',
@@ -696,6 +714,35 @@ export type ConnectorFailureAuditInput = {
   action: ConnectorFailureAuditAction;
   resourceId: string;
   metadata: ConnectorFailureAuditMetadata;
+  /** Required here, not optional as on the insert: this row's write is deferred past its event. */
+  stamp: AuditEventStamp;
+};
+
+/** Identifiers only: never a field value, the endpoint's URL, a header or an error message. */
+export type CustomerDataDeliveredAuditMetadata = {
+  stepName: string;
+  connectorId: string;
+  connectorName: string;
+};
+
+export type CustomerDataDeliveredAuditInput = {
+  /** The onboarding whose customer data was delivered. */
+  resourceId: string;
+  metadata: CustomerDataDeliveredAuditMetadata;
+};
+
+/** The reason is the exception's value-free enum; `status` is the endpoint's response status. */
+export type CustomerDataDeliveryFailedAuditMetadata = {
+  stepName: string;
+  connectorId: string;
+  reason: CustomerDataDeliveryFailureReason;
+  status?: number;
+};
+
+export type CustomerDataDeliveryFailedAuditInput = {
+  /** The onboarding whose delivery failed. */
+  resourceId: string;
+  metadata: CustomerDataDeliveryFailedAuditMetadata;
   /** Required here, not optional as on the insert: this row's write is deferred past its event. */
   stamp: AuditEventStamp;
 };

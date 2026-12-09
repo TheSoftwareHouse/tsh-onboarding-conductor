@@ -13,6 +13,7 @@ describe('isFailureAuditAction', () => {
     'auth.permission_missing',
     'auth.verification_unavailable',
     'onboarding.rejected_attempt',
+    'customer_data.delivery_failed',
   ])('is true for %s', (action) => {
     expect(isFailureAuditAction(action)).toBe(true);
   });
@@ -27,6 +28,7 @@ describe('isFailureAuditAction', () => {
     'auth.access_unauthenticated',
     'auth.access_granted',
     'auth.unauthenticated',
+    'customer_data.delivered',
   ])('is false for %s', (action) => {
     expect(isFailureAuditAction(action)).toBe(false);
   });
