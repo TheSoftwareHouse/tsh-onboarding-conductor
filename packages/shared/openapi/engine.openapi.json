@@ -8237,6 +8237,232 @@
           "Provider callbacks"
         ]
       }
+    },
+    "/v1/admin/organization/settings": {
+      "get": {
+        "description": "An organization that has never had a setting written reads as `localRecord: full`.",
+        "operationId": "getOrganizationSettings",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "The organization's current settings.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OrganizationSettingsResponseDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`ADMIN_SESSION_REQUIRED`: There is no valid admin session; sign in again.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ApiError"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "ADMIN_SESSION_REQUIRED"
+                          ]
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`ADMIN_ORIGIN_REFUSED`: A write sent from a page on another origin. The session cookie travels with any same-site request, so the origin is what tells the panel's own write from a forged one.\n\n`ADMIN_PERMISSION_MISSING`: The session is valid but neither the platform role nor the active organization grants the permission this route needs; signing in again cannot fix this.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ApiError"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "ADMIN_ORIGIN_REFUSED",
+                            "ADMIN_PERMISSION_MISSING"
+                          ]
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`AUTH_UNAVAILABLE`: The auth store could not be reached, so the session was never judged. Retry.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ApiError"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "AUTH_UNAVAILABLE"
+                          ]
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "adminSession": []
+          }
+        ],
+        "summary": "Read the organization's settings",
+        "tags": [
+          "Admin: organization settings"
+        ]
+      },
+      "patch": {
+        "description": "`localRecord` is required and must be `full` or `essentials`. Setting the value the organization already holds changes nothing and writes no audit row. A change is audited as `organization.settings_changed`.",
+        "operationId": "updateOrganizationSettings",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateOrganizationSettingsRequestDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The stored settings after the change.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OrganizationSettingsResponseDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The body or query violates its declared shape; `message` names each violated rule.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NestHttpError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`ADMIN_SESSION_REQUIRED`: There is no valid admin session; sign in again.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ApiError"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "ADMIN_SESSION_REQUIRED"
+                          ]
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`ADMIN_ORIGIN_REFUSED`: A write sent from a page on another origin. The session cookie travels with any same-site request, so the origin is what tells the panel's own write from a forged one.\n\n`ADMIN_PERMISSION_MISSING`: The session is valid but neither the platform role nor the active organization grants the permission this route needs; signing in again cannot fix this.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ApiError"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "ADMIN_ORIGIN_REFUSED",
+                            "ADMIN_PERMISSION_MISSING"
+                          ]
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`AUTH_UNAVAILABLE`: The auth store could not be reached, so the session was never judged. Retry.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ApiError"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "AUTH_UNAVAILABLE"
+                          ]
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "adminSession": []
+          }
+        ],
+        "summary": "Change the organization's settings",
+        "tags": [
+          "Admin: organization settings"
+        ]
+      }
     }
   },
   "info": {
@@ -8277,6 +8503,10 @@
     {
       "name": "Admin: customers",
       "description": "The organization's customers: read one, find one by its external ID, and set, change or clear that ID. Changing it also rewrites the copy on the customer's unfinished onboardings. Requires an operator session."
+    },
+    {
+      "name": "Admin: organization settings",
+      "description": "The organization's settings: read them, and change what a send-customer-data step keeps by default. Requires an operator session."
     },
     {
       "name": "Admin: workflows",
@@ -11403,6 +11633,48 @@
         },
         "required": [
           "externalId"
+        ]
+      },
+      "LocalRecord": {
+        "type": "string",
+        "enum": [
+          "full",
+          "essentials"
+        ],
+        "description": "What the Conductor keeps after a send-customer-data step: `full` keeps the full record, `essentials` keeps the essentials only."
+      },
+      "OrganizationSettingsResponseDto": {
+        "type": "object",
+        "properties": {
+          "localRecord": {
+            "description": "What a send-customer-data step keeps once it has sent: `full` keeps the full record, `essentials` only the essentials. A step with no explicit choice follows this value.",
+            "example": "full",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/LocalRecord"
+              }
+            ]
+          }
+        },
+        "required": [
+          "localRecord"
+        ]
+      },
+      "UpdateOrganizationSettingsRequestDto": {
+        "type": "object",
+        "properties": {
+          "localRecord": {
+            "description": "The organization's new default for what a send-customer-data step keeps. Required.",
+            "example": "essentials",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/LocalRecord"
+              }
+            ]
+          }
+        },
+        "required": [
+          "localRecord"
         ]
       },
       "ApiError": {
