@@ -12,6 +12,7 @@ import { CreateOnboardingDto } from './dto/create-onboarding.dto';
 import { CustomerIdNotAcceptedException } from './errors/customer-id-not-accepted.exception';
 import { CustomerIdRequiredException } from './errors/customer-id-required.exception';
 import { CustomerNotFoundException } from './errors/customer-not-found.exception';
+import { CustomerDataDeliveryFailedException } from '../connectors/errors/customer-data-delivery-failed.exception';
 import { ConnectorCallbackSupersededError } from '../connectors/errors/connector-callback-superseded.error';
 import {
   createAdminOnboardingsPage,
@@ -2705,6 +2706,107 @@ describe('OnboardingsService', () => {
 
       expect(harness.customersRepository.lockExternalId).not.toHaveBeenCalled();
       expect(harness.customersRepository.create).toHaveBeenCalledTimes(1);
+    });
+
+    describe('customer data deliveries', () => {
+      const deliveredAt = new Date('2026-07-20T10:00:00.000Z');
+      const delivery = { connectorName: 'crm', connectorId: 'http_customer_data', deliveredAt };
+      const nextState = {
+        context: {},
+        status: 'approved' as const,
+        currentStep: null,
+        completedAt: deliveredAt,
+        rejectionReason: null,
+        scores: {},
+        pendingConnector: null,
+      };
+      const createSubmitHarness = (
+        evaluation: WorkflowEvaluationResult,
+        customerId: string | null,
+      ) => {
+        const onboarding = createOnboarding({ customerId, currentStep: 'send_customer_data' });
+        const harness = createHarness({
+          onboarding,
+          workflowOverrides: { evaluate: jest.fn().mockResolvedValue(evaluation) },
+        });
+
+        return { onboarding, harness };
+      };
+
+      it('writes a delivery row and an audit row per delivery with the submit manager', async () => {
+        const { onboarding, harness } = createSubmitHarness(
+          WorkflowEvaluationResult.accepted({}, 'send_customer_data', nextState, undefined, [
+            delivery,
+          ]),
+          'customer-1',
+        );
+
+        await harness.service.submit('onboarding-id', {});
+
+        expect(harness.customerDataDeliveriesRepository.create).toHaveBeenCalledTimes(1);
+        expect(harness.customerDataDeliveriesRepository.create).toHaveBeenCalledWith(manager, {
+          onboardingId: onboarding.id,
+          customerId: 'customer-1',
+          organizationId: onboarding.organizationId,
+          stepName: 'send_customer_data',
+          connectorId: 'http_customer_data',
+          connectorName: 'crm',
+          deliveredAt,
+        });
+        expect(harness.auditService.logCustomerDataDelivered).toHaveBeenCalledTimes(1);
+        expect(harness.auditService.logCustomerDataDelivered).toHaveBeenCalledWith(manager, {
+          resourceId: onboarding.id,
+          metadata: {
+            stepName: 'send_customer_data',
+            connectorId: 'http_customer_data',
+            connectorName: 'crm',
+          },
+        });
+      });
+
+      it('writes nothing when the step parks', async () => {
+        const { harness } = createSubmitHarness(
+          WorkflowEvaluationResult.parkedAsyncCallback({}, 'send_customer_data', nextState, {
+            connectorName: 'crm',
+            connectorId: 'http_customer_data',
+            connectorOrder: 1,
+          }),
+          'customer-1',
+        );
+
+        await harness.service.submit('onboarding-id', {});
+
+        expect(harness.customerDataDeliveriesRepository.create).not.toHaveBeenCalled();
+        expect(harness.auditService.logCustomerDataDelivered).not.toHaveBeenCalled();
+      });
+
+      it('rejects with the exception unchanged and writes nothing when the delivery fails', async () => {
+        const failure = new CustomerDataDeliveryFailedException('status', 500);
+        const { harness } = createSubmitHarness(
+          WorkflowEvaluationResult.accepted({}, 'send_customer_data', nextState),
+          'customer-1',
+        );
+        (harness.workflow.evaluate as jest.Mock).mockRejectedValue(failure);
+
+        await expect(harness.service.submit('onboarding-id', {})).rejects.toBe(failure);
+
+        expect(harness.customerDataDeliveriesRepository.create).not.toHaveBeenCalled();
+        expect(harness.auditService.logCustomerDataDelivered).not.toHaveBeenCalled();
+      });
+
+      it('fails loudly when a delivery arrives for an onboarding without a customer', async () => {
+        const { harness } = createSubmitHarness(
+          WorkflowEvaluationResult.accepted({}, 'send_customer_data', nextState, undefined, [
+            delivery,
+          ]),
+          null,
+        );
+
+        await expect(harness.service.submit('onboarding-id', {})).rejects.toThrow(
+          'delivered customer data without a customer',
+        );
+        expect(harness.customerDataDeliveriesRepository.create).not.toHaveBeenCalled();
+      });
     });
 
     describe('manual review', () => {

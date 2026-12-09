@@ -14,6 +14,7 @@ import { Workflow, WorkflowEvaluationResult } from '../../workflows/domain/workf
 import { WorkflowEntity } from '../../workflows/entity/workflow.entity';
 import { WorkflowVersionEntity } from '../../workflows/entity/workflow-version.entity';
 import { WorkflowRegistryService } from '../../workflows/workflow-registry.service';
+import { CustomerDataDeliveriesRepository } from '../../customers/customer-data-deliveries.repository';
 import { CustomersRepository } from '../../customers/customers.repository';
 import { OrganizationsRepository } from '../../organizations/organizations.repository';
 import { WebhookService } from '../../webhook/webhook.service';
@@ -242,6 +243,7 @@ export const createHarness = (options: HarnessOptions = {}) => {
       transactionOrder.push('audit:write');
     }),
     logRejectedAttempt: jest.fn(),
+    logCustomerDataDelivered: jest.fn().mockResolvedValue(undefined),
     logWebhook: jest.fn().mockResolvedValue(undefined),
     logApiFailure: jest.fn().mockResolvedValue(undefined),
     logConnectorOutcome: jest.fn().mockResolvedValue(undefined),
@@ -303,6 +305,10 @@ export const createHarness = (options: HarnessOptions = {}) => {
     findById: jest.fn().mockResolvedValue(null),
   } as unknown as jest.Mocked<CustomersRepository>;
 
+  const customerDataDeliveriesRepository = {
+    create: jest.fn().mockResolvedValue(undefined),
+  } as unknown as jest.Mocked<CustomerDataDeliveriesRepository>;
+
   return {
     service: new OnboardingsService(
       dataSource,
@@ -314,6 +320,7 @@ export const createHarness = (options: HarnessOptions = {}) => {
       onboardingAgreementsRepository,
       organizationsRepository,
       customersRepository,
+      customerDataDeliveriesRepository,
     ),
     dataSource,
     transaction,
@@ -327,5 +334,6 @@ export const createHarness = (options: HarnessOptions = {}) => {
     onboardingAgreementsRepository,
     organizationsRepository,
     customersRepository,
+    customerDataDeliveriesRepository,
   };
 };

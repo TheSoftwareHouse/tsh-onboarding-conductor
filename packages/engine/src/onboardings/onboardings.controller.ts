@@ -63,6 +63,7 @@ import {
   CompleteDocumentUploadResponseDto,
   ReserveDocumentUploadResponseDto,
 } from './dto/reserve-document-upload.response.dto';
+import { CustomerDataDeliveryFailedException } from '../connectors/errors/customer-data-delivery-failed.exception';
 import { SubmitOnboardingDto } from './dto/submit-onboarding.dto';
 import { SubmitOnboardingResponseDto } from './dto/submit-onboarding.response.dto';
 import { DocumentUploadConflictException } from './errors/document-upload-conflict.exception';
@@ -207,6 +208,7 @@ export class OnboardingsController {
     ...CONNECTOR_EXECUTION_ERRORS,
     AgreementNotPublishedException,
     CustomerExternalIdTakenException,
+    CustomerDataDeliveryFailedException,
     WebhookDeliveryFailedException,
   )
   submit(

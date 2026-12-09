@@ -3,6 +3,8 @@ import { DataSource, EntityManager } from 'typeorm';
 import { AgreementsService } from '../agreements/agreements.service';
 import { AgreementVersionEntity } from '../agreements/entity/agreement-version.entity';
 import { AgreementNotPublishedException } from '../agreements/errors/agreement-not-published.exception';
+import type { CustomerDataDelivery } from '../connectors/ports/customer-data-delivery';
+import { CustomerDataDeliveriesRepository } from '../customers/customer-data-deliveries.repository';
 import { CustomersRepository } from '../customers/customers.repository';
 import { CustomerExternalIdTakenError } from '../customers/errors/customer-external-id-taken.error';
 import { CustomerExternalIdNotAcceptedException } from './errors/customer-external-id-not-accepted.exception';
@@ -88,6 +90,7 @@ export class OnboardingsService {
     private readonly onboardingAgreementsRepository: OnboardingAgreementsRepository,
     private readonly organizationsRepository: OrganizationsRepository,
     private readonly customersRepository: CustomersRepository,
+    private readonly customerDataDeliveriesRepository: CustomerDataDeliveriesRepository,
   ) {}
 
   async start(dto: CreateOnboardingDto): Promise<CreateOnboardingResponseDto> {
@@ -510,6 +513,13 @@ export class OnboardingsService {
           await this.createDeclaredCustomer(manager, workflow, appliedStep ?? null, onboarding);
         }
 
+        await this.recordCustomerDataDeliveries(
+          manager,
+          evaluationResult.getCustomerDataDeliveries(),
+          appliedStep ?? null,
+          onboarding,
+        );
+
         await this.onboardingsRepository.saveLocked(manager, onboarding);
         await this.auditService.log(manager, {
           action: 'onboarding.state_transition',
@@ -684,6 +694,48 @@ export class OnboardingsService {
 
       return agreement;
     });
+  }
+
+  /**
+   * Records each acknowledged delivery of the customer's data, in the transaction that applied
+   * the step, so a delivery is never on record for a move that rolled back.
+   */
+  private async recordCustomerDataDeliveries(
+    manager: EntityManager,
+    deliveries: readonly CustomerDataDelivery[],
+    appliedStep: string | null,
+    onboarding: OnboardingEntity,
+  ): Promise<void> {
+    if (deliveries.length === 0) {
+      return;
+    }
+
+    // The step type requires the customer declaration to come first, so the customer exists.
+    if (onboarding.customerId === null || appliedStep === null) {
+      throw new Error(
+        `Onboarding ${onboarding.id} delivered customer data without a customer or an applied step`,
+      );
+    }
+
+    for (const delivery of deliveries) {
+      await this.customerDataDeliveriesRepository.create(manager, {
+        onboardingId: onboarding.id,
+        customerId: onboarding.customerId,
+        organizationId: onboarding.organizationId,
+        stepName: appliedStep,
+        connectorId: delivery.connectorId,
+        connectorName: delivery.connectorName,
+        deliveredAt: delivery.deliveredAt,
+      });
+      await this.auditService.logCustomerDataDelivered(manager, {
+        resourceId: onboarding.id,
+        metadata: {
+          stepName: appliedStep,
+          connectorId: delivery.connectorId,
+          connectorName: delivery.connectorName,
+        },
+      });
+    }
   }
 
   /**

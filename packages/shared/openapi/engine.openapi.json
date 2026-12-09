@@ -5471,6 +5471,31 @@
               }
             }
           },
+          "502": {
+            "description": "`CUSTOMER_DATA_DELIVERY_FAILED`: The customer data could not be delivered to the consumer's endpoint; the step stays and the submit can be repeated.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ApiError"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "CUSTOMER_DATA_DELIVERY_FAILED"
+                          ]
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
           "503": {
             "description": "`CONNECTOR_NOT_CONFIGURED`: A connector the step calls has a required setting with no value; carries `connectorId` and `key`.\n\n`AGREEMENT_NOT_PUBLISHED`: The workflow declares an agreement family nobody has published a version of; `key` names it. An operator publishes one and the same request then succeeds.",
             "content": {
@@ -9259,6 +9284,7 @@
           "payment",
           "e_signature",
           "document_storage",
+          "customer_data_delivery",
           "custom"
         ],
         "description": "A connector's capability class: the axis a workflow's connector declaration and a step type's connector slot are matched on."
@@ -11756,6 +11782,7 @@
               "payment",
               "e_signature",
               "document_storage",
+              "customer_data_delivery",
               "custom"
             ]
           },
@@ -11805,6 +11832,7 @@
               "payment",
               "e_signature",
               "document_storage",
+              "customer_data_delivery",
               "custom"
             ]
           },
@@ -13543,6 +13571,7 @@
               "manual-review",
               "http-call",
               "notify",
+              "send-customer-data",
               "create-customer",
               "connector-call",
               "wait-for-external",
@@ -14724,6 +14753,96 @@
             "if": {
               "properties": {
                 "type": {
+                  "const": "send-customer-data"
+                }
+              },
+              "required": [
+                "type"
+              ]
+            },
+            "then": {
+              "properties": {
+                "config": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "connector"
+                  ],
+                  "properties": {
+                    "connector": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "properties": {
+                        "name": {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        "id": {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        "type": {
+                          "enum": [
+                            "customer_data_delivery"
+                          ]
+                        },
+                        "fieldMapping": {
+                          "$ref": "#/components/schemas/WorkflowDocument_connectorFieldMapping"
+                        },
+                        "errorHandler": {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        "retry": {
+                          "$ref": "#/components/schemas/WorkflowDocument_connectorRetry"
+                        },
+                        "fallback": {
+                          "type": "array",
+                          "minItems": 1,
+                          "maxItems": 3,
+                          "items": {
+                            "type": "object",
+                            "additionalProperties": false,
+                            "required": [
+                              "id"
+                            ],
+                            "properties": {
+                              "name": {
+                                "type": "string",
+                                "minLength": 1
+                              },
+                              "id": {
+                                "type": "string",
+                                "minLength": 1
+                              },
+                              "type": {
+                                "enum": [
+                                  "customer_data_delivery"
+                                ]
+                              },
+                              "fieldMapping": {
+                                "$ref": "#/components/schemas/WorkflowDocument_connectorFieldMapping"
+                              },
+                              "retry": {
+                                "$ref": "#/components/schemas/WorkflowDocument_connectorRetry"
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              },
+              "required": [
+                "config"
+              ]
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "type": {
                   "const": "create-customer"
                 }
               },
@@ -15200,6 +15319,7 @@
               "payment",
               "e_signature",
               "document_storage",
+              "customer_data_delivery",
               "custom"
             ]
           },
@@ -15249,6 +15369,7 @@
               "payment",
               "e_signature",
               "document_storage",
+              "customer_data_delivery",
               "custom"
             ]
           },

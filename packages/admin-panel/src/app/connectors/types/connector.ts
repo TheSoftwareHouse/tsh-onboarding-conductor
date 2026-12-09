@@ -33,6 +33,7 @@ const CONNECTOR_TYPE_LABELS: Record<ConnectorType, string> = {
   payment: 'Payments',
   e_signature: 'E-signature',
   document_storage: 'Document storage',
+  customer_data_delivery: 'Customer data delivery',
   custom: 'Custom',
 };
 

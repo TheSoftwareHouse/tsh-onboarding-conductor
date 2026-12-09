@@ -124,6 +124,10 @@ makes every failed one visible to the operator. Whether the local record is kept
   stored the data, a retry, or a `2xx` followed by a failed commit can deliver the same data
   twice. The `Idempotency-Key` header names the onboarding and step, and the guide tells the
   client to deduplicate on it.
+- A delivery connector followed, in the same step, by a connector that parks is sent but not
+  recorded: the park applies no transition, so no `customer_data_deliveries` row is written.
+  `send-customer-data` has one slot and is unaffected; a `connector-call` step that mixes both
+  should put delivery in its own step.
 - A client's slow endpoint holds the submit transaction for up to the connector timeout (and
   retries within the 20-second budget), as for every connector.
 - Outbound requests are not signed. Story 4.11 signs outbound notifications, and this adapter

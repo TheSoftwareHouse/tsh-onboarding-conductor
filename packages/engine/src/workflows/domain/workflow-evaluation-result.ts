@@ -1,5 +1,6 @@
 import type { NormalizedWorkflowTransition } from '@tsh/ddl-schema';
 import type { ConnectorPendingExecution } from '../../connectors/ports/connector-execution-result';
+import type { CustomerDataDelivery } from '../../connectors/ports/customer-data-delivery';
 import type { WorkflowNextState } from './workflow';
 
 export type WorkflowEvaluationStatus =
@@ -32,7 +33,7 @@ export class WorkflowEvaluationResult {
   readonly acceptedData?: Readonly<Record<string, unknown>>;
   readonly appliedStep?: string;
   readonly nextState?: WorkflowNextState;
-
+  readonly #customerDataDeliveries: readonly CustomerDataDelivery[];
   readonly #status: WorkflowEvaluationStatus;
   readonly #errors: WorkflowEvaluationFieldErrors;
   readonly #reason?: WorkflowEvaluationInvalidReason;
@@ -50,7 +51,9 @@ export class WorkflowEvaluationResult {
     errors: WorkflowEvaluationFieldErrors = {},
     reason?: WorkflowEvaluationInvalidReason,
     rejectionReason?: WorkflowEvaluationRejectionReason,
+    customerDataDeliveries: readonly CustomerDataDelivery[] = [],
   ) {
+    this.#customerDataDeliveries = customerDataDeliveries;
     this.acceptedData = acceptedData;
     this.appliedStep = appliedStep;
     this.nextState = nextState;
@@ -67,6 +70,7 @@ export class WorkflowEvaluationResult {
     appliedStep: string,
     nextState: WorkflowNextState,
     takenTransition?: NormalizedWorkflowTransition,
+    customerDataDeliveries: readonly CustomerDataDelivery[] = [],
   ): WorkflowEvaluationResult {
     return new WorkflowEvaluationResult(
       'accepted',
@@ -75,6 +79,10 @@ export class WorkflowEvaluationResult {
       nextState,
       takenTransition,
       undefined,
+      undefined,
+      undefined,
+      undefined,
+      customerDataDeliveries,
     );
   }
 
@@ -159,6 +167,7 @@ export class WorkflowEvaluationResult {
     nextState: WorkflowNextState,
     rejectionReason: WorkflowEvaluationRejectionReason,
     takenTransition?: NormalizedWorkflowTransition,
+    customerDataDeliveries: readonly CustomerDataDelivery[] = [],
   ): WorkflowEvaluationResult {
     return new WorkflowEvaluationResult(
       'rejected',
@@ -170,6 +179,7 @@ export class WorkflowEvaluationResult {
       undefined,
       undefined,
       rejectionReason,
+      customerDataDeliveries,
     );
   }
 
@@ -223,6 +233,10 @@ export class WorkflowEvaluationResult {
 
   getPendingConnector(): ConnectorPendingExecution | undefined {
     return this.#pendingConnector;
+  }
+
+  getCustomerDataDeliveries(): readonly CustomerDataDelivery[] {
+    return this.#customerDataDeliveries;
   }
 
   getErrors(): WorkflowEvaluationFieldErrors {

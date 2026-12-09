@@ -16,6 +16,7 @@ import { notifyStepTypeDefinition } from './types/notify.step-type';
 import { otpVerifyStepTypeDefinition } from './types/otp-verify.step-type';
 import { questionnaireStepTypeDefinition } from './types/questionnaire.step-type';
 import { riskScoreStepTypeDefinition } from './types/risk-score.step-type';
+import { sendCustomerDataStepTypeDefinition } from './types/send-customer-data.step-type';
 import { selfieCaptureStepTypeDefinition } from './types/selfie-capture.step-type';
 import { terminalStepTypeDefinition } from './types/terminal.step-type';
 import { waitForExternalStepTypeDefinition } from './types/wait-for-external.step-type';
@@ -38,6 +39,7 @@ export const STEP_TYPE = {
   manualReview: manualReviewStepTypeDefinition.type,
   httpCall: httpCallStepTypeDefinition.type,
   notify: notifyStepTypeDefinition.type,
+  sendCustomerData: sendCustomerDataStepTypeDefinition.type,
   createCustomer: createCustomerStepTypeDefinition.type,
   connectorCall: connectorCallStepTypeDefinition.type,
   waitForExternal: waitForExternalStepTypeDefinition.type,

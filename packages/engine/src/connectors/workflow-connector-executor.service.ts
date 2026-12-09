@@ -7,7 +7,8 @@ import {
   type OnModuleDestroy,
 } from '@nestjs/common';
 import { setTimeout as delay } from 'node:timers/promises';
-import type {
+import {
+  CUSTOMER_DATA_DELIVERY_CONNECTOR_TYPE,
   NormalizedWorkflowConnectorDeclaration,
   NormalizedWorkflowConnectorFallback,
 } from '@tsh/ddl-schema';
@@ -16,6 +17,7 @@ import { AuditService } from '../audit/audit.service';
 import {
   stampAuditEvent,
   type ConnectorFailureAuditAction,
+  type CustomerDataDeliveryFailedAuditMetadata,
   type ConnectorFailureAuditMetadata,
   type ConnectorOutcomeAuditAction,
   type ConnectorOutcomeAuditMetadata,
@@ -46,7 +48,9 @@ import {
   type ConnectorErrorHandlerCollection,
   type ConnectorFailure,
 } from './ports/connector-error-handler.port';
+import { CustomerDataDeliveryFailedException } from './errors/customer-data-delivery-failed.exception';
 import { ConnectorExecutionResult } from './ports/connector-execution-result';
+import type { CustomerDataDelivery } from './ports/customer-data-delivery';
 import type {
   ConnectorAdapterSummary,
   ConnectorExecutionPort,
@@ -260,6 +264,7 @@ export class WorkflowConnectorExecutorService implements ConnectorExecutionPort,
   ): Promise<ConnectorExecutionResult> {
     const orderedDeclarations = [...declarations].sort((left, right) => left.order - right.order);
     let lastAcceptedResult: ConnectorExecutionResult | null = null;
+    const customerDataDeliveries: CustomerDataDelivery[] = [];
 
     for (const declaration of orderedDeclarations) {
       if (declaration.order < resolvedConnectorOrder) {
@@ -287,15 +292,30 @@ export class WorkflowConnectorExecutorService implements ConnectorExecutionPort,
       };
       const result = await this.attemptDeclaration(slot, 0, FIRST_CONNECTOR_ATTEMPT);
 
+      if (result.isRejected() && result.reason !== undefined && customerDataDeliveries.length > 0) {
+        // Earlier slots already delivered; the rejection must still report them so they are recorded.
+        return ConnectorExecutionResult.rejected(
+          result.reason,
+          result.metadata,
+          customerDataDeliveries,
+        );
+      }
+
       if (!result.isAccepted()) {
         return result;
       }
 
+      customerDataDeliveries.push(...(result.customerDataDeliveries ?? []));
       lastAcceptedResult = result;
     }
 
     if (!lastAcceptedResult) {
       return ConnectorExecutionResult.accepted();
+    }
+
+    // The outcome of the step carries every delivery its slots made, not only the last slot's.
+    if (customerDataDeliveries.length > 0) {
+      return ConnectorExecutionResult.accepted(lastAcceptedResult.metadata, customerDataDeliveries);
     }
 
     return lastAcceptedResult;
@@ -337,6 +357,17 @@ export class WorkflowConnectorExecutorService implements ConnectorExecutionPort,
       }
 
       if (declaration.async !== true || !executionResult.isAccepted()) {
+        if (
+          executionResult.isAccepted() &&
+          adapter.type === CUSTOMER_DATA_DELIVERY_CONNECTOR_TYPE
+        ) {
+          // The adapter actually used, which a fallback or a mock substitution may make differ
+          // from the declared id.
+          return ConnectorExecutionResult.accepted(executionResult.metadata, [
+            { connectorName: declaration.name, connectorId: adapter.id, deliveredAt: new Date() },
+          ]);
+        }
+
         return executionResult;
       }
 
@@ -483,6 +514,10 @@ export class WorkflowConnectorExecutorService implements ConnectorExecutionPort,
 
     if (action === ConnectorFailureAction.CONTINUE) {
       return ConnectorExecutionResult.accepted();
+    }
+
+    if (error instanceof CustomerDataDeliveryFailedException) {
+      this.scheduleCustomerDataDeliveryFailedAudit(slot.execution, declaration, error);
     }
 
     throw error;
@@ -650,6 +685,57 @@ export class WorkflowConnectorExecutorService implements ConnectorExecutionPort,
         (auditError: unknown) => {
           this.logger.error(
             `Failed to record connector outcome audit for onboarding=${execution.onboardingId}: ` +
+              `${auditError instanceof Error ? auditError.message : String(auditError)}`,
+          );
+        },
+      );
+
+    this.pendingConnectorFailureAudits.add(write);
+    void write.finally(() => this.pendingConnectorFailureAudits.delete(write));
+  }
+
+  /**
+   * Records `customer_data.delivery_failed` for a delivery failure the chain gave up on, on the
+   * same bounded, fire-and-forget machinery as the `connector.*` rows. Value-free: the reason and
+   * the endpoint's status, never its response or URL.
+   */
+  private scheduleCustomerDataDeliveryFailedAudit(
+    execution: ConnectorExecutionContext,
+    declaration: NormalizedWorkflowConnectorFallback,
+    error: CustomerDataDeliveryFailedException,
+  ): void {
+    if (this.pendingConnectorFailureAudits.size >= MAX_PENDING_CONNECTOR_FAILURE_AUDITS) {
+      this.logger.error(
+        `Dropped customer data delivery failure audit for onboarding=${execution.onboardingId} ` +
+          `step=${execution.stepName} connectorId=${declaration.id}: ` +
+          `${MAX_PENDING_CONNECTOR_FAILURE_AUDITS} writes are already in flight`,
+      );
+
+      return;
+    }
+
+    const stamp = stampAuditEvent();
+    const metadata: CustomerDataDeliveryFailedAuditMetadata = {
+      stepName: execution.stepName,
+      connectorId: declaration.id,
+      reason: error.reason,
+    };
+
+    if (error.upstreamStatus !== undefined) {
+      metadata.status = error.upstreamStatus;
+    }
+
+    const write = this.auditService
+      .logCustomerDataDeliveryFailed(this.dataSource, {
+        resourceId: execution.onboardingId,
+        metadata,
+        stamp,
+      })
+      .then(
+        () => undefined,
+        (auditError: unknown) => {
+          this.logger.error(
+            `Failed to record customer data delivery failure audit for onboarding=${execution.onboardingId}: ` +
               `${auditError instanceof Error ? auditError.message : String(auditError)}`,
           );
         },
