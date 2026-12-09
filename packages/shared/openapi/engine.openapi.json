@@ -6141,76 +6141,6 @@
         ]
       }
     },
-    "/v1/onboardings/{id}/agreements/{agreementId}/accept": {
-      "post": {
-        "description": "Records that the end customer accepted one published version the onboarding already holds, typically the `latestAgreementId` of a family `GET /v1/onboardings/{id}/agreements` reports as `outdated` or `not_accepted`. Idempotent: a repeat reports the original `acceptedAt`, and `200` says nothing is created beyond the recorded acceptance. Not gated on the lifecycle status, so an approved customer can still accept new terms. Only a version the onboarding is already linked to can be accepted, which is what keeps this open route from being a way to attach arbitrary versions to an onboarding.",
-        "operationId": "acceptOnboardingAgreement",
-        "parameters": [
-          {
-            "name": "id",
-            "required": true,
-            "in": "path",
-            "description": "The onboarding id.",
-            "schema": {
-              "format": "uuid",
-              "type": "string"
-            }
-          },
-          {
-            "name": "agreementId",
-            "required": true,
-            "in": "path",
-            "description": "The published version to accept.",
-            "schema": {
-              "format": "uuid",
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "The acceptance, with when it was first recorded.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/AcceptAgreementResponseDto"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "`ONBOARDING_NOT_FOUND`: No onboarding has this id.\n\n`AGREEMENT_NOT_FOUND`: No published version has this id, or the onboarding does not hold it: the pair must already be linked by a start, a submit, a publish or an operator's link.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "allOf": [
-                    {
-                      "$ref": "#/components/schemas/ApiError"
-                    },
-                    {
-                      "type": "object",
-                      "properties": {
-                        "code": {
-                          "type": "string",
-                          "enum": [
-                            "ONBOARDING_NOT_FOUND",
-                            "AGREEMENT_NOT_FOUND"
-                          ]
-                        }
-                      }
-                    }
-                  ]
-                }
-              }
-            }
-          }
-        },
-        "summary": "Accept an agreement version",
-        "tags": [
-          "Onboarding flow"
-        ]
-      }
-    },
     "/v1/onboardings/export": {
       "get": {
         "description": "Every onboarding matching the filters, not one page, streamed as RFC 4180 CSV with a UTF-8 BOM. Columns are the summary fields, then one `<Name> score` per score, then one per field as the matching workflows declare them, then `Other data` for any collected key no declared column covers. Headers are labels derived from the keys (`firstName` becomes `First name`). Rows follow the list order. Collected data is decrypted, so the export is audited as `onboardings.exported`. A failure before the first byte answers a 500; one after it aborts the connection instead of ending the file early. Both are audited as `api.request_failed`.",
@@ -6698,165 +6628,6 @@
           }
         ],
         "summary": "List an onboarding's agreements",
-        "tags": [
-          "Admin: onboardings"
-        ]
-      },
-      "post": {
-        "description": "Links one published version to the onboarding as pending, out of band of any step the customer is walking, and notifies the workflow's notify webhook with `onboarding.agreement_pending`. Idempotent: a pair already linked reports `created: false` and sends nothing, which is why the response is `200` rather than `201`.",
-        "operationId": "linkOnboardingAgreement",
-        "parameters": [
-          {
-            "name": "id",
-            "required": true,
-            "in": "path",
-            "description": "The onboarding id.",
-            "schema": {
-              "format": "uuid",
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/LinkAgreementRequestDto"
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "The link, and whether this call created it.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/LinkAgreementResponseDto"
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "The body or query violates its declared shape; `message` names each violated rule.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/NestHttpError"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "`ADMIN_SESSION_REQUIRED`: There is no valid admin session; sign in again.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "allOf": [
-                    {
-                      "$ref": "#/components/schemas/ApiError"
-                    },
-                    {
-                      "type": "object",
-                      "properties": {
-                        "code": {
-                          "type": "string",
-                          "enum": [
-                            "ADMIN_SESSION_REQUIRED"
-                          ]
-                        }
-                      }
-                    }
-                  ]
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "`ADMIN_ORIGIN_REFUSED`: A write sent from a page on another origin. The session cookie travels with any same-site request, so the origin is what tells the panel's own write from a forged one.\n\n`ADMIN_PERMISSION_MISSING`: The session is valid but neither the platform role nor the active organization grants the permission this route needs; signing in again cannot fix this.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "allOf": [
-                    {
-                      "$ref": "#/components/schemas/ApiError"
-                    },
-                    {
-                      "type": "object",
-                      "properties": {
-                        "code": {
-                          "type": "string",
-                          "enum": [
-                            "ADMIN_ORIGIN_REFUSED",
-                            "ADMIN_PERMISSION_MISSING"
-                          ]
-                        }
-                      }
-                    }
-                  ]
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "`ONBOARDING_NOT_FOUND`: No onboarding has this id.\n\n`AGREEMENT_NOT_FOUND`: No published agreement version has this id.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "allOf": [
-                    {
-                      "$ref": "#/components/schemas/ApiError"
-                    },
-                    {
-                      "type": "object",
-                      "properties": {
-                        "code": {
-                          "type": "string",
-                          "enum": [
-                            "ONBOARDING_NOT_FOUND",
-                            "AGREEMENT_NOT_FOUND"
-                          ]
-                        }
-                      }
-                    }
-                  ]
-                }
-              }
-            }
-          },
-          "503": {
-            "description": "`AUTH_UNAVAILABLE`: The auth store could not be reached, so the session was never judged. Retry.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "allOf": [
-                    {
-                      "$ref": "#/components/schemas/ApiError"
-                    },
-                    {
-                      "type": "object",
-                      "properties": {
-                        "code": {
-                          "type": "string",
-                          "enum": [
-                            "AUTH_UNAVAILABLE"
-                          ]
-                        }
-                      }
-                    }
-                  ]
-                }
-              }
-            }
-          }
-        },
-        "security": [
-          {
-            "adminSession": []
-          }
-        ],
-        "summary": "Link a published agreement version to an onboarding",
         "tags": [
           "Admin: onboardings"
         ]
@@ -8952,7 +8723,7 @@
           "id": {
             "type": "string",
             "format": "uuid",
-            "description": "The version's own id: what a link, and the accept route, name."
+            "description": "The version's own id, as an onboarding's agreement link names it."
           },
           "key": {
             "type": "string",
@@ -9062,7 +8833,7 @@
           "id": {
             "type": "string",
             "format": "uuid",
-            "description": "The version's own id: what a link, and the accept route, name."
+            "description": "The version's own id, as an onboarding's agreement link names it."
           },
           "key": {
             "type": "string",
@@ -10868,45 +10639,6 @@
           "step"
         ]
       },
-      "AcceptAgreementResponseDto": {
-        "type": "object",
-        "properties": {
-          "onboardingId": {
-            "type": "string",
-            "format": "uuid"
-          },
-          "agreementId": {
-            "type": "string",
-            "format": "uuid",
-            "description": "The published version accepted."
-          },
-          "key": {
-            "type": "string",
-            "description": "The family of the accepted version.",
-            "example": "eu-b2c-terms"
-          },
-          "version": {
-            "type": "integer",
-            "minimum": 1,
-            "description": "The accepted version."
-          },
-          "acceptedAt": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "format": "date-time",
-            "description": "When the version was first accepted; a repeated acceptance reports the original time."
-          }
-        },
-        "required": [
-          "onboardingId",
-          "agreementId",
-          "key",
-          "version",
-          "acceptedAt"
-        ]
-      },
       "OnboardingAgreementStatus": {
         "type": "string",
         "enum": [
@@ -11201,7 +10933,7 @@
           "latestAgreementId": {
             "type": "string",
             "format": "uuid",
-            "description": "The id of the highest published version of the family: what the accept route takes."
+            "description": "The id of the highest published version of the family."
           },
           "latestVersion": {
             "type": "integer",
@@ -11261,54 +10993,6 @@
         "required": [
           "onboardingId",
           "items"
-        ]
-      },
-      "LinkAgreementRequestDto": {
-        "type": "object",
-        "properties": {
-          "agreementId": {
-            "type": "string",
-            "format": "uuid",
-            "description": "The published version to link, by id and never by family key: which version an onboarding owes is a decision, and a key would silently resolve to whatever was latest when the call landed."
-          }
-        },
-        "required": [
-          "agreementId"
-        ]
-      },
-      "LinkAgreementResponseDto": {
-        "type": "object",
-        "properties": {
-          "onboardingId": {
-            "type": "string",
-            "format": "uuid"
-          },
-          "agreementId": {
-            "type": "string",
-            "format": "uuid",
-            "description": "The published version now linked."
-          },
-          "key": {
-            "type": "string",
-            "description": "The family of the linked version.",
-            "example": "eu-b2c-terms"
-          },
-          "version": {
-            "type": "integer",
-            "minimum": 1,
-            "description": "The linked version."
-          },
-          "created": {
-            "type": "boolean",
-            "description": "Whether this call created the link. False when the pair was already linked, in which case nothing was written and no notification was sent."
-          }
-        },
-        "required": [
-          "onboardingId",
-          "agreementId",
-          "key",
-          "version",
-          "created"
         ]
       },
       "PendingConnectorReconcileOutcome": {

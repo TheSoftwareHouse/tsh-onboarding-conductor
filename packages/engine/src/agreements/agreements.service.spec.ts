@@ -9,7 +9,6 @@ import { AgreementsService } from './agreements.service';
 import { AgreementEntity } from './entity/agreement.entity';
 import { AgreementVersionEntity } from './entity/agreement-version.entity';
 import { AgreementFamilyNotFoundException } from './errors/agreement-family-not-found.exception';
-import { AgreementNotFoundException } from './errors/agreement-not-found.exception';
 import { AgreementTypeMismatchException } from './errors/agreement-type-mismatch.exception';
 import { AgreementVersionConflictException } from './errors/agreement-version-conflict.exception';
 import { AgreementVersionMismatchException } from './errors/agreement-version-mismatch.exception';
@@ -369,27 +368,6 @@ describe('AgreementsService', () => {
     });
   });
 
-  describe('getById', () => {
-    it('returns the published version behind the id', async () => {
-      const context = createSut();
-      const agreement = createAgreement(3);
-      context.agreementsRepository.findById.mockResolvedValue(agreement);
-
-      await expect(
-        context.sut.getById(context.manager, agreement.agreementVersionId),
-      ).resolves.toBe(agreement);
-    });
-
-    it('refuses an id that matches no published version', async () => {
-      const context = createSut();
-      context.agreementsRepository.findById.mockResolvedValue(undefined);
-
-      await expect(context.sut.getById(context.manager, 'missing')).rejects.toThrow(
-        AgreementNotFoundException,
-      );
-    });
-  });
-
   describe('findLatestForKeys', () => {
     it('resolves every family named in one read', async () => {
       const context = createSut();
@@ -434,7 +412,12 @@ describe('AgreementsService', () => {
       ]);
 
       await expect(
-        context.sut.linkPending(context.manager, createAgreement(1), ONBOARDING_A, 'manual'),
+        context.sut.linkPending(
+          context.manager,
+          createAgreement(1),
+          ONBOARDING_A,
+          'onboarding_start',
+        ),
       ).resolves.toBe(false);
 
       expect(context.auditService.logAgreement).not.toHaveBeenCalled();

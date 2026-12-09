@@ -753,14 +753,14 @@ export type ApiFailureAuditInput = {
 export const AGREEMENT_AUDIT_RESOURCE_TYPE = 'agreement';
 
 /**
- * What caused a link to exist: the onboarding's own workflow declaring the family at start, or an
- * operator linking it by hand. Rows written by an earlier build may carry `version_published`, the
- * publish fan-out that no longer exists.
+ * What caused a link to exist: the onboarding's own workflow declaring the family at start. Rows
+ * written by an earlier build may carry `version_published` (the removed publish fan-out) or
+ * `manual` (the removed operator link).
  */
-export type AgreementLinkOrigin = 'onboarding_start' | 'manual';
+export type AgreementLinkOrigin = 'onboarding_start';
 
-/** What caused a link to flip: the declaring step's acceptance field, or the accept endpoint. */
-export type AgreementAcceptOrigin = 'step_submit' | 'manual';
+/** What caused a link to flip: the declaring step's acceptance field. */
+export type AgreementAcceptOrigin = 'step_submit';
 
 export type AgreementVersionPublishedAuditMetadata = {
   key: string;

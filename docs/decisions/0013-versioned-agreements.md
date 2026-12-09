@@ -4,7 +4,7 @@
 - **Date:** 2026-09-09
 - **Tags:** agreements, workflows, persistence, webhooks
 - **Supersedes:** —
-- **Superseded by:** [0064](0064-agreement-publish-triggers-nothing.md), its publish fan-out only (choices 3, 4 and 9 as they apply to a publish)
+- **Superseded by:** [0064](0064-agreement-publish-triggers-nothing.md), its publish fan-out and its out-of-flow link, accept route and `onboarding.agreement_pending` event (choices 3, 4 and 9)
 
 ## Decision
 

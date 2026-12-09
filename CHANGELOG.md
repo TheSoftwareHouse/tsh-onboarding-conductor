@@ -17,6 +17,7 @@ One product version covers the whole monorepo. Every pull request adds its line 
   `expectedVersion` and `currentVersion`. The Agreements pages publish through a dialog (`agreement:write`):
   **New agreement** and **Publish version N**
   ([ADR 0064](docs/decisions/0064-agreement-publish-triggers-nothing.md)).
+- Documentation — A guide, "Collecting new consents", shows how to get an existing customer's acceptance of a new agreement version with a consent-only workflow (`requires-existing`, one acceptance step). An e2e spec checks that the customer's agreements list then holds both versions, that a start without `customerId` is refused, that declining is refused, that completion sends the usual `onboarding.state_changed` webhook, and that without `oneOf: [true]` a declined acceptance still completes and records nothing.
 - Admin panel — A customer opens from the **Customers** list to a details page (`/customers/:customerId`) with its external ID, creation date, every onboarding run (workflow, version, outcome; each links to the onboarding), every agreement version it accepted with its date, the document expiry ("Not known" until it is stored) and the data collected about it. Opening the collected data is written to the audit log.
 - Admin API — `GET /v1/admin/customers/:id/onboardings`, `…/agreements` and `…/data` (`customer:read`) return a customer's onboardings, one row per accepted agreement version with its own `acceptedAt`, and the collected data per onboarding. Each `…/data` call writes one `customer.data_read` audit row before answering, naming the operator, the customer and the onboarding ids and no field value, and fails without returning data when that row cannot be written. Another organization's customer is `404 CUSTOMER_NOT_FOUND`.
 - Admin panel — A **Customers** page under Monitor, for operators with `customer:read`, lists the organization's customers 20 to a page, newest first: customer ID, external ID, creation date and the status of the latest onboarding. One search box finds a customer by its ID or part of its external ID, and the search stays in the URL.
@@ -99,10 +100,16 @@ One product version covers the whole monorepo. Every pull request adds its line 
 - **Breaking:** Admin API — Publishing an agreement version touches no onboarding. It no longer links the version
   to onboardings that accepted an older one, writes no `agreement.linked` row with origin `version_published`,
   sends no `onboarding.agreement_pending` webhook, and `linkedOnboardings` is gone from the response and from
-  the `agreement.version_published` audit metadata. A consumer that relied on that webhook now links the version
-  itself with `POST /v1/onboardings/:id/agreements`, which still sends it; a consent-only workflow, planned as
-  Story 1.7 and not built yet, is the intended replacement. `GET /v1/onboardings?agreementStatus=outdated` still
-  lists who is behind ([ADR 0064](docs/decisions/0064-agreement-publish-triggers-nothing.md)).
+  the `agreement.version_published` audit metadata. A consumer that relied on that webhook now asks the customer
+  again by starting a consent-only workflow for them (guide "Collecting new consents")
+  ([ADR 0064](docs/decisions/0064-agreement-publish-triggers-nothing.md)).
+- **Breaking:** Onboarding API — An agreement is accepted only by submitting the workflow step that declares it.
+  `POST /v1/onboardings/:id/agreements` (the operator's link), `POST /v1/onboardings/:id/agreements/:agreementId/accept`
+  (the public accept), the `onboarding.agreement_pending` webhook event and the `AGREEMENT_NOT_FOUND` error are
+  removed; the admin panel used none of them. To ask a customer to accept a new version, start a consent-only
+  workflow for them. `GET /v1/onboardings?agreementStatus=outdated` stays per onboarding, so a customer's older
+  onboarding keeps reading `outdated` after they accept again in a new one
+  ([ADR 0064](docs/decisions/0064-agreement-publish-triggers-nothing.md)).
 - **Breaking:** Admin API — `GET /v1/admin/agreements` now lists agreement families (`key`, `type`,
   `currentVersion`, `versionCount`, `usedByCount`, `lastPublishedAt`; filters `search` and `type`) instead of
   every published version. Read versions from `GET /v1/admin/agreements/:key/versions`, which answers

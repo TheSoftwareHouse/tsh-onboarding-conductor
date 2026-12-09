@@ -173,42 +173,6 @@ describe('OnboardingAgreementsRepository', () => {
     });
   });
 
-  describe('findLink', () => {
-    it('reports the link the pair already holds', async () => {
-      const harness = createHarness();
-      (harness.manager.query as jest.Mock).mockResolvedValue([
-        {
-          onboardingId: 'onboarding-1',
-          agreementVersionId: 'agreement-version-2',
-          status: 'pending',
-          acceptedAt: null,
-          createdAt: new Date('2026-02-01T00:00:00.000Z'),
-        },
-      ]);
-
-      const result = await harness.sut.findLink(
-        harness.manager,
-        createAgreementVersion(),
-        'onboarding-1',
-      );
-
-      const [sql, parameters] = readQueryCall(harness.manager, 0);
-      expect(sql).toContain('FROM onboarding_agreements');
-      expect(parameters).toEqual(['onboarding-1', 'agreement-version-2']);
-      expect(result).toEqual(
-        expect.objectContaining({ agreementVersionId: 'agreement-version-2', status: 'pending' }),
-      );
-    });
-
-    it('reports a pair that was never linked as undefined rather than an empty row', async () => {
-      const harness = createHarness();
-
-      await expect(
-        harness.sut.findLink(harness.manager, createAgreementVersion(), 'onboarding-1'),
-      ).resolves.toBeUndefined();
-    });
-  });
-
   describe('findSummaries', () => {
     it('pairs the accepted version of each held family with its latest published version', async () => {
       const harness = createHarness();

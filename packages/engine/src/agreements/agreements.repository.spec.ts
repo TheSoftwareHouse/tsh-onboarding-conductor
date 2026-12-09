@@ -340,34 +340,6 @@ describe('AgreementsRepository', () => {
     });
   });
 
-  describe('findById', () => {
-    it('reads one published version by its own id, with its family loaded', async () => {
-      const harness = createHarness();
-      const version = Object.assign(new AgreementVersionEntity(), {
-        agreementVersionId: 'agreement-version-1',
-        agreementId: 'agreement-1',
-        version: 1,
-        publishedAt,
-        createdAt,
-      });
-      (harness.agreementVersionRepositoryMock.findOne as jest.Mock).mockResolvedValue(version);
-
-      await expect(harness.sut.findById(harness.manager, 'agreement-version-1')).resolves.toBe(
-        version,
-      );
-      expect(harness.agreementVersionRepositoryMock.findOne).toHaveBeenCalledWith({
-        where: { agreementVersionId: 'agreement-version-1' },
-        relations: { agreement: true },
-      });
-    });
-
-    it('returns undefined for an id matching no row', async () => {
-      const harness = createHarness();
-
-      await expect(harness.sut.findById(harness.manager, 'missing-id')).resolves.toBeUndefined();
-    });
-  });
-
   describe('findFamilyByKey', () => {
     it('returns the family row, or undefined for an unknown key', async () => {
       const harness = createHarness();

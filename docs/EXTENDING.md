@@ -330,8 +330,10 @@ published workflow; publish the agreement, then the workflow.
 
 Publishing a later version touches no onboarding: it creates no link and sends no webhook
 ([0064](decisions/0064-agreement-publish-triggers-nothing.md)). `GET /v1/onboardings?agreementStatus=outdated`
-lists who is behind it. To ask them again, link the version by hand with `POST /v1/onboardings/:id/agreements`,
-which sends `onboarding.agreement_pending`; a consent-only workflow for this is planned (Story 1.7), not built.
+lists who is behind it. To ask them again, start a consent-only workflow for the customer: a
+`"customer": { "mode": "requires-existing" }` root and one step bound to the family (the docs guide
+`collecting-new-consents` has the document). There is no route that links or accepts a version
+outside a workflow step.
 Pass `expectedVersion` on the publish to fail with `409 AGREEMENT_VERSION_MISMATCH` instead of cutting a version you did not expect. Working
 examples: `base-terms` on `accept_terms` in [`workflows/fixtures/base.workflow.json`](../workflows/fixtures/base.workflow.json),
 and `eu-b2c-terms` plus `eu-b2c-privacy-notice` on `collect_contact` in

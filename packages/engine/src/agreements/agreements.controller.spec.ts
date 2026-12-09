@@ -40,7 +40,6 @@ const createServiceStub = (): jest.Mocked<AgreementsService> =>
     listFamilies: jest.fn(),
     listVersions: jest.fn(),
     listWorkflows: jest.fn(),
-    getById: jest.fn(),
     findLatestForKeys: jest.fn(),
     linkPending: jest.fn(),
   }) as unknown as jest.Mocked<AgreementsService>;

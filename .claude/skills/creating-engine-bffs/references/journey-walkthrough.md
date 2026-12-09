@@ -134,15 +134,13 @@ curl -sS -w '\nHTTP %{http_code}\n' -X POST "$ENGINE/v1/onboardings/$ONBOARDING_
 HTTP 409
 ```
 
-## Re-consent through the public accept route
+## Asking for a new agreement version
 
 The customer accepted `base-terms` version 1 on the `accept_terms` step. An operator publishing a
 newer version changes nothing for that onboarding: the publish links no onboarding and sends no
-webhook. The customer reads `outdated` on the admin read until something asks them again. Today that
-is an operator linking the new version by hand; a consent-only workflow for an existing customer is
-planned (Story 1.7) and not built, so a BFF cannot start one yet.
+webhook, and there is no route that links or accepts a version outside a workflow step.
 
-The admin routes below need an operator session. Locally with `ADMIN_AUTH_ENABLED=false` they are
+The publish route needs an operator session. Locally with `ADMIN_AUTH_ENABLED=false` they are
 open; with it `true`, sign in at `POST /v1/auth/sign-in/email` and send the session cookie. The
 versions shown are 3 and not 2 because this run's database already held version 2 of the family;
 the engine numbers a family's versions without gaps from whatever is there.
@@ -160,58 +158,12 @@ The body may carry `expectedVersion`, the version the publish must produce, so t
 racing to publish do not both add a version; a mismatch answers `409 AGREEMENT_VERSION_MISMATCH`
 with the `currentVersion` and publishes nothing.
 
-The admin read — `200` locally, admin-only everywhere else, so not a BFF's to proxy — shows the
-onboarding behind the new version, `outdated`, with nothing linked to it:
-
-```bash
-curl -sS -w '\nHTTP %{http_code}\n' "$ENGINE/v1/onboardings/$ONBOARDING_ID/agreements"
-```
-
-```jsonc
-{"onboardingId":"01a25001-8c8f-77c8-98b7-537efe5e1496","items":[{"key":"base-terms","type":"terms_and_conditions","latestAgreementId":"01a25001-c838-732f-8576-e7524b4782da","latestVersion":3,"acceptedVersion":1,"acceptedAt":"2026-12-07T10:17:03.722Z","status":"outdated"}]}
-HTTP 200
-```
-
-The id to link is `latestAgreementId`. Here it is read off the admin route:
-
-```bash
-AGREEMENT_ID=$(curl -sS "$ENGINE/v1/onboardings/$ONBOARDING_ID/agreements" | python3 -c 'import sys,json;print(json.load(sys.stdin)["items"][0]["latestAgreementId"])')
-```
-
-An operator links that version to the onboarding. This call is the only thing that sends
-`onboarding.agreement_pending`, whose `agreement.id` is what a BFF then accepts:
-
-```bash
-curl -sS -w '\nHTTP %{http_code}\n' -X POST "$ENGINE/v1/onboardings/$ONBOARDING_ID/agreements" -H 'Content-Type: application/json' -d "{\"agreementId\":\"$AGREEMENT_ID\"}"
-```
-
-```jsonc
-{"onboardingId":"01a25001-8c8f-77c8-98b7-537efe5e1496","agreementId":"01a25001-c838-732f-8576-e7524b4782da","key":"base-terms","version":3,"created":true}
-HTTP 200
-```
-
-Then the one public agreement route records the customer's answer:
-
-```bash
-curl -sS -w '\nHTTP %{http_code}\n' -X POST "$ENGINE/v1/onboardings/$ONBOARDING_ID/agreements/$AGREEMENT_ID/accept" -H 'Content-Type: application/json' -d '{}'
-```
-
-```jsonc
-{"onboardingId":"01a25001-8c8f-77c8-98b7-537efe5e1496","agreementId":"01a25001-c838-732f-8576-e7524b4782da","key":"base-terms","version":3,"acceptedAt":"2026-12-07T10:17:04.009Z"}
-HTTP 200
-```
-
-Repeating it answers the same body with the original `acceptedAt`, and the onboarding being
-`approved` did not stop it. An id the onboarding does not hold is refused:
-
-```bash
-curl -sS -w '\nHTTP %{http_code}\n' -X POST "$ENGINE/v1/onboardings/$ONBOARDING_ID/agreements/00000000-0000-7000-8000-000000000000/accept" -H 'Content-Type: application/json' -d '{}'
-```
-
-```jsonc
-{"code":"AGREEMENT_NOT_FOUND","message":"AGREEMENT_NOT_FOUND"}
-HTTP 404
-```
+To ask the customer, the BFF starts a consent-only workflow for them: a workflow whose root is
+`"customer": { "mode": "requires-existing" }` and whose one step collects the acceptance. The start
+body carries the customer's `customerId`; a start without it answers `400 CUSTOMER_ID_REQUIRED`.
+From there it is the same start, `/state` and submit loop as above, and the completion arrives as
+an ordinary `onboarding.state_changed`. The docs guide `collecting-new-consents` has the workflow and
+the bodies from a real run.
 
 ## The document upload, on the `file-upload` fixture
 

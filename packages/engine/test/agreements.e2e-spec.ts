@@ -19,6 +19,10 @@ const DECLARING_WORKFLOW_ID = 'agreement-versioning';
 const UNPUBLISHED_WORKFLOW_ID = 'agreement-versioning-unpublished';
 /** Declares no agreements at all, which is how an onboarding with no links is produced. */
 const PLAIN_WORKFLOW_ID = 'agreement-versioning-plain';
+/** Declares the terms and notice families on one step, which is how an onboarding holds two. */
+const ORDERING_WORKFLOW_ID = 'agreement-versioning-ordering';
+/** Declares the filter family alone, so its onboardings leave the arc's family untouched. */
+const FILTER_WORKFLOW_ID = 'agreement-versioning-filter';
 
 /**
  * Every family this suite publishes carries a per-run suffix.
@@ -37,9 +41,7 @@ const NOTICE_KEY = `e2e-notice-${RUN_SUFFIX}`;
 const UNPUBLISHED_KEY = `e2e-unpublished-${RUN_SUFFIX}`;
 /** Its own family, so the three filter values can be produced without disturbing the arc above. */
 const FILTER_KEY = `e2e-filter-${RUN_SUFFIX}`;
-/** Published but deliberately never linked to anything, which is what accept must refuse. */
-const UNLINKED_KEY = `e2e-unlinked-${RUN_SUFFIX}`;
-const PUBLISHED_KEYS = [TERMS_KEY, NOTICE_KEY, FILTER_KEY, UNLINKED_KEY];
+const PUBLISHED_KEYS = [TERMS_KEY, NOTICE_KEY, FILTER_KEY];
 
 const originalClientWebhookBaseUrl = process.env.CLIENT_WEBHOOK_BASE_URL;
 const originalWorkflowsUsersDir = process.env.WORKFLOWS_USERS_DIR;
@@ -84,6 +86,19 @@ const declaringWorkflow = (agreementKey: string) => ({
     { name: 'approved', type: 'custom', config: { status: 'approved', data: {}, transitions: [] } },
   ],
 });
+
+/** Same shape, declaring two families on the acceptance step. */
+const orderingWorkflow = () => ({
+  ...declaringWorkflow(TERMS_KEY),
+  id: ORDERING_WORKFLOW_ID,
+  agreements: [
+    { key: TERMS_KEY, step: 'accept_terms', acceptedWhen: 'acceptedTerms' },
+    { key: NOTICE_KEY, step: 'accept_terms', acceptedWhen: 'acceptedTerms' },
+  ],
+});
+
+/** Same shape, on the filter family. */
+const filterWorkflow = () => ({ ...declaringWorkflow(FILTER_KEY), id: FILTER_WORKFLOW_ID });
 
 /** Same shape, naming a family nothing ever publishes, so its every start is a 503. */
 const unpublishedWorkflow = () => ({
@@ -198,6 +213,8 @@ describe('Agreements (e2e)', () => {
     workflowsDir = mkdtempSync(path.join(tmpdir(), 'engine-agreement-workflows-'));
     for (const definition of [
       declaringWorkflow(TERMS_KEY),
+      orderingWorkflow(),
+      filterWorkflow(),
       unpublishedWorkflow(),
       plainWorkflow(),
     ]) {
@@ -259,7 +276,13 @@ describe('Agreements (e2e)', () => {
       // Startup published these throwaway workflows into the shared workflows table; leaving them
       // there would let a stale definition outlive the temporary directory.
       await dataSource.query('DELETE FROM workflows WHERE key = ANY($1::text[])', [
-        [DECLARING_WORKFLOW_ID, UNPUBLISHED_WORKFLOW_ID, PLAIN_WORKFLOW_ID],
+        [
+          DECLARING_WORKFLOW_ID,
+          ORDERING_WORKFLOW_ID,
+          FILTER_WORKFLOW_ID,
+          UNPUBLISHED_WORKFLOW_ID,
+          PLAIN_WORKFLOW_ID,
+        ],
       ]);
 
       await app.close();
@@ -469,46 +492,24 @@ describe('Agreements (e2e)', () => {
       expect(await listAdminIds('outdated', DECLARING_WORKFLOW_ID)).toContain(onboardingId);
     });
 
-    it('enqueues no agreement notification when a version is published', async () => {
-      const agreementRows = (await readOutboxRows(onboardingId)).filter(
-        (row) => row.event_type === WebhookEventType.ONBOARDING_AGREEMENT_PENDING,
+    it('enqueues nothing but state changes when a version is published', async () => {
+      const otherRows = (await readOutboxRows(onboardingId)).filter(
+        (row) => row.event_type !== WebhookEventType.ONBOARDING_STATE_CHANGED,
       );
 
-      expect(agreementRows).toEqual([]);
+      expect(otherRows).toEqual([]);
     });
 
-    it('returns the family to current when the new version is accepted on an approved onboarding', async () => {
-      expect((await readAdminSummary(onboardingId)).status).toBe('approved');
-
-      // The publish linked nothing, so the operator links the new version before it can be accepted.
+    it('offers no way to accept the new version outside a workflow step', async () => {
       await http()
         .post(`/v1/onboardings/${onboardingId}/agreements`)
         .send({ agreementId: secondVersion.id })
-        .expect(200);
-
-      const response = await http()
+        .expect(404);
+      await http()
         .post(`/v1/onboardings/${onboardingId}/agreements/${secondVersion.id}/accept`)
-        .expect(200);
+        .expect(404);
 
-      expect(response.body).toEqual({
-        onboardingId,
-        agreementId: secondVersion.id,
-        key: TERMS_KEY,
-        version: 2,
-        acceptedAt: expect.any(String),
-      });
-      expect(new Date(response.body.acceptedAt).toISOString()).toBe(response.body.acceptedAt);
-
-      expect(await listAgreements(onboardingId)).toEqual([
-        expect.objectContaining({ latestVersion: 2, acceptedVersion: 2, status: 'current' }),
-      ]);
-      expect((await readAdminSummary(onboardingId)).agreementStatus).toBe('current');
-
-      // A replayed acceptance keeps the first timestamp rather than moving it forward.
-      const replayed = await http()
-        .post(`/v1/onboardings/${onboardingId}/agreements/${secondVersion.id}/accept`)
-        .expect(200);
-      expect(replayed.body.acceptedAt).toBe(response.body.acceptedAt);
+      expect((await readAdminSummary(onboardingId)).agreementStatus).toBe('outdated');
     });
   });
 
@@ -522,13 +523,8 @@ describe('Agreements (e2e)', () => {
     });
 
     it('orders the families it holds by key', async () => {
-      const notice = await publish(NOTICE_KEY, PRIVACY_TYPE);
-      const onboardingId = await startOnboarding(DECLARING_WORKFLOW_ID);
-
-      await http()
-        .post(`/v1/onboardings/${onboardingId}/agreements`)
-        .send({ agreementId: notice.id })
-        .expect(200);
+      await publish(NOTICE_KEY, PRIVACY_TYPE);
+      const onboardingId = await startOnboarding(ORDERING_WORKFLOW_ID);
 
       expect((await listAgreements(onboardingId)).map((item) => item.key)).toEqual([
         NOTICE_KEY,
@@ -545,142 +541,39 @@ describe('Agreements (e2e)', () => {
     });
   });
 
-  describe('linking a version to one onboarding', () => {
-    it('creates the link once and notifies once, however many times it is called', async () => {
-      const onboardingId = await startOnboarding(PLAIN_WORKFLOW_ID);
-      const notice = (await http().get(`/v1/admin/agreements/${NOTICE_KEY}/versions`).expect(200))
-        .body.items[0] as { id: string; version: number };
-
-      const created = await http()
-        .post(`/v1/onboardings/${onboardingId}/agreements`)
-        .send({ agreementId: notice.id })
-        .expect(200);
-
-      expect(created.body).toEqual({
-        onboardingId,
-        agreementId: notice.id,
-        key: NOTICE_KEY,
-        version: notice.version,
-        created: true,
-      });
-
-      const agreementRowsAfterCreate = (await readOutboxRows(onboardingId)).filter(
-        (row) => row.event_type === WebhookEventType.ONBOARDING_AGREEMENT_PENDING,
-      );
-      expect(agreementRowsAfterCreate).toHaveLength(1);
-      expect(agreementRowsAfterCreate[0].payload).toEqual(
-        expect.objectContaining({
-          agreement: expect.objectContaining({
-            key: NOTICE_KEY,
-            previousAcceptedVersion: null,
-          }),
-        }),
-      );
-
-      const repeated = await http()
-        .post(`/v1/onboardings/${onboardingId}/agreements`)
-        .send({ agreementId: notice.id })
-        .expect(200);
-
-      expect(repeated.body).toEqual({ ...created.body, created: false });
-      expect(await readLinks(onboardingId)).toHaveLength(1);
-      expect(
-        (await readOutboxRows(onboardingId)).filter(
-          (row) => row.event_type === WebhookEventType.ONBOARDING_AGREEMENT_PENDING,
-        ),
-      ).toHaveLength(1);
-    });
-
-    it('rejects an agreement id that is not a uuid', async () => {
-      const onboardingId = await startOnboarding(PLAIN_WORKFLOW_ID);
-
-      await http()
-        .post(`/v1/onboardings/${onboardingId}/agreements`)
-        .send({ agreementId: 'not-a-uuid' })
-        .expect(400);
-    });
-
-    it('answers 404 for an agreement id that matches no published version', async () => {
-      const onboardingId = await startOnboarding(PLAIN_WORKFLOW_ID);
-
-      const response = await http()
-        .post(`/v1/onboardings/${onboardingId}/agreements`)
-        .send({ agreementId: randomUUID() })
-        .expect(404);
-
-      expect(response.body).toEqual(
-        expect.objectContaining({ code: 'AGREEMENT_NOT_FOUND', message: 'AGREEMENT_NOT_FOUND' }),
-      );
-    });
-
-    it('answers 404 for an onboarding that does not exist', async () => {
-      const response = await http()
-        .post(`/v1/onboardings/${randomUUID()}/agreements`)
-        .send({ agreementId: randomUUID() })
-        .expect(404);
-
-      expect(response.body).toEqual(
-        expect.objectContaining({ code: 'ONBOARDING_NOT_FOUND', message: 'ONBOARDING_NOT_FOUND' }),
-      );
-    });
-  });
-
-  describe('accepting a version', () => {
-    it('answers 404 for a version the onboarding was never linked to', async () => {
-      const unlinked = await publish(UNLINKED_KEY, TERMS_TYPE);
-      const onboardingId = await startOnboarding(PLAIN_WORKFLOW_ID);
-
-      const response = await http()
-        .post(`/v1/onboardings/${onboardingId}/agreements/${unlinked.id}/accept`)
-        .expect(404);
-
-      expect(response.body).toEqual(
-        expect.objectContaining({ code: 'AGREEMENT_NOT_FOUND', message: 'AGREEMENT_NOT_FOUND' }),
-      );
-      expect(await readLinks(onboardingId)).toEqual([]);
-    });
-  });
-
   describe('the admin list filter', () => {
     it('returns the onboardings each of the three statuses describes, and rejects anything else', async () => {
-      const first = await publish(FILTER_KEY, TERMS_TYPE);
+      await publish(FILTER_KEY, TERMS_TYPE);
 
       // Three onboardings on one family: one that never accepted, one that accepted the version
       // that is still latest, and one that accepted a version a later publish superseded.
-      const notAcceptedId = await startOnboarding(PLAIN_WORKFLOW_ID);
-      await http()
-        .post(`/v1/onboardings/${notAcceptedId}/agreements`)
-        .send({ agreementId: first.id })
-        .expect(200);
+      const acceptTerms = async (onboardingId: string) => {
+        await submit(onboardingId, { email: 'filter@example.com' });
+        await submit(onboardingId, { acceptedTerms: true });
+      };
 
-      const outdatedId = await startOnboarding(PLAIN_WORKFLOW_ID);
-      await http()
-        .post(`/v1/onboardings/${outdatedId}/agreements`)
-        .send({ agreementId: first.id })
-        .expect(200);
-      await http().post(`/v1/onboardings/${outdatedId}/agreements/${first.id}/accept`).expect(200);
+      const notAcceptedId = await startOnboarding(FILTER_WORKFLOW_ID);
+
+      const outdatedId = await startOnboarding(FILTER_WORKFLOW_ID);
+      await acceptTerms(outdatedId);
 
       const second = await publish(FILTER_KEY, TERMS_TYPE);
       expect(second.version).toBe(2);
 
-      const currentId = await startOnboarding(PLAIN_WORKFLOW_ID);
-      await http()
-        .post(`/v1/onboardings/${currentId}/agreements`)
-        .send({ agreementId: second.id })
-        .expect(200);
-      await http().post(`/v1/onboardings/${currentId}/agreements/${second.id}/accept`).expect(200);
+      const currentId = await startOnboarding(FILTER_WORKFLOW_ID);
+      await acceptTerms(currentId);
 
-      const notAccepted = await listAdminIds('not_accepted', PLAIN_WORKFLOW_ID);
+      const notAccepted = await listAdminIds('not_accepted', FILTER_WORKFLOW_ID);
       expect(notAccepted).toContain(notAcceptedId);
       expect(notAccepted).not.toContain(outdatedId);
       expect(notAccepted).not.toContain(currentId);
 
-      const outdated = await listAdminIds('outdated', PLAIN_WORKFLOW_ID);
+      const outdated = await listAdminIds('outdated', FILTER_WORKFLOW_ID);
       expect(outdated).toContain(outdatedId);
       expect(outdated).not.toContain(notAcceptedId);
       expect(outdated).not.toContain(currentId);
 
-      const current = await listAdminIds('current', PLAIN_WORKFLOW_ID);
+      const current = await listAdminIds('current', FILTER_WORKFLOW_ID);
       expect(current).toContain(currentId);
       expect(current).not.toContain(notAcceptedId);
       expect(current).not.toContain(outdatedId);

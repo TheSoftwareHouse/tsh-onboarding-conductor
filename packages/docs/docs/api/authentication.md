@@ -9,11 +9,11 @@ description: Which routes need a credential, how an operator's session and permi
 
 ## The onboarding flow is unauthenticated
 
-An end customer holds no operator identity, so `POST /v1/onboardings`, the state, submit, document and agreement-acceptance routes carry no credential. The onboarding id is the only handle: it is a capability, and a client that has it can drive that onboarding. Do not log it, do not put it in analytics, and let only the client that owns the onboarding see it.
+An end customer holds no operator identity, so `POST /v1/onboardings`, the state, submit and document routes carry no credential. The onboarding id is the only handle: it is a capability, and a client that has it can drive that onboarding. Do not log it, do not put it in analytics, and let only the client that owns the onboarding see it.
 
 ## Admin routes require a session
 
-Every route under `/v1/admin/` and the operator routes on onboardings (`GET /v1/onboardings`, `GET /v1/onboardings/export`, `GET /v1/onboardings/{id}`, `GET /v1/onboardings/{id}/transitions`, `GET /v1/onboardings/{id}/agreements`, `POST /v1/onboardings/{id}/agreements`, `POST /v1/onboardings/{id}/pending-connector/reconcile` and the manual review decision `POST /v1/onboardings/{id}/review/{action}`) carry the `adminSession` security requirement: a session cookie, `better-auth.session_token` (`__Secure-better-auth.session_token` over HTTPS), set by the engine's sign-in endpoints under `/v1/auth`. The cookie is `httpOnly` and `SameSite=Lax`, and a session lasts seven days.
+Every route under `/v1/admin/` and the operator routes on onboardings (`GET /v1/onboardings`, `GET /v1/onboardings/export`, `GET /v1/onboardings/{id}`, `GET /v1/onboardings/{id}/transitions`, `GET /v1/onboardings/{id}/agreements`, `POST /v1/onboardings/{id}/pending-connector/reconcile` and the manual review decision `POST /v1/onboardings/{id}/review/{action}`) carry the `adminSession` security requirement: a session cookie, `better-auth.session_token` (`__Secure-better-auth.session_token` over HTTPS), set by the engine's sign-in endpoints under `/v1/auth`. The cookie is `httpOnly` and `SameSite=Lax`, and a session lasts seven days.
 
 ```http
 Cookie: better-auth.session_token=<session cookie>
@@ -104,7 +104,7 @@ Authorization is by organization. An operator belongs to organizations as an `ad
 | `encryption:write`  | Turning encryption on or off, rotating keys, creating keys and re-encrypting                                     |
 | `audit:read`        | `GET /v1/admin/audit`                                                                                            |
 | `agreement:read`    | `GET /v1/admin/agreements` and `GET /v1/admin/agreements/:key/versions`; with `workflow:read`, `/:key/workflows` |
-| `agreement:write`   | Publishing an agreement version, and linking one to an onboarding                                                |
+| `agreement:write`   | Publishing an agreement version                                                                                  |
 | `customer:read`     | `GET /v1/admin/customers` and `GET /v1/admin/customers/{id}`                                                     |
 | `customer:write`    | `PATCH /v1/admin/customers/{id}`                                                                                 |
 

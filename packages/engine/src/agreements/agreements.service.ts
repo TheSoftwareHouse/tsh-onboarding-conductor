@@ -24,7 +24,6 @@ import {
 import { AgreementEntity } from './entity/agreement.entity';
 import { AgreementVersionEntity } from './entity/agreement-version.entity';
 import { AgreementFamilyNotFoundException } from './errors/agreement-family-not-found.exception';
-import { AgreementNotFoundException } from './errors/agreement-not-found.exception';
 import { AgreementVersionConflictException } from './errors/agreement-version-conflict.exception';
 
 /** The constraint that guards one version per family. */
@@ -171,21 +170,6 @@ export class AgreementsService implements OnApplicationBootstrap {
       limit,
       totalPages: countTotalPages(references.length, limit),
     };
-  }
-
-  /**
-   * One published version by id, or a 404 when the id matches no row. The repository reports
-   * absence; turning that into the client-facing error is this module's job, so every caller
-   * refuses an unknown id the same way.
-   */
-  async getById(manager: EntityManager, id: string): Promise<AgreementVersionEntity> {
-    const agreement = await this.agreementsRepository.findById(manager, id);
-
-    if (agreement === undefined) {
-      throw new AgreementNotFoundException();
-    }
-
-    return agreement;
   }
 
   /**

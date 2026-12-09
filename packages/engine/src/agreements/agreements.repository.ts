@@ -190,16 +190,6 @@ export class AgreementsRepository {
     return new Map(rows.map((row) => [row.key, toAgreementVersion(row, row.key, row.type)]));
   }
 
-  /** One published version by its own id, or `undefined` when the id matches no row. */
-  async findById(manager: EntityManager, id: string): Promise<AgreementVersionEntity | undefined> {
-    const version = await manager.getRepository(AgreementVersionEntity).findOne({
-      where: { agreementVersionId: id },
-      relations: { agreement: true },
-    });
-
-    return version ?? undefined;
-  }
-
   /** One family by its key, or `undefined` when the key matches no row. */
   async findFamilyByKey(manager: EntityManager, key: string): Promise<AgreementEntity | undefined> {
     const family = await manager.getRepository(AgreementEntity).findOne({ where: { key } });

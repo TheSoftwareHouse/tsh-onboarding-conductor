@@ -8,7 +8,7 @@ import type { AgreementVersionEntity } from '../entity/agreement-version.entity'
 export class AgreementResponseDto {
   @ApiProperty({
     format: 'uuid',
-    description: "The version's own id: what a link, and the accept route, name.",
+    description: "The version's own id, as an onboarding's agreement link names it.",
   })
   id!: string;
 

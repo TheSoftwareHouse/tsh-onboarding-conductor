@@ -1,39 +1,54 @@
-# 0064. Publishing an agreement version triggers nothing; `expectedVersion` guards the publish
+# 0064. Agreements are accepted only in workflow steps; publishing a version triggers nothing
 
 - **Status:** Accepted
-- **Date:** 2026-12-07
+- **Date:** 2026-12-09
 - **Tags:** agreements, api, webhooks, admin-panel
-- **Supersedes:** [0013](0013-versioned-agreements.md), its publish fan-out only
+- **Supersedes:** [0013](0013-versioned-agreements.md), its publish fan-out and its out-of-flow link,
+  accept route and `onboarding.agreement_pending` event (choices 3, 4 and 9)
 - **Superseded by:** —
 
 ## Decision
 
-`POST /v1/admin/agreements` adds the next version of a family, moves the family's current pointer
-to it and writes one `agreement.version_published` audit row. It touches no onboarding.
+An acceptance is recorded in one place only: the submit of a workflow step that declares the family.
+Asking an existing customer again is a workflow run, and publishing a version touches no onboarding.
 
-1. **No fan-out.** A publish no longer links the new version as `pending` to onboardings that accepted
-   an older one (completed ones included), writes no `agreement.linked` audit row with origin
-   `version_published`, and sends no `onboarding.agreement_pending` webhook. The response drops
-   `linkedOnboardings`.
-2. **Re-consent is the consumer's.** The consumer decides when to ask again: today through the
-   operator's manual link `POST /v1/onboardings/:id/agreements`, whose webhook stays; a consent-only
-   workflow is planned (Story 1.7, not built).
-3. **`expectedVersion`.** The body accepts an optional integer `expectedVersion` ≥ 1, the version this
-   publish must produce (`1` means only a new family). A different next version answers
+1. **No fan-out.** `POST /v1/admin/agreements` adds the next version of a family, moves the family's
+   current pointer and writes one `agreement.version_published` audit row. It no longer links the
+   new version to onboardings that accepted an older one, writes no `agreement.linked` row with
+   origin `version_published`, and sends no webhook. The response drops `linkedOnboardings`.
+2. **No consent outside a workflow.** `POST /v1/onboardings/:id/agreements` (the operator's link),
+   `POST /v1/onboardings/:id/agreements/:agreementId/accept` (the public accept) and the
+   `onboarding.agreement_pending` event are removed, with `AGREEMENT_NOT_FOUND`, which only they
+   answered.
+3. **Asking again is a consent-only workflow** (Story 1.7). The consumer starts it for the existing
+   customer: a `requires-existing` root and one step bound to the family, its acceptance field
+   limited to `true`. The acceptance lands on a new onboarding; the customer's agreements list keeps
+   every version accepted, in whichever onboarding.
+4. **`expectedVersion`.** The publish body accepts an optional integer `expectedVersion` ≥ 1, the
+   version this publish must produce (`1` means only a new family). A different next version answers
    `409 AGREEMENT_VERSION_MISMATCH` with `key`, `expectedVersion` and `currentVersion`. The check
    runs before the type comparison, and a mismatch found after the insert rolls the transaction back.
-4. **Unchanged.** Submit-time acceptance, the `outdated` status in `onboarding_agreement_statuses`,
-   and rows already stored.
+5. **Unchanged.** Start-time links, submit-time acceptance, `GET /v1/onboardings/:id/agreements`, the
+   per-onboarding status in `onboarding_agreement_statuses`, and rows already stored. The outbox
+   constraint still admits `onboarding.agreement_pending`, so rows written earlier still deliver.
 
 ## Context
 
 [0013](0013-versioned-agreements.md) made a publish link every onboarding behind the new version and
-notify each one's webhook. The story 1.7 scope session (2026-11-07, owner Rafał Kucharski) agreed
-that "publishing a new version triggers nothing by itself; the consumer decides when to run
-re-consent". Story 1.6 adds a publish dialog to the admin panel, which makes publishing a one-click
-act by a designer, so a publish that writes a link, an audit row and an outbox row per onboarding
-(completed ones included) is no longer acceptable. Two designers can also publish the same family
-at once, and the second would silently produce a version the dialog never showed.
+notify each one's webhook, and kept an operator link plus an unauthenticated accept route for the
+out-of-flow case. The story 1.7 scope session (2026-11-07, owner Rafał Kucharski) agreed that
+"publishing a new version triggers nothing by itself; the consumer decides when to run re-consent",
+and the intent brief scopes re-consent as "a consent-only workflow for an existing customer".
+Story 1.6 makes publishing a one-click act in the admin panel, so a publish that writes a link, an
+audit row and an outbox row per onboarding (completed ones included) is no longer acceptable. Two
+designers can also publish the same family at once, and the second would silently produce a version
+the dialog never showed.
+
+Story 1.7 showed that the engine already runs a consent-only workflow end to end. Next to it the
+out-of-flow path is a weaker contract: the customer's front end learns of the owed version only from
+one webhook, because the public `/state` says nothing about agreements and the per-onboarding read is
+operator-only; the accept route records consent without the step, its field rules or the designer's
+screen; and the acceptance lands on an old, finished onboarding instead of a run of its own.
 
 ## Alternatives
 
@@ -41,16 +56,23 @@ at once, and the second would silently produce a version the dialog never showed
 | ------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------- |
 | Keep the fan-out, add the panel dialog                 | Contradicts the story 1.7 agreement; one click would notify every customer's consumer, completed onboardings included  |
 | Fan out only to onboardings that are not yet completed | Still decides for the consumer when re-consent happens; the engine cannot know what the consumer wants                 |
-| Fan out behind an opt-in flag on the publish           | A second mode to document and test for a behaviour the consumer can already get from the manual link                   |
+| Keep the link and accept routes beside the workflow    | Two ways to record consent, one of them bypassing the step's rules and invisible on the public state                   |
+| Keep only the accept route                             | It also accepts versions linked at start, so a front end could skip the declaring step's own field                     |
 | No version guard                                       | A concurrent publish yields an unexpected version, and "New agreement" on a taken key reads as an unrelated type error |
 
 ## Consequences
 
-Breaking for consumers that relied on publish-time `onboarding.agreement_pending` or on
-`linkedOnboardings`: today their replacement is the manual link; a consent-only workflow is planned
-(Story 1.7). An onboarding behind
-the current version reads `outdated` but holds no link to it, so nothing pushes it to re-consent.
-The CHANGELOG states the break. `expectedVersion` is optional, so callers that omit it keep today's
-behaviour. Reversible: restoring the fan-out is a code change with no schema impact, but a consumer
-that adapted would have to adapt again. If consumers ask for a push after all, an on-demand
-"outdated customers" query or webhook is the follow-up.
+Breaking for API consumers that publish expecting `onboarding.agreement_pending` or
+`linkedOnboardings`, or that call the link or accept routes: their replacement is a consent-only
+workflow started for the customer. The CHANGELOG states the break. The admin panel calls none of the
+removed routes.
+
+The status stays per onboarding, so a customer's older onboarding keeps reading `outdated` after they
+accept the new version in a consent-only run, and `GET /v1/onboardings?agreementStatus=outdated` no
+longer answers "which customers are behind". A status per customer, derived across all their
+onboardings, is the follow-up that answers it; until it exists the customer's agreements list
+(`GET /v1/admin/customers/:id/agreements`) is the reliable read.
+
+`expectedVersion` is optional, so callers that omit it keep today's behaviour. Reversible: restoring
+the fan-out or the routes is a code change with no schema impact, but a consumer that adapted would
+have to adapt again.

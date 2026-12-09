@@ -89,9 +89,8 @@ export class OnboardingAgreementsRepository {
    * Marks the pair accepted, creating the link when the onboarding was never linked to this
    * version. A step declaration names only a family key, so a submit resolves the latest published
    * version, which has no link row when a version was published mid-flow — that is the path the
-   * upsert exists for, not the accept route, which refuses a pair it cannot already find. An
-   * already-accepted link keeps its original `accepted_at`, so a replayed accept does not move
-   * the timestamp.
+   * upsert exists for. An already-accepted link keeps its original `accepted_at`, so a replayed
+   * submit does not move the timestamp.
    */
   async acceptLink(
     manager: EntityManager,
@@ -112,35 +111,6 @@ export class OnboardingAgreementsRepository {
                  created_at AS "createdAt"`,
       [onboardingId, agreementVersion.agreementVersionId, ACCEPTED_LINK, acceptedAt],
     );
-
-    return Object.assign(new OnboardingAgreementEntity(), rows[0]);
-  }
-
-  /**
-   * The link one onboarding holds against one published version, or `undefined` when the pair was
-   * never linked. What makes the unguarded accept route a read of an existing obligation rather
-   * than a second way to create one.
-   */
-  async findLink(
-    manager: EntityManager,
-    agreementVersion: AgreementVersionEntity,
-    onboardingId: string,
-  ): Promise<OnboardingAgreementEntity | undefined> {
-    const rows = await manager.query<OnboardingAgreementRow[]>(
-      `SELECT onboarding_id AS "onboardingId",
-              agreement_version_id AS "agreementVersionId",
-              status,
-              accepted_at AS "acceptedAt",
-              created_at AS "createdAt"
-         FROM onboarding_agreements
-        WHERE onboarding_id = $1
-          AND agreement_version_id = $2`,
-      [onboardingId, agreementVersion.agreementVersionId],
-    );
-
-    if (rows.length === 0) {
-      return undefined;
-    }
 
     return Object.assign(new OnboardingAgreementEntity(), rows[0]);
   }
