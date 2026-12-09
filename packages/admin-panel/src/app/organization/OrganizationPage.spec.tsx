@@ -1,9 +1,14 @@
 import '@testing-library/jest-dom/vitest';
 import { QueryClientProvider } from '@tanstack/react-query';
 import { cleanup, render, screen } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fetchActiveOrganization } from '@/api/organization/organization';
-import type { OrganizationPermission } from '@/api/session/session';
+import {
+  fetchOrganizationSettings,
+  updateOrganizationSettings,
+} from '@/api/organization-settings/organization-settings';
+import type { EnginePermission, OrganizationPermission } from '@/api/session/session';
 import { AccessContext, type Access } from '@/lib/use-access';
 import { createQueryClient } from '@/services/query-client/create-query-client';
 import { OrganizationPage } from './OrganizationPage';
@@ -11,6 +16,12 @@ import { OrganizationPage } from './OrganizationPage';
 vi.mock('@/api/organization/organization', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/api/organization/organization')>()),
   fetchActiveOrganization: vi.fn(),
+}));
+
+vi.mock('@/api/organization-settings/organization-settings', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/api/organization-settings/organization-settings')>()),
+  fetchOrganizationSettings: vi.fn(),
+  updateOrganizationSettings: vi.fn(),
 }));
 
 vi.mock('./components/MembersTable/MembersTable', () => ({
@@ -36,8 +47,12 @@ function renderPage(access: Access = accessWith('invitation:create')) {
 }
 
 function accessWith(...held: OrganizationPermission[]): Access {
+  return accessWithEngine([], ...held);
+}
+
+function accessWithEngine(engine: EnginePermission[], ...held: OrganizationPermission[]): Access {
   return {
-    can: () => false,
+    can: (permission) => engine.includes(permission),
     canInOrganization: (permission) => held.includes(permission),
     isSuperadmin: false,
     organizationRole: 'manager',
@@ -125,5 +140,69 @@ describe('OrganizationPage', () => {
     expect(screen.queryByText('Invite')).not.toBeInTheDocument();
     expect(screen.getByText('No pending invitations')).toBeInTheDocument();
     expect(screen.queryByText(/Invite someone above/)).not.toBeInTheDocument();
+  });
+
+  describe('Customer data', () => {
+    const ORGANIZATION = { id: 'org-1', name: 'Acme', members: [], invitations: [] } as never;
+
+    it('lets an operator with settings:write change the value, and saves it', async () => {
+      vi.mocked(fetchActiveOrganization).mockResolvedValue(ORGANIZATION);
+      vi.mocked(fetchOrganizationSettings).mockResolvedValue({ localRecord: 'full' });
+      vi.mocked(updateOrganizationSettings).mockResolvedValue({ localRecord: 'essentials' });
+      const user = userEvent.setup();
+
+      renderPage(accessWithEngine(['settings:read', 'settings:write']));
+
+      expect(await screen.findByRole('heading', { name: 'Customer data' })).toBeInTheDocument();
+      const select = await screen.findByLabelText('When customer data is sent on');
+      expect(select).toHaveValue('full');
+
+      await user.selectOptions(select, 'essentials');
+
+      expect(updateOrganizationSettings).toHaveBeenCalledWith({ localRecord: 'essentials' });
+      expect(await screen.findByDisplayValue('Keep essentials only')).toBeInTheDocument();
+    });
+
+    it('shows a manager the value as text, with no control', async () => {
+      vi.mocked(fetchActiveOrganization).mockResolvedValue(ORGANIZATION);
+      vi.mocked(fetchOrganizationSettings).mockResolvedValue({ localRecord: 'essentials' });
+
+      renderPage(accessWithEngine(['settings:read']));
+
+      expect(await screen.findByText('Keep essentials only')).toBeInTheDocument();
+      expect(screen.queryByLabelText('When customer data is sent on')).not.toBeInTheDocument();
+      expect(screen.queryByRole('combobox')).not.toBeInTheDocument();
+    });
+
+    it('omits the section and never reads the settings without settings:read', async () => {
+      vi.mocked(fetchActiveOrganization).mockResolvedValue(ORGANIZATION);
+
+      renderPage(accessWithEngine([]));
+
+      expect(await screen.findByText('Members')).toBeInTheDocument();
+      expect(screen.queryByRole('heading', { name: 'Customer data' })).not.toBeInTheDocument();
+      expect(fetchOrganizationSettings).not.toHaveBeenCalled();
+    });
+
+    it('shows a loader while the setting loads', async () => {
+      vi.mocked(fetchActiveOrganization).mockResolvedValue(ORGANIZATION);
+      vi.mocked(fetchOrganizationSettings).mockReturnValue(new Promise(() => undefined));
+
+      renderPage(accessWithEngine(['settings:read']));
+
+      expect(await screen.findByText('Loading the customer data setting…')).toBeInTheDocument();
+    });
+
+    it('reports a failed load of the setting without taking the page down', async () => {
+      vi.mocked(fetchActiveOrganization).mockResolvedValue(ORGANIZATION);
+      vi.mocked(fetchOrganizationSettings).mockRejectedValue(new Error('Boom'));
+
+      renderPage(accessWithEngine(['settings:read']));
+
+      expect(
+        await screen.findByText('Unable to load the customer data setting'),
+      ).toBeInTheDocument();
+      expect(screen.getByText('Members')).toBeInTheDocument();
+    });
   });
 });
