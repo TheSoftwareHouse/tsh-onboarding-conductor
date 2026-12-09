@@ -25,6 +25,7 @@ import {
 import { AgreementsService } from '../src/agreements/agreements.service';
 import { OnboardingAgreementsRepository } from '../src/onboardings/onboarding-agreements.repository';
 import { OnboardingsRepository } from '../src/onboardings/onboardings.repository';
+import { CustomerDataDeliveriesRepository } from '../src/customers/customer-data-deliveries.repository';
 import { CustomersRepository } from '../src/customers/customers.repository';
 import { OrganizationsRepository } from '../src/organizations/organizations.repository';
 import { OnboardingsService } from '../src/onboardings/onboardings.service';
@@ -3679,6 +3680,7 @@ describe('OnboardingsController (e2e)', () => {
       getApp().get(OnboardingAgreementsRepository),
       getApp().get(OrganizationsRepository),
       getApp().get(CustomersRepository),
+      getApp().get(CustomerDataDeliveriesRepository),
     );
 
     await expect(
@@ -3857,6 +3859,7 @@ describe('OnboardingsController (e2e)', () => {
       { name: '0005_single_admin_role_and_superadmin_membership_2056233600000' },
       { name: '0006_customers_2056320000000' },
       { name: '0007_drop_agreements_workflow_id_2056406400000' },
+      { name: '0009_customer_data_deliveries_2056579200000' },
     ]);
 
     const tables = await dataSource.query(
@@ -3874,6 +3877,7 @@ describe('OnboardingsController (e2e)', () => {
       { table_name: 'audit_log' },
       { table_name: 'client_webhook_outbox' },
       { table_name: 'connectors' },
+      { table_name: 'customer_data_deliveries' },
       { table_name: 'customers' },
       { table_name: 'encryption_keys' },
       { table_name: 'migrations' },
