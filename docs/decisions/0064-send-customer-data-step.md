@@ -70,7 +70,7 @@ makes every failed one visible to the operator. Whether the local record is kept
        resubmit;
      - the client receives the `502` and its code, never a `500`;
      - the engine writes a `customer_data.delivery_failed` audit row in its own transaction,
-       with metadata `{ stepName, connectorId, reason, status? }`. That row survives the
+       with metadata `{ reason, status?, stepName, connectorId }`. That row survives the
        rollback, and the panel's activity log shows it as a failure, because its action ends in
        `_failed`.
    - The existing `connector.failure_propagated` row is still written beside it. Neither row
