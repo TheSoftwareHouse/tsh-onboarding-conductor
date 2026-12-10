@@ -91,7 +91,8 @@ which holds the flows the e2e suites run against, each written as `custom` steps
 compiled step each (a new fixture is written in specialized step types): `base`, `conditional-fields-and-transitions`, `file-upload`, `manual-review`,
 `otp-sms`, `otp-email-typed`, `sendgrid-email` and `scoring` — `otp-sms` is the one to copy for a code
 sent to a phone, `otp-email-typed` for a code sent by email, and `scoring` for named scores and
-score-conditioned transitions. The production reference
+score-conditioned transitions. `send-customer-data-drop` and `send-customer-data-default`, written
+in specialized step types, send customer data and drop or keep the local record (Story 3.3). The production reference
 flow is [`eu-b2c-individual-kyc-eea`](../workflows/built-in/), shipped built-in in both forms —
 revision 1 as `custom` steps, revision 2 (`-v2`) through the specialized types: EU B2C individual
 KYC across all 30 EEA states, where the applicant chooses between a passport and a national ID card.
