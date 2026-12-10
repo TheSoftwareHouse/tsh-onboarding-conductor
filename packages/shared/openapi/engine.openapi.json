@@ -5700,6 +5700,31 @@
               }
             }
           },
+          "502": {
+            "description": "`CUSTOMER_DATA_DELIVERY_FAILED`: The customer data could not be delivered to the consumer's endpoint; the step stays and the submit can be repeated.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ApiError"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "CUSTOMER_DATA_DELIVERY_FAILED"
+                          ]
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
           "503": {
             "description": "`CONNECTOR_NOT_CONFIGURED`: A connector the step calls has a required setting with no value; carries `connectorId` and `key`.\n\n`AGREEMENT_NOT_PUBLISHED`: The workflow declares an agreement family nobody has published a version of; `key` names it. An operator publishes one and the same request then succeeds.",
             "content": {
@@ -8440,6 +8465,232 @@
           "Admin: customers"
         ]
       }
+    },
+    "/v1/admin/organization/settings": {
+      "get": {
+        "description": "An organization that has never had a setting written reads as `localRecord: full`.",
+        "operationId": "getOrganizationSettings",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "The organization's current settings.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OrganizationSettingsResponseDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`ADMIN_SESSION_REQUIRED`: There is no valid admin session; sign in again.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ApiError"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "ADMIN_SESSION_REQUIRED"
+                          ]
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`ADMIN_ORIGIN_REFUSED`: A write sent from a page on another origin. The session cookie travels with any same-site request, so the origin is what tells the panel's own write from a forged one.\n\n`ADMIN_PERMISSION_MISSING`: The session is valid but neither the platform role nor the active organization grants the permission this route needs; signing in again cannot fix this.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ApiError"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "ADMIN_ORIGIN_REFUSED",
+                            "ADMIN_PERMISSION_MISSING"
+                          ]
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`AUTH_UNAVAILABLE`: The auth store could not be reached, so the session was never judged. Retry.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ApiError"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "AUTH_UNAVAILABLE"
+                          ]
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "adminSession": []
+          }
+        ],
+        "summary": "Read the organization's settings",
+        "tags": [
+          "Admin: organization settings"
+        ]
+      },
+      "patch": {
+        "description": "`localRecord` is required and must be `full` or `essentials`. Setting the value the organization already holds changes nothing and writes no audit row. A change is audited as `organization.settings_changed`.",
+        "operationId": "updateOrganizationSettings",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateOrganizationSettingsRequestDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The stored settings after the change.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OrganizationSettingsResponseDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The body or query violates its declared shape; `message` names each violated rule.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NestHttpError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`ADMIN_SESSION_REQUIRED`: There is no valid admin session; sign in again.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ApiError"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "ADMIN_SESSION_REQUIRED"
+                          ]
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`ADMIN_ORIGIN_REFUSED`: A write sent from a page on another origin. The session cookie travels with any same-site request, so the origin is what tells the panel's own write from a forged one.\n\n`ADMIN_PERMISSION_MISSING`: The session is valid but neither the platform role nor the active organization grants the permission this route needs; signing in again cannot fix this.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ApiError"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "ADMIN_ORIGIN_REFUSED",
+                            "ADMIN_PERMISSION_MISSING"
+                          ]
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`AUTH_UNAVAILABLE`: The auth store could not be reached, so the session was never judged. Retry.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ApiError"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "AUTH_UNAVAILABLE"
+                          ]
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "adminSession": []
+          }
+        ],
+        "summary": "Change the organization's settings",
+        "tags": [
+          "Admin: organization settings"
+        ]
+      }
     }
   },
   "info": {
@@ -8480,6 +8731,10 @@
     {
       "name": "Admin: customers",
       "description": "The organization's customers: read one, find one by its external ID, and set, change or clear that ID. Changing it also rewrites the copy on the customer's unfinished onboardings. Requires an operator session."
+    },
+    {
+      "name": "Admin: organization settings",
+      "description": "The organization's settings: read them, and change what a send-customer-data step keeps by default. Requires an operator session."
     },
     {
       "name": "Admin: workflows",
@@ -9487,6 +9742,7 @@
           "payment",
           "e_signature",
           "document_storage",
+          "customer_data_delivery",
           "custom"
         ],
         "description": "A connector's capability class: the axis a workflow's connector declaration and a step type's connector slot are matched on."
@@ -11645,6 +11901,14 @@
             ],
             "additionalProperties": true,
             "description": "Collected keys the workflow definition does not declare. The whole collected data when the definition is no longer available. `null` when there are none."
+          },
+          "localRecordDroppedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When the collected data and documents were dropped after being sent on. `null` when they are kept."
           }
         },
         "required": [
@@ -11653,7 +11917,8 @@
           "workflowVersion",
           "createdAt",
           "fields",
-          "otherData"
+          "otherData",
+          "localRecordDroppedAt"
         ]
       },
       "CustomerDataResponseDto": {
@@ -11692,6 +11957,48 @@
         },
         "required": [
           "externalId"
+        ]
+      },
+      "LocalRecord": {
+        "type": "string",
+        "enum": [
+          "full",
+          "essentials"
+        ],
+        "description": "What the Conductor keeps after a send-customer-data step: `full` keeps the full record, `essentials` keeps the essentials only."
+      },
+      "OrganizationSettingsResponseDto": {
+        "type": "object",
+        "properties": {
+          "localRecord": {
+            "description": "What a send-customer-data step keeps once it has sent: `full` keeps the full record, `essentials` only the essentials. A step with no explicit choice follows this value.",
+            "example": "full",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/LocalRecord"
+              }
+            ]
+          }
+        },
+        "required": [
+          "localRecord"
+        ]
+      },
+      "UpdateOrganizationSettingsRequestDto": {
+        "type": "object",
+        "properties": {
+          "localRecord": {
+            "description": "The organization's new default for what a send-customer-data step keeps. Required.",
+            "example": "essentials",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/LocalRecord"
+              }
+            ]
+          }
+        },
+        "required": [
+          "localRecord"
         ]
       },
       "ApiError": {
@@ -12071,6 +12378,7 @@
               "payment",
               "e_signature",
               "document_storage",
+              "customer_data_delivery",
               "custom"
             ]
           },
@@ -12120,6 +12428,7 @@
               "payment",
               "e_signature",
               "document_storage",
+              "customer_data_delivery",
               "custom"
             ]
           },
@@ -12661,6 +12970,26 @@
             }
           }
         ]
+      },
+      "WorkflowDocument_localRecordDeclaration": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "step",
+          "localRecord"
+        ],
+        "properties": {
+          "step": {
+            "type": "string",
+            "minLength": 1
+          },
+          "localRecord": {
+            "enum": [
+              "full",
+              "essentials"
+            ]
+          }
+        }
       },
       "WorkflowDocument_agreementDeclaration": {
         "type": "object",
@@ -13858,6 +14187,7 @@
               "manual-review",
               "http-call",
               "notify",
+              "send-customer-data",
               "create-customer",
               "connector-call",
               "wait-for-external",
@@ -15039,6 +15369,103 @@
             "if": {
               "properties": {
                 "type": {
+                  "const": "send-customer-data"
+                }
+              },
+              "required": [
+                "type"
+              ]
+            },
+            "then": {
+              "properties": {
+                "config": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "connector"
+                  ],
+                  "properties": {
+                    "connector": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "properties": {
+                        "name": {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        "id": {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        "type": {
+                          "enum": [
+                            "customer_data_delivery"
+                          ]
+                        },
+                        "fieldMapping": {
+                          "$ref": "#/components/schemas/WorkflowDocument_connectorFieldMapping"
+                        },
+                        "errorHandler": {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        "retry": {
+                          "$ref": "#/components/schemas/WorkflowDocument_connectorRetry"
+                        },
+                        "fallback": {
+                          "type": "array",
+                          "minItems": 1,
+                          "maxItems": 3,
+                          "items": {
+                            "type": "object",
+                            "additionalProperties": false,
+                            "required": [
+                              "id"
+                            ],
+                            "properties": {
+                              "name": {
+                                "type": "string",
+                                "minLength": 1
+                              },
+                              "id": {
+                                "type": "string",
+                                "minLength": 1
+                              },
+                              "type": {
+                                "enum": [
+                                  "customer_data_delivery"
+                                ]
+                              },
+                              "fieldMapping": {
+                                "$ref": "#/components/schemas/WorkflowDocument_connectorFieldMapping"
+                              },
+                              "retry": {
+                                "$ref": "#/components/schemas/WorkflowDocument_connectorRetry"
+                              }
+                            }
+                          }
+                        }
+                      }
+                    },
+                    "localRecord": {
+                      "enum": [
+                        "full",
+                        "essentials"
+                      ],
+                      "description": "Keep the full local record or only the essentials after sending"
+                    }
+                  }
+                }
+              },
+              "required": [
+                "config"
+              ]
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "type": {
                   "const": "create-customer"
                 }
               },
@@ -15353,6 +15780,13 @@
           "customer": {
             "$ref": "#/components/schemas/CompiledWorkflowDocument_customerDeclaration"
           },
+          "localRecords": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "$ref": "#/components/schemas/CompiledWorkflowDocument_localRecordDeclaration"
+            }
+          },
           "steps": {
             "type": "array",
             "minItems": 1,
@@ -15515,6 +15949,7 @@
               "payment",
               "e_signature",
               "document_storage",
+              "customer_data_delivery",
               "custom"
             ]
           },
@@ -15564,6 +15999,7 @@
               "payment",
               "e_signature",
               "document_storage",
+              "customer_data_delivery",
               "custom"
             ]
           },
@@ -16105,6 +16541,26 @@
             }
           }
         ]
+      },
+      "CompiledWorkflowDocument_localRecordDeclaration": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "step",
+          "localRecord"
+        ],
+        "properties": {
+          "step": {
+            "type": "string",
+            "minLength": 1
+          },
+          "localRecord": {
+            "enum": [
+              "full",
+              "essentials"
+            ]
+          }
+        }
       },
       "CompiledWorkflowDocument_agreementDeclaration": {
         "type": "object",

@@ -57,6 +57,7 @@ const buildDefinition = (
   stepsByName: Object.fromEntries(steps.map((entry) => [entry.name, entry])),
   scores: {},
   agreements: [],
+  localRecords: [],
 });
 
 describe('findSelectableConnector', () => {

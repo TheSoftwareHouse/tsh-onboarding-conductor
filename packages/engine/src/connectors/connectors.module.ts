@@ -21,6 +21,7 @@ import { ConnectorEntity } from './entity/connector.entity';
 import { OtpChallengeEntity } from './entity/otp-challenge.entity';
 import { OtpChallengesConnection } from './otp-challenges.connection';
 import { OtpChallengesRepository } from './otp-challenges.repository';
+import { HttpCustomerDataConnector } from './adapters/built-in/http-customer-data.connector';
 import { HttpRequestConnector } from './adapters/built-in/http-request.connector';
 import { SendgridEmailConnector } from './adapters/built-in/sendgrid-email.connector';
 import { SmtpConnector } from './adapters/built-in/smtp.connector';
@@ -37,6 +38,7 @@ import {
   MockAsyncCallback2Connector,
   MockAsyncCallbackConnector,
 } from './adapters/fixtures/mock-async-callback.connector';
+import { MockCustomerDataDeliveryConnector } from './adapters/fixtures/mock-customer-data-delivery.connector';
 import { MockEmailDeliveryConnector } from './adapters/fixtures/mock-email-delivery.connector';
 import { MockKyc1Connector, MockKyc2Connector } from './adapters/fixtures/mock-kyc.connector';
 import { MockOtpConnector } from './adapters/fixtures/mock-otp.connector';
@@ -75,6 +77,7 @@ import { WorkflowConnectorExecutorService } from './workflow-connector-executor.
 
 /** Production-grade adapters shipped with the engine. */
 const BUILT_IN_CONNECTOR_ADAPTER_PROVIDERS = [
+  HttpCustomerDataConnector,
   HttpRequestConnector,
   SendgridEmailConnector,
   SmtpConnector,
@@ -86,12 +89,14 @@ const BUILT_IN_CONNECTOR_ADAPTER_PROVIDERS = [
 
 /**
  * Fakes with no provider behind them, for the checked-in example workflows and for e2e runs.
- * The three named after what they do rather than after a vendor are the ones CONNECTOR_MOCKS
- * can put in a real connector's place; the rest are only reachable by a workflow naming them.
+ * In a test run CONNECTOR_MOCKS can put any of them in a real connector's place; those named
+ * after what they do rather than after a vendor (such as `mock_otp`, `mock_email_delivery` and
+ * `mock_customer_data_delivery`) exist for that.
  */
 const FIXTURE_CONNECTOR_ADAPTER_PROVIDERS = [
   MockAsyncCallbackConnector,
   MockAsyncCallback2Connector,
+  MockCustomerDataDeliveryConnector,
   MockEmailDeliveryConnector,
   MockKyc1Connector,
   MockKyc2Connector,

@@ -529,6 +529,25 @@ describe('Workflow', () => {
         expect(new Workflow(declaring).findStepAgreements(null)).toEqual([]);
       });
     });
+
+    describe('findStepLocalRecord', () => {
+      const withChoice = new Workflow({
+        ...declaring,
+        localRecords: [{ step: 'accept_terms', localRecord: 'essentials' }],
+      });
+
+      it('returns the choice the given step declares', () => {
+        expect(withChoice.findStepLocalRecord('accept_terms')).toBe('essentials');
+      });
+
+      it('returns null for a step that declares none', () => {
+        expect(withChoice.findStepLocalRecord('approved')).toBeNull();
+      });
+
+      it('returns null for a terminal move, which applied no step', () => {
+        expect(withChoice.findStepLocalRecord(null)).toBeNull();
+      });
+    });
   });
 
   let workflow: Workflow;
@@ -2007,6 +2026,56 @@ describe('Workflow', () => {
         pendingConnector: null,
       },
     });
+  });
+
+  it("carries the connector outcome's customer data deliveries onto an accepted evaluation", async () => {
+    const deliveries = [
+      {
+        connectorName: 'crm',
+        connectorId: 'http_customer_data',
+        deliveredAt: new Date('2026-07-20T10:00:00.000Z'),
+      },
+    ];
+    (connectorExecutionPort.execute as jest.Mock).mockResolvedValueOnce(
+      ConnectorExecutionResult.accepted(undefined, deliveries),
+    );
+
+    const result = await workflow.evaluate({
+      currentStep: 'collect_email',
+      submittedData: { email: 'person@example.com' },
+      onboardingContext: {},
+      onboardingId: 'onboarding-123',
+      onboardingScores: {},
+      customerId: null,
+      customerExternalId: null,
+    });
+
+    expect(result.isAccepted()).toBe(true);
+    expect(result.getCustomerDataDeliveries()).toEqual(deliveries);
+  });
+
+  it('carries no customer data deliveries onto a parked evaluation', async () => {
+    (connectorExecutionPort.execute as jest.Mock).mockResolvedValueOnce(
+      ConnectorExecutionResult.pending({
+        connectorName: 'mock_async_callback',
+        connectorId: 'mock_async_callback',
+        connectorOrder: 1,
+        providerReference: 'session-1',
+      }),
+    );
+
+    const result = await workflow.evaluate({
+      currentStep: 'collect_email',
+      submittedData: { email: 'person@example.com' },
+      onboardingContext: {},
+      onboardingId: 'onboarding-123',
+      onboardingScores: {},
+      customerId: null,
+      customerExternalId: null,
+    });
+
+    expect(result.isParkedAsyncCallback()).toBe(true);
+    expect(result.getCustomerDataDeliveries()).toEqual([]);
   });
 
   it('returns a parked async-callback evaluation when connector execution yields pending', async () => {

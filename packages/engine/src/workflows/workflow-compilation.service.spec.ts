@@ -169,7 +169,7 @@ describe('WorkflowCompilationService', () => {
     const { service } = createService();
     const { stepTypes } = service.listStepTypes();
 
-    expect(stepTypes).toHaveLength(21);
+    expect(stepTypes).toHaveLength(22);
     expect(stepTypes.find((stepType) => stepType.type === 'address')).toMatchObject({
       category: 'collect',
       composable: true,
@@ -189,6 +189,10 @@ describe('WorkflowCompilationService', () => {
       composable: false,
       connectorTypes: [],
       configSchema: expect.objectContaining({ required: ['connectors'] }),
+    });
+    expect(stepTypes.find((stepType) => stepType.type === 'send-customer-data')).toMatchObject({
+      category: 'integrate',
+      connectorTypes: ['customer_data_delivery'],
     });
     expect(service.getWorkflowSchema()).toMatchObject({
       title: 'Onboarding workflow',

@@ -233,7 +233,7 @@ step_, which needs no status of its own.
 
 `CONNECTOR_TYPES` = `kyc | kyb | aml | credit | otp_verification |
 email_delivery | sms_delivery | bank_verification | payment | e_signature | document_storage |
-custom`.
+customer_data_delivery | custom`.
 
 A step's connector declaration names two things. `id` is the adapter it invokes — `twilio_sms_otp`,
 `smtp` — matched against `ConnectorAdapter.id`. `type` is what that adapter **does**, from the set
@@ -246,7 +246,11 @@ property of each, not a connector type of its own.
 The set is capability-only on purpose. A market segment (B2C against B2B) is a property of the
 onboarding, not of the connector — the same identity check serves both — so it is not a value here.
 `custom` covers a connector with no capability of its own, which is what makes the generic
-`http_request` connector expressible at all.
+`http_request` connector expressible at all. `customer_data_delivery` is the capability of sending a
+customer's collected data to the client's own system; every adapter of it takes the same mapped
+payload and answers the same way (§4, "The customer data delivery connector"). The engine keys its
+behaviour on this connector type, never on the `send-customer-data` step type, so another step type
+that binds such a connector gets the same checks and the same record.
 
 **The workflow root has no `type`.** A workflow is classified by the connectors it calls, and a
 workflow like `manual-review` calls none, so there is nothing it could honestly declare. Declaring
@@ -528,6 +532,12 @@ The compiler and the normalizer refuse:
 
 A hand-written `creates` or `either` root on any step works without a `create-customer` step.
 
+A step that carries a `customer_data_delivery` connector, as primary or as fallback, needs a customer
+when it runs. The normalizer fails the load with `INVALID_VALUE` at `steps[i]` unless the root is
+`requires-existing` or the declared customer step strictly dominates that step (every path from
+`initial` to it passes through the customer step). The check keys on the connector type, so it holds
+for any step type (`customer.normalizer.ts`).
+
 At runtime the declaration drives two things:
 
 - **Start.** `POST /v1/onboardings` accepts `customerId` and `customerExternalId`. A `null` counts
@@ -628,6 +638,33 @@ and the export therefore show the same fields. `CustomersModule` imports `Workfl
 never import `OnboardingsModule`, which imports it; the onboarding and agreement entities are reached
 through the transaction's `manager`. No document expiry is stored, so the page shows "Not known"
 until Story 3.4. Decision record [0062](decisions/0062-customer-detail-reads.md) has the reasoning.
+
+### Organization settings
+
+An organization has one setting today, `localRecord`: what the Conductor keeps after a
+send-customer-data step, `full` ("keep the full record") or `essentials` ("keep essentials only").
+An organization with no stored row reads as `full`, so a fresh install and an organization added
+later start the same way, and the migration inserts no rows. The first write upserts the row.
+
+`GET /v1/admin/organization/settings` (`settings:read`) answers `{ localRecord }`.
+`PATCH /v1/admin/organization/settings` (`settings:write`) takes `{ localRecord }`, required and
+validated against the two values (`400 VALIDATION_ERROR` otherwise), and answers the stored
+settings. Both act on the default organization through `OrganizationsRepository.getDefaultId`, as
+the customers routes do, until the current organization exists (0054). A `PATCH` that holds the
+value the organization already has writes nothing and no audit row; a change writes one
+`organization.settings_changed` row after the write commits (§8). The `PATCH` takes a
+per-organization advisory lock (`pg_advisory_xact_lock`, key prefixed `organization-settings:`)
+before it reads, so two concurrent changes cannot both audit the same change.
+
+The code is `src/organization-settings/`: `OrganizationSettingsService` (`getSettings`,
+`updateSettings`, and `getLocalRecord(manager, organizationId)`, the read the send resolves in its transaction), `OrganizationSettingsRepository` and `OrganizationSettingsEntity`. The fallback
+(`DEFAULT_LOCAL_RECORD` in `domain/local-record.ts`) and the column default name the same value and
+change together. A `send-customer-data` step resolves `step choice ?? organization default` when its
+delivery is acknowledged (§4, "The customer data delivery connector", **Keep or drop**), and the
+result is frozen on the delivery row, so a later change of the setting does not touch sends already
+made. The default is never copied into a workflow definition. Decision records
+[0064](decisions/0064-organization-local-record-default.md) and
+[0065](decisions/0065-local-record-per-send-step.md) have the reasoning.
 
 ### Two registries instead of a checked-in schema
 
@@ -773,29 +810,30 @@ checks startup runs.
 keyed to its version — the same seam, and the same reasoning, as the field-type registry above.
 `registerStepType` mounts one at startup.
 
-| Type                        | Category  | Compiles to                                                                                                                                           |
-| --------------------------- | --------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `form`                      | collect   | One compiled step of hand-written fields. Composable; the field-level escape hatch                                                                    |
-| `contact-details`           | collect   | Email and phone number, each required, optional or omitted. Composable                                                                                |
-| `consents`                  | collect   | A pinned version plus its acknowledgement, per consent. Composable                                                                                    |
-| `identity-profile`          | collect   | Legal name, date of birth, nationality. Composable                                                                                                    |
-| `address`                   | collect   | A postal address; `prefix` allows a second one. Composable                                                                                            |
-| `questionnaire`             | collect   | Preset risk-profiling sections with their option sets. Composable                                                                                     |
-| `document-choice`           | collect   | The document type plus a gated issuing country each; one port per document                                                                            |
-| `document-capture`          | collect   | One upload, or two compiled steps for a two-sided document                                                                                            |
-| `selfie-capture`            | collect   | One upload, in the selfie slot rather than the identity one                                                                                           |
-| `otp-verify`                | verify    | Send, check and re-send of a code to the address a collector published                                                                                |
-| `kyc-identity-verification` | verify    | One parked step, seven ports, five callback fields, connector declaration derived from the contract                                                   |
-| `decision`                  | decide    | A data-less branch point; one port per condition                                                                                                      |
-| `risk-score`                | decide    | A step's scoring rules, with score-banded ports                                                                                                       |
-| `manual-review`             | decide    | An `awaiting_manual_review` step; approve / reject ports, `invalid` optional                                                                          |
-| `http-call`                 | integrate | An `http_request` connector, field mapping derived from the template                                                                                  |
-| `notify`                    | integrate | A delivery connector keyed on the shared `recipient` payload key                                                                                      |
-| `connector-call`            | integrate | Fields plus connectors declared in full, as a compiled step declares them; a `rejected` port when one can refuse                                      |
-| `wait-for-external`         | integrate | A collection step another system fills in                                                                                                             |
-| `create-customer`           | integrate | Nothing collected or called: a step that publishes `createsCustomer`, which the compiler turns into the root `customer` declaration (see "Customers") |
-| `custom`                    | integrate | A hand-written compiled step, verbatim. No ports; the guarantee typed steps lose nothing                                                              |
-| `terminal`                  | terminal  | `approved` / `rejected` / `invalid`                                                                                                                   |
+| Type                        | Category  | Compiles to                                                                                                                                                                                                                                                                                             |
+| --------------------------- | --------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `form`                      | collect   | One compiled step of hand-written fields. Composable; the field-level escape hatch                                                                                                                                                                                                                      |
+| `contact-details`           | collect   | Email and phone number, each required, optional or omitted. Composable                                                                                                                                                                                                                                  |
+| `consents`                  | collect   | A pinned version plus its acknowledgement, per consent. Composable                                                                                                                                                                                                                                      |
+| `identity-profile`          | collect   | Legal name, date of birth, nationality. Composable                                                                                                                                                                                                                                                      |
+| `address`                   | collect   | A postal address; `prefix` allows a second one. Composable                                                                                                                                                                                                                                              |
+| `questionnaire`             | collect   | Preset risk-profiling sections with their option sets. Composable                                                                                                                                                                                                                                       |
+| `document-choice`           | collect   | The document type plus a gated issuing country each; one port per document                                                                                                                                                                                                                              |
+| `document-capture`          | collect   | One upload, or two compiled steps for a two-sided document                                                                                                                                                                                                                                              |
+| `selfie-capture`            | collect   | One upload, in the selfie slot rather than the identity one                                                                                                                                                                                                                                             |
+| `otp-verify`                | verify    | Send, check and re-send of a code to the address a collector published                                                                                                                                                                                                                                  |
+| `kyc-identity-verification` | verify    | One parked step, seven ports, five callback fields, connector declaration derived from the contract                                                                                                                                                                                                     |
+| `decision`                  | decide    | A data-less branch point; one port per condition                                                                                                                                                                                                                                                        |
+| `risk-score`                | decide    | A step's scoring rules, with score-banded ports                                                                                                                                                                                                                                                         |
+| `manual-review`             | decide    | An `awaiting_manual_review` step; approve / reject ports, `invalid` optional                                                                                                                                                                                                                            |
+| `http-call`                 | integrate | An `http_request` connector, field mapping derived from the template                                                                                                                                                                                                                                    |
+| `notify`                    | integrate | A delivery connector keyed on the shared `recipient` payload key                                                                                                                                                                                                                                        |
+| `connector-call`            | integrate | Fields plus connectors declared in full, as a compiled step declares them; a `rejected` port when one can refuse                                                                                                                                                                                        |
+| `wait-for-external`         | integrate | A collection step another system fills in                                                                                                                                                                                                                                                               |
+| `send-customer-data`        | integrate | A `customer_data_delivery` connector, one non-empty `fieldMapping`, no fields, one `success` port; needs a customer before it (see "Customers"). Optional `localRecord` (`full` \| `essentials`): what the local record keeps once the onboarding finishes (§4, "The customer data delivery connector") |
+| `create-customer`           | integrate | Nothing collected or called: a step that publishes `createsCustomer`, which the compiler turns into the root `customer` declaration (see "Customers")                                                                                                                                                   |
+| `custom`                    | integrate | A hand-written compiled step, verbatim. No ports; the guarantee typed steps lose nothing                                                                                                                                                                                                                |
+| `terminal`                  | terminal  | `approved` / `rejected` / `invalid`                                                                                                                                                                                                                                                                     |
 
 Presets carry the values authors otherwise repeat: `step-types/presets/country.preset.ts` holds
 `eea` (30 states) and `eea-id-card-issuers` (28 — Denmark and Ireland issue no national ID card),
@@ -809,7 +847,8 @@ binding under `config.connector` is checked against it at compile time, so an `o
 with `INVALID_VALUE` at `steps[i].config.connector` rather than a type-mismatch at runtime.
 `otp-verify` accepts `otp_verification` only, and its `channel` (`sms` or `email`) is carried to the
 adapter as derived config; `kyc-identity-verification` accepts `kyc`; `notify` accepts `email_delivery` or
-`sms_delivery`; `http-call` accepts `custom` and defaults to `http_request`. The slot's `extras`
+`sms_delivery`; `http-call` accepts `custom` and defaults to `http_request`; `send-customer-data` accepts
+`customer_data_delivery` and defaults to `http_customer_data`, with `fieldMapping` as its extra. The slot's `extras`
 says what else the binding may carry: `otp-verify` lets the author add `fieldMapping` keys beside
 the `recipient` and `code` it derives (it has no `config` extras: the `operation` and `channel` it
 derives are the adapter's whole config), and `kyc-identity-verification` and `notify` let them add
@@ -1244,6 +1283,8 @@ scopes, and holds each fixture's file name to its `id`, which the fixtures site 
 | `file-upload`                        | `kyc`                                       | `file` field plus the document reservation flow                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
 | `manual-review`                      | none                                        | All three manual triggers and a recursive `success` transition                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
 | `scoring`                            | `otp_verification`, `kyc`, `email_delivery` | Two root scores (`risk` 0-100, higher worse; `trust` 0-50, higher better) across an 11-step individual KYC flow; `collect_profile` scores both from applicant data and gates straight to `manual_review` or falls through to `request_code`; the sync `twilio_sms_otp` step (`verify_code`) carries a `trust` rule gated on `pepSelfDeclared` being `false`, so a proven phone raises identity confidence but a self-declared PEP cannot offset their exposure with it, and the async `sumsub_kyc` step (`submit_kyc`) also carries scoring rules, with `submit_kyc`'s `retry` outcomes looping back to `capture_identity` / `capture_selfie` and accumulating `risk` across attempts until a later `verified` pass can still land on `manual_review`; `manual_review` declares a score-gated `manual.invalid` arm (`risk <= 45`) ahead of its unconditional `manual.invalid` fallback, so an operator can send a borderline case back to `request_code` for another phone verification instead of only approving or rejecting |
+| `send-customer-data-drop`            | `customer_data_delivery`                    | Written in specialized step types: `form`, `create-customer`, `consents`, `document-capture`, then `send-customer-data` with `localRecord: essentials` and `errorHandler: continue_on_error` — an acknowledged send drops the onboarding's data and documents at finish, a failed one continues and drops nothing (Story 3.3)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
+| `send-customer-data-default`         | `customer_data_delivery`                    | The same flow with `localRecord` unset, so the send follows the organization's `localRecord` setting, frozen at the send (Story 3.3)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
 
 ---
 
@@ -1723,6 +1764,7 @@ adapters directory.
 | `sumsub_kyc`               | Real        | KYC via Sumsub; `async: true`-only (park on `execute`, resume on the provider's callback). See "The KYC connector" below.                                                                                       |
 | `twilio_sms_otp`           | Real        | Engine-owned one-time codes by SMS through Twilio Programmable Messaging; extends `BaseOtpConnector`, see "The OTP connectors" below.                                                                           |
 | `veriff_kyc`               | Real        | KYC via Veriff, API-only; the same kernel and the same `async: true`-only contract as `sumsub_kyc`. See "The KYC connector" below.                                                                              |
+| `http_customer_data`       | **Generic** | Posts a customer's mapped data to an operator-set endpoint; `customer_data_delivery`. See "The customer data delivery connector" below.                                                                         |
 | `mock_kyc_1`, `mock_kyc_2` | Mock        | Always accept, after a five-second delay. Two exist so `base` can show ordered connectors in one step.                                                                                                          |
 | `mock_otp`                 | Mock        | In-memory OTP challenge with TTL and attempt budget, keyed by onboarding and channel; rejects with `ATTEMPTS_EXHAUSTED` / `CHALLENGE_EXPIRED` / `CHALLENGE_NOT_FOUND`.                                          |
 | `mock_email_delivery`      | Mock        | Keeps the templated message in memory instead of sending it.                                                                                                                                                    |
@@ -1835,6 +1877,89 @@ error; and every `{{secrets.*}}` reference is resolved against `HTTP_CONNECTOR_S
 env-var source is deliberate, and is the one connector exempt from "Operator-provided settings"
 above: the aliases are named by workflow JSON, not by the adapter, so there is no schema an
 operator could be shown and nothing for `/v1/admin/connectors` to list.
+
+### The customer data delivery connector (`http_customer_data`)
+
+`http_customer_data` is the first adapter of `customer_data_delivery`; a `send-customer-data` step
+binds it by default ([0064](decisions/0064-send-customer-data-step.md)). The step collects nothing
+and is submitted with `{}`, like `http-call`. What it sends is exactly its `fieldMapping`: a payload
+key to a persisted field of a dominating predecessor. `execute` receives that `payload` and
+`execution.onboardingId`, `stepName`, `customerId` and `customerExternalId`. It answers with
+`ConnectorExecutionResult.accepted()` when the destination acknowledged, or throws
+`CustomerDataDeliveryFailedException`; a future adapter of the type does the same
+(`ports/customer-data-delivery.ts`, and "Add a connector adapter" in `EXTENDING.md`).
+
+**Settings.** The endpoint is an operator-provided setting (see "Operator-provided settings"), not
+step config, so an operator changes it in the panel without a new workflow version:
+`url` (required) and `authorizationHeader` (secret, optional; sent verbatim as `Authorization`). The
+URL must be absolute, with no credentials and no fragment, and `https` in production; outside
+production plain `http` to any host is allowed. A missing setting, or a URL that breaks the rule, is
+`503 CONNECTOR_NOT_CONFIGURED`. A misconfiguration writes no `customer_data.delivery_failed` row.
+
+**Request.** One `POST` with `Content-Type: application/json`, an `Idempotency-Key` of
+`<onboardingId>:<stepName>`, the `Authorization` header when set, and this body:
+
+```json
+{
+  "onboardingId": "...",
+  "customerId": "...",
+  "externalId": null,
+  "data": { "<payload key>": "<value>" }
+}
+```
+
+`externalId` is `null` when the onboarding has none. The timeout is `HTTP_CONNECTOR_TIMEOUT_MS` and
+redirects are not followed. Only a `2xx` is an acknowledgement. A `null` `customerId` throws
+`CustomerDataCustomerMissingError`, a programming error, since the normalizer refuses a workflow
+that could reach it (§2, "Customers").
+
+**Failure.** A timeout, a network error, and a `3xx`, `4xx` or `5xx` each throw
+`CustomerDataDeliveryFailedException` (`502 CUSTOMER_DATA_DELIVERY_FAILED`) with a `reason`
+(`timeout`, `network` or `status`) and, for `status`, the endpoint's status. The error handler,
+retry and fallback run as for any connector (§4, "Execution and chaining"). When the failure
+propagates, the submit transaction rolls back, the onboarding stays on the step awaiting a resubmit,
+and the client receives the `502` with its code. The executor writes `customer_data.delivery_failed`
+(§8) in its own transaction, so the row survives the rollback, beside `connector.failure_propagated`.
+
+**Record.** When an adapter of the type answers `accepted`, `WorkflowConnectorExecutorService`
+reports `{ connectorName, connectorId, deliveredAt }` on the result (`connectorId` is the adapter
+that ran, which a fallback may make differ from the declared one). `OnboardingsService` then writes,
+in the transaction of the step's transition, one `customer_data_deliveries` row (§9) and one
+`customer_data.delivered` audit row per delivery. A failed delivery leaves no row.
+A delivery connector followed in the same step by a connector that parks is sent but not recorded,
+because a park applies no transition; put delivery in its own step (`send-customer-data` has one
+slot and is unaffected).
+
+**Keep or drop.** `localRecord` on the step (`full` or `essentials`) says whether the onboarding's
+local record survives its end ([0065](decisions/0065-local-record-per-send-step.md)). The compiler
+emits it as a root `localRecords: { step, localRecord }[]` naming the compiled step, as `create-customer`
+reaches the root `customer`; the validator refuses an unknown `step`, one without a
+`customer_data_delivery` connector, and a duplicate, and `Workflow.findStepLocalRecord(stepName)`
+reads it. When a delivery is acknowledged, `recordCustomerDataDeliveries` resolves
+`step choice ?? organization default` inside the submit transaction and freezes it in
+`customer_data_deliveries.local_record` and in the `localRecord` of `customer_data.delivered`. When
+an onboarding ends in any terminal state (`approved`, `rejected` or `invalid`), through `submit()` or
+`manualReview()`, and at least one of its acknowledged deliveries froze `essentials`,
+`LocalRecordDropService.dropIfDue` runs as the last write of the finishing transaction: it sets
+`context = {}` and `onboardings.local_record_dropped_at`, and writes one
+`customer_data.local_record_dropped` audit row with `{ documentCount }`. It runs last because the
+agreement acceptance and the continuation audit still read `context`. Only that onboarding is
+cleared; the customer's other onboardings are untouched. After the commit and before the
+state-change webhook, `eraseDocuments` deletes each document's staged and final object and sets
+`onboarding_documents.erased_at`; a failure on one document writes
+`customer_data.document_erase_failed` and the next is still erased, and an erase failure never fails
+the request. Nothing retries it: rows with `erased_at IS NULL` on a dropped onboarding are the
+backlog. A failed send leaves no delivery row and drops nothing: it rolls the submit back, or under
+`continue_on_error` the step continues without one. The `submittedData` copies that
+`webhook.inbound_callback_applied` and `onboarding.pending_connector_reconciled` keep in audit
+metadata remain after a drop. The encryption sweep needs no change: it loads and writes each row
+under its claim's `FOR UPDATE SKIP LOCKED` lock in one transaction, so it serializes with a drop; a
+change to it must keep that.
+
+**Duplicates are possible.** A timeout after the endpoint stored the data, a retry, or a `2xx`
+followed by a failed commit can deliver the same data twice, so the receiver deduplicates on
+`Idempotency-Key`. The request is not signed. The reader-facing description is the guide
+`packages/docs/docs/guides/sending-customer-data.md`.
 
 ### The KYC connector
 
@@ -2488,6 +2613,12 @@ exceeds the declared size or declares a mismatched `Content-Type` is rejected wi
 object is ever written, so a workflow's `contentTypes`/size validation is backed by the store
 itself and not only by the server-side re-inspection above.
 
+**Erasure.** When an onboarding's local record is dropped (§4, "The customer data delivery connector"),
+`LocalRecordDropService.eraseDocuments` deletes each document's staging and final object through
+`deleteStagedObject`, after the finishing transaction commits, and sets `onboarding_documents.erased_at`.
+A row with `erased_at IS NULL` on an onboarding with `local_record_dropped_at` set is an erase that
+failed (`customer_data.document_erase_failed`) and is not retried yet.
+
 ---
 
 ## 8. Audit log
@@ -2524,6 +2655,14 @@ Metadata (`ConnectorSettingsAuditMetadata`) carries `connectorId` and `keys` —
 names** touched by the write — and nothing else: never a value, masked or otherwise, and never the
 previous value. That is a deliberate guarantee, not an implementation detail — a credential must
 not be reconstructible from the audit trail.
+
+A change to an organization setting (§2, Organization settings) records `organization.settings_changed`
+with entry type `success`, filed under resource type `organization_settings` with `resourceId` the
+organization's id. It is allowlisted like the other families (`ORGANIZATION_SETTINGS_ACTIONS`,
+`filterOrganizationSettingsMetadata`) and written by `AuditService.logOrganizationSettingsChange` in
+its own transaction after the settings write commits, as the connector settings are, so a failed
+audit write leaves the change in place and untraced. The actor is the operator, and metadata is
+`setting` (`localRecord`), `from` and `to`. A `PATCH` that changes nothing writes no row.
 
 A runtime connector selection (§2) records `workflow.connector_selected` on a `PUT` and
 `workflow.connector_selection_cleared` on a `DELETE` of `/v1/admin/workflows/:workflowId/steps/:stepName/connector`,
@@ -2628,6 +2767,22 @@ and nothing else: field values never reach the log. One call writes one row, als
 without onboardings. `GET /v1/admin/customers/:id`, `…/onboardings`, `…/agreements` and the list write
 none.
 
+`customer_data.delivered` and `customer_data.delivery_failed` record whether the consumer's endpoint
+acknowledged a customer's data (`send-customer-data`, §4), both filed against the onboarding.
+`delivered` (entry type `success`) is written through `AuditService.logCustomerDataDelivered` on the
+submit's manager, so it stands or falls with its `customer_data_deliveries` row; metadata is
+`stepName`, `connectorId`, `connectorName` and `localRecord` (`full` or `essentials`, frozen at the send). `delivery_failed` (entry type `failed`, which is why
+the panel colours it as a failure) is written in its own transaction by the connector executor,
+scheduled and swallowed like `connector.failure_*`, because the submit it failed rolls back; metadata
+is `reason` (`timeout`, `network` or `status`), `status` when the reason is `status`, `stepName` and
+`connectorId`, in that order so the activity log's three-pair summary shows why. Neither carries a field value, the URL, a header or an error message.
+
+`customer_data.local_record_dropped` (entry type `success`) is written on the finishing transaction's
+manager when an onboarding's local record is dropped (§4, "The customer data delivery connector");
+metadata is `{ documentCount }`. `customer_data.document_erase_failed` (entry type `failed`) is written
+in its own transaction when a document's objects could not be deleted after the commit; metadata is
+`{ documentId }`. Neither carries a field value, a file name or an object key.
+
 Workflow drafts add `workflow_draft.created`, `workflow_draft.updated`, `workflow_draft.deleted` and
 `workflow_draft.published`, written through `AuditService.logWorkflowDraft` in the same transaction as the write. The resource is
 the `workflow_version` row's id. Metadata is limited to `workflowId` and `version`, plus
@@ -2711,23 +2866,25 @@ primary keys everywhere (`generateUuidV7`) so ids sort chronologically and index
 so a version is a row rather than half of a composite key — decision record
 [0028](decisions/0028-identity-and-version-tables.md) has the reasoning.
 
-| Table                           | Purpose                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
-| ------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `onboardings`                   | id, `workflow_version_id` (the only workflow reference), status, current_step, `context` jsonb, `scores` jsonb, `pending_connector` jsonb (nullable, plain — the connector the onboarding is parked on awaiting a callback, §5), expires_at, completed_at, rejection_reason, timestamps, `organization_id` (NOT NULL FK to `auth."organization"`, `ON DELETE RESTRICT`), `customer_id` (nullable FK to `customers`, `ON DELETE RESTRICT`, indexed), `customer_external_id` VARCHAR(255) (nullable, the `customerExternalId` the onboarding was started with; partial index `idx_onboardings_organization_customer_external_id` on `(organization_id, customer_external_id) WHERE customer_id IS NULL`) |
-| `customers`                     | uuid `id` primary key, `organization_id` (NOT NULL FK to `auth."organization"`, `ON DELETE RESTRICT`, indexed), nullable `external_id` VARCHAR(255), `created_at`. A partial unique index `uq_customers_organization_external_id` on `(organization_id, external_id) WHERE external_id IS NOT NULL` makes an `externalId` unique within an organization. Migration `0006_customers`; nothing to backfill (decision record [0057](decisions/0057-customers-created-by-a-root-declaration.md))                                                                                                                                                                                                           |
-| `onboarding_documents`          | reservation lifecycle: staging/final keys, requested vs verified content type/size/etag, expiry                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
-| `client_webhook_outbox`         | delivery state, payload, endpoint, retry policy, lease                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
-| `audit_log`                     | occurred_at, actor, action, entry_type, resource, before/after jsonb, metadata jsonb, unused hash columns                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
-| `otp_challenges`                | one live code per `(onboarding_id, channel)` (`UNIQUE`): `code_hash` (hex SHA-256 of salt and code — never the code), `code_salt`, `expires_at`, `attempts`, `send_count`, timestamps; `onboarding_id` FK `fk_otp_challenges_onboarding` `ON DELETE CASCADE`                                                                                                                                                                                                                                                                                                                                                                                                                                           |
-| `connectors`                    | `id` primary key, `type` (the class it belongs to), `settings jsonb` (plaintext — confidentiality at rest is the database's), `updated_at`, `updated_by`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
-| `workflows`                     | the identity row: uuid `workflow_id` primary key, `key` unique (the document's `id`), nullable `name` (the root `name` of the highest stored version that declares one), `scope` (`built-in` \| `fixtures` \| `users`, fixed by the file that created the family), timestamps. No `version`, `status` or `definition` — those live below, `organization_id` (same)                                                                                                                                                                                                                                                                                                                                     |
-| `workflow_versions`             | one row per revision: uuid `workflow_version_id` primary key, `workflow_id` FK, `version`, `status` (default `published`), `definition` json, timestamps; `UNIQUE (workflow_id, version)`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
-| `workflow_connector_selections` | the operator's connector choice per workflow version and step: composite PK `(workflow_id, version, step_name)`, `version` checked `> 0`, `workflow_id` FK to `workflows` (`ON DELETE CASCADE`, `fk_workflow_connector_selections_workflow`), `connector_id` (checked against `^[a-z0-9_]+$`), `updated_at`, `updated_by`. `step_name` is not a foreign key — it names a step inside the versions' JSON                                                                                                                                                                                                                                                                                                |
-| `agreements`                    | the family row: uuid `id` primary key, `key` unique, `type`, `current_version_id` FK, `created_at`. No `name`, `organization_id` (same)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
-| `agreement_versions`            | one row per published version: uuid `agreement_version_id` primary key, `agreement_id` FK, `version`, `published_at`, `created_at`; `UNIQUE (agreement_id, version)`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
-| `onboarding_agreements`         | the links: composite PK `(onboarding_id, agreement_version_id)`, `status` (`pending` \| `accepted`), `accepted_at`, `created_at`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
-| `encryption_keys`               | history of data keys that have wrapped `onboardings.context`: `id`, `wrapped_key`, `created_at`, `created_by`, `activated_at`, `deleted_at`, `rotation_interval` — `deleted_at IS NULL` marks the single active key, enforced by a partial unique index, and carries the automatic-rotation schedule                                                                                                                                                                                                                                                                                                                                                                                                   |
-| `_engine_alive`                 | trivial table from `0001_initial_schema` proving migrations run                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
+| Table                           | Purpose                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
+| ------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `onboardings`                   | id, `workflow_version_id` (the only workflow reference), status, current_step, `context` jsonb, `scores` jsonb, `pending_connector` jsonb (nullable, plain — the connector the onboarding is parked on awaiting a callback, §5), expires_at, completed_at, rejection_reason, timestamps, `local_record_dropped_at` TIMESTAMPTZ (nullable: when the local record was dropped, §4, "The customer data delivery connector"; migration `0012_local_record_drop`), `organization_id` (NOT NULL FK to `auth."organization"`, `ON DELETE RESTRICT`), `customer_id` (nullable FK to `customers`, `ON DELETE RESTRICT`, indexed), `customer_external_id` VARCHAR(255) (nullable, the `customerExternalId` the onboarding was started with; partial index `idx_onboardings_organization_customer_external_id` on `(organization_id, customer_external_id) WHERE customer_id IS NULL`)                     |
+| `customer_data_deliveries`      | uuid `id` primary key, `onboarding_id`, `customer_id` and `organization_id` (each a NOT NULL FK, `ON DELETE RESTRICT`, to `onboardings`, `customers` and `auth."organization"`), `step_name`, `connector_id`, `connector_name`, `delivered_at` TIMESTAMPTZ, `local_record` TEXT NOT NULL DEFAULT `'full'` (what the send froze; `CHECK` `chk_customer_data_deliveries_local_record`, added `NOT VALID` by `0012_local_record_drop` and validated by `0013_validate_local_record_check`). One row per acknowledged delivery of a customer's data, written in the submit transaction (§4, "The customer data delivery connector"); a failed delivery leaves none. Index `idx_customer_data_deliveries_customer_delivered_at` on `(customer_id, delivered_at)`. Migration `0009_customer_data_deliveries`; nothing to backfill (decision record [0064](decisions/0064-send-customer-data-step.md)) |
+| `customers`                     | uuid `id` primary key, `organization_id` (NOT NULL FK to `auth."organization"`, `ON DELETE RESTRICT`, indexed), nullable `external_id` VARCHAR(255), `created_at`. A partial unique index `uq_customers_organization_external_id` on `(organization_id, external_id) WHERE external_id IS NOT NULL` makes an `externalId` unique within an organization. Migration `0006_customers`; nothing to backfill (decision record [0057](decisions/0057-customers-created-by-a-root-declaration.md))                                                                                                                                                                                                                                                                                                                                                                                                    |
+| `onboarding_documents`          | reservation lifecycle: staging/final keys, requested vs verified content type/size/etag, expiry, `erased_at` TIMESTAMPTZ (nullable: set once the objects were deleted after a local-record drop; null on a dropped onboarding means the erase is outstanding, §4)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
+| `client_webhook_outbox`         | delivery state, payload, endpoint, retry policy, lease                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
+| `audit_log`                     | occurred_at, actor, action, entry_type, resource, before/after jsonb, metadata jsonb, unused hash columns                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
+| `organization_settings`         | `organization_id` TEXT primary key (FK to `auth."organization"`, `ON DELETE RESTRICT`), `local_record` TEXT NOT NULL DEFAULT `'full'` with a `CHECK` limiting it to `full` and `essentials`, `updated_at`. No row means `full` (§2, Organization settings)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
+| `otp_challenges`                | one live code per `(onboarding_id, channel)` (`UNIQUE`): `code_hash` (hex SHA-256 of salt and code — never the code), `code_salt`, `expires_at`, `attempts`, `send_count`, timestamps; `onboarding_id` FK `fk_otp_challenges_onboarding` `ON DELETE CASCADE`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
+| `connectors`                    | `id` primary key, `type` (the class it belongs to), `settings jsonb` (plaintext — confidentiality at rest is the database's), `updated_at`, `updated_by`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
+| `workflows`                     | the identity row: uuid `workflow_id` primary key, `key` unique (the document's `id`), nullable `name` (the root `name` of the highest stored version that declares one), `scope` (`built-in` \| `fixtures` \| `users`, fixed by the file that created the family), timestamps. No `version`, `status` or `definition` — those live below, `organization_id` (same)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
+| `workflow_versions`             | one row per revision: uuid `workflow_version_id` primary key, `workflow_id` FK, `version`, `status` (default `published`), `definition` json, timestamps; `UNIQUE (workflow_id, version)`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
+| `workflow_connector_selections` | the operator's connector choice per workflow version and step: composite PK `(workflow_id, version, step_name)`, `version` checked `> 0`, `workflow_id` FK to `workflows` (`ON DELETE CASCADE`, `fk_workflow_connector_selections_workflow`), `connector_id` (checked against `^[a-z0-9_]+$`), `updated_at`, `updated_by`. `step_name` is not a foreign key — it names a step inside the versions' JSON                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
+| `agreements`                    | the family row: uuid `id` primary key, `key` unique, `type`, `current_version_id` FK, `created_at`. No `name`, `organization_id` (same)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
+| `agreement_versions`            | one row per published version: uuid `agreement_version_id` primary key, `agreement_id` FK, `version`, `published_at`, `created_at`; `UNIQUE (agreement_id, version)`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
+| `onboarding_agreements`         | the links: composite PK `(onboarding_id, agreement_version_id)`, `status` (`pending` \| `accepted`), `accepted_at`, `created_at`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
+| `encryption_keys`               | history of data keys that have wrapped `onboardings.context`: `id`, `wrapped_key`, `created_at`, `created_by`, `activated_at`, `deleted_at`, `rotation_interval` — `deleted_at IS NULL` marks the single active key, enforced by a partial unique index, and carries the automatic-rotation schedule                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
+| `_engine_alive`                 | trivial table from `0001_initial_schema` proving migrations run                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
 
 Only `agreements` carries a `current_version_id`. An agreement version is created only by
 `POST /v1/admin/agreements`, which sets the pointer in the same statement that writes the version,
@@ -2736,6 +2893,10 @@ edited directly in Postgres — by the admin UI, or an operator by hand — and 
 next request rather than the next boot, so a workflow's current revision is still resolved the way
 it always was, by querying `workflow_versions` for the highest `published` version (unpinned) or a
 specific pinned one, never by following a stored pointer.
+
+`0010_organization_settings` creates `organization_settings` and its foreign key to
+`auth."organization"`, with `lock_timeout` set to 5 seconds and no rows inserted; `down` drops the
+table ([0064](decisions/0064-organization-local-record-default.md)).
 
 `agreements` has no `workflow_id`: migration `0007` dropped the column and `fk_agreements_workflow`
 ([0059](decisions/0059-agreements-unlinked-from-workflows.md)). A family is organisation-wide and a
@@ -3054,6 +3215,8 @@ values; it renders them into the panel's `/config.js` (§12).
 | GET    | `/v1/admin/customers/:id/agreements` — `{ items }`: one row per accepted agreement version, newest `acceptedAt` first; each `{ key, type, version, acceptedAt, onboardingId }` (see "Customers")                                                                                                                                                                                                                                                                                          |
 | GET    | `/v1/admin/customers/:id/data` — `{ customerId, onboardings }`, newest onboarding first; each `{ onboardingId, workflowKey, workflowVersion, createdAt, fields: [{ key, label, value }], otherData }`. Writes one `customer.data_read` audit row before answering (see "Customers" and §8)                                                                                                                                                                                                |
 | PATCH  | `/v1/admin/customers/:id` — body `{ externalId }`, required: a string of 1 to 255 characters sets it, `null` clears it; rewrites unfinished onboardings' copies (see "Customers")                                                                                                                                                                                                                                                                                                         |
+| GET    | `/v1/admin/organization/settings` — `{ localRecord }` (`full` \| `essentials`); an organization with no stored setting reads `full` (see "Organization settings")                                                                                                                                                                                                                                                                                                                         |
+| PATCH  | `/v1/admin/organization/settings` — body `{ localRecord }`, required; answers the stored settings; `400 VALIDATION_ERROR` for any other value; a change writes `organization.settings_changed`                                                                                                                                                                                                                                                                                            |
 | GET    | `/v1/admin/audit`                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
 | GET    | `/v1/admin/workflows` — every family the active scopes contain; filters `search`, `scope`, `hasDraft`, paginated, ordered by `key`                                                                                                                                                                                                                                                                                                                                                        |
 | GET    | `/v1/admin/workflows/:workflowId` — the highest `published` version's definition with each step's `source`, `fields` and `connectors` (identity and field mapping, never `config`) and the root `webhook`; takes no `version` parameter                                                                                                                                                                                                                                                   |
@@ -3217,6 +3380,7 @@ enum:
 | `AUTH_UNAVAILABLE` — the `auth` schema could not be reached                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                | 503       |
 | `CONNECTOR_NOT_CONFIGURED` — a required credential resolves nowhere at execution time; `AGREEMENT_NOT_PUBLISHED` — a workflow step declares a family with no published version, hit at onboarding start                                                                                                                                                                                                                                                                                                                                                                                                                    | 503       |
 | `OTP_DELIVERY_FAILED`, `SENDGRID_EMAIL_UNAVAILABLE`, `SUMSUB_UNAVAILABLE`, `VERIFF_UNAVAILABLE`, `CLIENT_WEBHOOK_DELIVERY_FAILED`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          | 500       |
+| `CUSTOMER_DATA_DELIVERY_FAILED` — the consumer's endpoint did not acknowledge a `send-customer-data` delivery; the step stays and the submit can be repeated (§4)                                                                                                                                                                                                                                                                                                                                                                                                                                                          | 502       |
 
 _Reasoning_ (`packages/engine/CLAUDE.md`, "Error contracts"): a global error enum becomes a
 dumping ground and couples unrelated features. Feature-local classes keep the contract next to the
@@ -3320,12 +3484,13 @@ organization plugin's access control:
 | `audit`      | `read`                     |
 | `agreement`  | `read`, `write`            |
 | `customer`   | `read`, `write`            |
+| `settings`   | `read`, `write`            |
 
-| Role                   | Holds                                                                                                                                                                        |
-| ---------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Organization `admin`   | Every permission above, plus the library's `organization:update` and member / invitation management                                                                          |
-| Organization `manager` | `onboarding:{read,review,export}`, `workflow:{read,write,publish}` and `agreement:{read,write}` and `customer:{read,write}`; nothing on `connector`, `encryption` or `audit` |
-| Platform `superadmin`  | Bypasses the organization check; user management without `impersonate`; creates no organization; an `admin` member of every organization                                     |
+| Role                   | Holds                                                                                                                                                                                            |
+| ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Organization `admin`   | Every permission above, plus the library's `organization:update` and member / invitation management                                                                                              |
+| Organization `manager` | `onboarding:{read,review,export}`, `workflow:{read,write,publish}` and `agreement:{read,write}` and `customer:{read,write}` and `settings:read`; nothing on `connector`, `encryption` or `audit` |
+| Platform `superadmin`  | Bypasses the organization check; user management without `impersonate`; creates no organization; an `admin` member of every organization                                                         |
 
 There is no `owner`: one `admin` role carries better-auth's creator rules (`creatorRole: 'admin'`), so
 only an admin grants, changes or invites that role and every organization keeps at least one. No role
@@ -3363,8 +3528,10 @@ state it:
 | `agreement:write`   | `POST /v1/admin/agreements`, `POST /v1/onboardings/:id/agreements`                                                                                                                     |
 | `customer:read`     | `GET /v1/admin/customers`, `GET /v1/admin/customers/:id`, `…/:id/onboardings`, `…/:id/agreements`, `…/:id/data`                                                                        |
 | `customer:write`    | `PATCH /v1/admin/customers/:id`                                                                                                                                                        |
+| `settings:read`     | `GET /v1/admin/organization/settings`                                                                                                                                                  |
+| `settings:write`    | `PATCH /v1/admin/organization/settings`                                                                                                                                                |
 
-That is 44 `@AdminRoute(` call sites. The agreement routes follow the same split:
+That is 46 `@AdminRoute(` call sites. The agreement routes follow the same split:
 `POST /v1/onboardings/:id/agreements/:agreementId/accept` carries no `@AdminRoute`, because it serves
 the end user's own onboarding flow. It is also not gated on the onboarding's lifecycle status — an
 approved customer still has to be able to accept a new version of the terms. It is gated on the
@@ -3687,12 +3854,20 @@ nothing. The sidebar lists only the sections the operator meets and drops a grou
 router wraps every section and detail route in `PermissionGate fallback="denied"`, so a forbidden
 URL shows the section's `PageHeader` over "No access to …". Controls the operator may not use are
 hidden, not disabled: `workflow:write` and `workflow:publish` on the workflow actions,
-`onboarding:export` and `onboarding:review` on the onboarding actions, `audit:read` on the details
+`onboarding:export` and `onboarding:review` on the onboarding actions, `settings:write` on the Customer data control, `audit:read` on the details
 page's Activity section, `connector:write` and `encryption:write` on their pages, and better-auth's
 `invitation:create`, `invitation:cancel`, `member:update` and `member:delete` on the Organization
 page. A gated area's queries live inside the gate's children. The sidebar footer shows the operator's
 name (email when there is none) with the role label under it: Super admin, Admin or Manager (`src/lib/role-labels.ts`, also used by the role pickers).
 `agreement:write` gates nothing yet, because the panel has no control that publishes or links an agreement, and `customer:write` gates nothing yet, because the panel cannot change a customer.
+
+The Organization page opens with a **Customer data** section behind `settings:read` (`PermissionGate fallback="hidden"`, so the
+query never fires without it), between the invite form and Members. It reads `GET /v1/admin/organization/settings` and shows the organization's default
+for what is kept once customer data is sent on (`LocalRecordSetting`, `useLocalRecordSetting`, `src/api/organization-settings/`). An
+operator with `settings:write` gets a select, "Keep the full record" or "Keep essentials only", applied on change, with a toast for
+the outcome; one without it sees the current value as text, because the panel hides controls rather than disabling them. The
+PATCH's answer seeds the query cache. A load failure shows the section's retry state
+([0064](decisions/0064-organization-local-record-default.md)).
 
 Every engine read and write fails with one class, `ApiError` (`src/services/api/api-error.ts`),
 registered as TanStack Query's `defaultError`
@@ -3973,7 +4148,9 @@ the `LoadFailure` not-found state. Onboardings is a table (workflow key, version
 completed) whose rows link to the onboarding details page by URL, with no import from
 `app/onboardings/`. Agreements is a table (key, type, version, accepted at, link to the onboarding).
 Collected data lists, per onboarding, a label and value per declared field, scalars as text and objects
-and arrays as compact JSON, then "Other data" when present. Its heading says that viewing the data is
+and arrays as compact JSON, then "Other data" when present. An onboarding whose `localRecordDroppedAt`
+is set shows a note, "Collected data was sent on to the client's system and is not kept here." with the
+date, instead of "No data collected.". Its heading says that viewing the data is
 recorded in the audit log, and its query (`customerQueries.data`) sets `gcTime: 0` and `staleTime: 0`,
 so the data is fetched once per visit and is not kept in the query cache. The client is
 `src/api/customers/admin-customer-details.ts`, Zod-projected, with `status` any non-empty string.

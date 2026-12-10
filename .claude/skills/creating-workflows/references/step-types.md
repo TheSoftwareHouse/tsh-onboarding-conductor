@@ -36,6 +36,7 @@ entry step — those names are what a `when`, a `fieldMapping` and a submit body
 | `manual-review`             | `approve`, `reject`, `invalid` (optional)                                                                        | —                                                                                                                 | none                                                                                                                                |
 | `http-call`                 | `success`                                                                                                        | `request`                                                                                                         | none                                                                                                                                |
 | `notify`                    | `success`                                                                                                        | `connector`, `recipientField`                                                                                     | none                                                                                                                                |
+| `send-customer-data`        | `success`                                                                                                        | `connector` with a non-empty `fieldMapping`                                                                       | none                                                                                                                                |
 | `connector-call`            | `success`, plus `rejected` when a connector declares `canReject`                                                 | `connectors`                                                                                                      | whatever `fields` declares                                                                                                          |
 | `wait-for-external`         | `received`                                                                                                       | `fields`                                                                                                          | whatever `fields` declares                                                                                                          |
 | `create-customer`           | `success`                                                                                                        | optional `acceptExisting` (boolean)                                                                               | —                                                                                                                                   |
@@ -43,6 +44,8 @@ entry step — those names are what a `when`, a `fieldMapping` and a submit body
 | `terminal`                  | none                                                                                                             | `outcome` (`approved` \| `rejected` \| `invalid`)                                                                 | none                                                                                                                                |
 
 `create-customer` publishes the workflow's customer: the compiler turns it into the root `customer` as `creates`, or as `either` when `acceptExisting` is `true`. A workflow with no such step that must start for an existing customer declares `"customer": { "mode": "requires-existing" }` at the root, with no `step`. The compiler refuses that root beside a `create-customer` step (`INVALID_VALUE` at `customer.mode`), a hand-written root that disagrees with the step (`customer.step` or `customer.mode`), and a `step` on a `requires-existing` root (`customer.step`).
+
+`send-customer-data` binds a `customer_data_delivery` connector (default `http_customer_data`) and sends exactly its `fieldMapping`, a payload key to a persisted field of a dominating step; the mapping is required and must not be empty (`INVALID_VALUE`). It collects nothing, so the client submits it with `{}`. The workflow fails to load with `INVALID_VALUE` at `steps[i]` unless the root `customer` is `requires-existing` or the `create-customer` step comes before it on every path. The endpoint is a connector setting, not step config; see `packages/docs/docs/guides/sending-customer-data.md`. Optional `localRecord` (`full` or `essentials`, anything else is `INVALID_VALUE`) chooses what the local record keeps once the onboarding finishes: `essentials` drops the onboarding's collected data and uploaded documents, in any terminal state, after a delivery this step acknowledged. Without it the organization's setting applies, read when the delivery is acknowledged. The compiler publishes it as a root `localRecords` entry naming the step; do not write that root key by hand.
 
 Composable types — the only ones that may appear in another step's `include` — are `form`,
 `contact-details`, `consents`, `identity-profile`, `address` and `questionnaire`.
@@ -80,6 +83,7 @@ listed for a type is `UNKNOWN_PROPERTY`.
 | `manual-review`             | —                                                                                            |
 | `http-call`                 | `connector`, `response`, `fieldMapping`                                                      |
 | `notify`                    | —                                                                                            |
+| `send-customer-data`        | `localRecord` (`full` \| `essentials`)                                                       |
 | `connector-call`            | `fields`, `canonical`                                                                        |
 | `wait-for-external`         | —                                                                                            |
 | `create-customer`           | —                                                                                            |
@@ -206,13 +210,14 @@ item and at least one captured document — every one of them from an ancestor. 
 A type that calls a connector declares a slot; a binding outside it is `INVALID_VALUE` at
 `steps[i].config.connector`.
 
-| Type                        | Accepts                                                              | Default        |
-| --------------------------- | -------------------------------------------------------------------- | -------------- |
-| `otp-verify`                | `otp_verification`                                                   | —              |
-| `kyc-identity-verification` | `kyc`                                                                | —              |
-| `notify`                    | `email_delivery`, `sms_delivery`                                     | —              |
-| `http-call`                 | `custom`                                                             | `http_request` |
-| `connector-call`            | no slot — full declarations, exactly as a compiled step carries them | —              |
+| Type                        | Accepts                                                              | Default              |
+| --------------------------- | -------------------------------------------------------------------- | -------------------- |
+| `otp-verify`                | `otp_verification`                                                   | —                    |
+| `kyc-identity-verification` | `kyc`                                                                | —                    |
+| `notify`                    | `email_delivery`, `sms_delivery`                                     | —                    |
+| `send-customer-data`        | `customer_data_delivery`                                             | `http_customer_data` |
+| `http-call`                 | `custom`                                                             | `http_request`       |
+| `connector-call`            | no slot — full declarations, exactly as a compiled step carries them | —                    |
 
 A binding carries `name` (a label for the connector inside the compiled step, independent of `id`),
 `id` (the adapter) and `type` (the capability). Only **`type`** is checked, and only against the
@@ -232,17 +237,18 @@ Every binding also takes the failure policy: `errorHandler`, `retry` (`maxAttemp
 0–5000) and up to three `fallback` entries of the same capability with different `id`s. What the
 author may add beside the derived keys differs: `otp-verify` accepts extra `fieldMapping` keys;
 `kyc-identity-verification` and `notify` accept extra `fieldMapping` and `config` (a
-provider-specific key belongs under `connector.config`, not on the step); `http-call` accepts none.
+provider-specific key belongs under `connector.config`, not on the step); `http-call` accepts none, and `send-customer-data` accepts only `fieldMapping`.
 An addition that would override a derived key is refused.
 
 Every registered adapter id, by `type`:
 
-| `type`             | Built-in                           | Fixture mocks                                         |
-| ------------------ | ---------------------------------- | ----------------------------------------------------- |
-| `kyc`              | `sumsub_kyc`, `veriff_kyc`         | `mock_kyc_1`, `mock_kyc_2`, `mock_sumsub_file_upload` |
-| `otp_verification` | `twilio_sms_otp`, `smtp_email_otp` | `mock_otp`                                            |
-| `email_delivery`   | `sendgrid_email`, `smtp`           | `mock_email_delivery`                                 |
-| `custom`           | `http_request`                     | `mock_async_callback`                                 |
+| `type`                   | Built-in                           | Fixture mocks                                         |
+| ------------------------ | ---------------------------------- | ----------------------------------------------------- |
+| `kyc`                    | `sumsub_kyc`, `veriff_kyc`         | `mock_kyc_1`, `mock_kyc_2`, `mock_sumsub_file_upload` |
+| `otp_verification`       | `twilio_sms_otp`, `smtp_email_otp` | `mock_otp`                                            |
+| `email_delivery`         | `sendgrid_email`, `smtp`           | `mock_email_delivery`                                 |
+| `customer_data_delivery` | `http_customer_data`               | `mock_customer_data_delivery`                         |
+| `custom`                 | `http_request`                     | `mock_async_callback`                                 |
 
 Each OTP adapter serves one channel: `twilio_sms_otp` for `sms`, `smtp_email_otp` for `email`.
 The step derives `operation` (`send` or `check`) and `channel` onto each declaration, so a flow

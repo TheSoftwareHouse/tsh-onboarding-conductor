@@ -7,6 +7,7 @@ import {
   DEFAULT_CONNECTOR_RETRY,
   WorkflowInvalidError,
 } from '.';
+import { validateAndNormalizeWorkflow } from './workflow-validator';
 import { validateAndNormalizeUntypedSteps } from './testing/untyped-steps.helper';
 
 const baseWorkflowFixture: Record<string, unknown> = {
@@ -131,9 +132,53 @@ describe('validateAndNormalizeWorkflow, given a document written as untyped step
   });
 
   it.each([...CONNECTOR_TYPES])('carries the declared %s connector type through', (type) => {
-    const normalized = validateAndNormalizeUntypedSteps(workflowWithConnector({ type }));
+    const input = workflowWithConnector({ type });
+    // A customer_data_delivery connector needs a customer, so the workflow requires an existing one.
+    input.customer = { mode: 'requires-existing' };
+
+    const normalized = validateAndNormalizeUntypedSteps(input);
 
     expect(normalized.stepsByName.collect_email.connectors[0].type).toBe(type);
+  });
+
+  describe('localRecords', () => {
+    const sendWorkflow = (localRecord?: string) => ({
+      id: 'send',
+      version: 1,
+      steps: [
+        {
+          name: 'collect',
+          type: 'form',
+          config: { fields: { firstName: { type: 'text', required: true } } },
+          edges: { success: 'send' },
+        },
+        {
+          name: 'send',
+          type: 'send-customer-data',
+          config: {
+            connector: { fieldMapping: { givenName: 'firstName' } },
+            ...(localRecord === undefined ? {} : { localRecord }),
+          },
+          edges: { success: 'done' },
+        },
+        { name: 'done', type: 'terminal', config: { outcome: 'approved' } },
+      ],
+      customer: { mode: 'requires-existing' },
+    });
+
+    it('carries a step choice through, and is empty when none is made', () => {
+      expect(validateAndNormalizeWorkflow(sendWorkflow('essentials')).localRecords).toEqual([
+        { step: 'send', localRecord: 'essentials' },
+      ]);
+      expect(validateAndNormalizeWorkflow(sendWorkflow()).localRecords).toEqual([]);
+    });
+
+    it('rejects a root localRecords an author wrote, since only a step publishes it', () => {
+      expectInvalid(
+        { ...sendWorkflow(), localRecords: [{ step: 'send', localRecord: 'full' }] },
+        'UNKNOWN_PROPERTY',
+      );
+    });
   });
 
   it('carries the connector id separately from its type', () => {

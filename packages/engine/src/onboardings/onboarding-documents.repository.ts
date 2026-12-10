@@ -1,4 +1,4 @@
-import { EntityManager } from 'typeorm';
+import { EntityManager, IsNull } from 'typeorm';
 import { OnboardingDocumentEntity } from './entity/onboarding-document.entity';
 
 export class OnboardingDocumentsRepository {
@@ -60,5 +60,20 @@ export class OnboardingDocumentsRepository {
     document.status = 'completed';
     document.completedAt = new Date();
     return repository.save(document);
+  }
+
+  /** The documents not yet erased: the ones a dropped local record still has to clear. */
+  async listByOnboarding(
+    manager: EntityManager,
+    onboardingId: string,
+  ): Promise<OnboardingDocumentEntity[]> {
+    return manager.getRepository(OnboardingDocumentEntity).find({
+      where: { onboardingId, erasedAt: IsNull() },
+      order: { createdAt: 'ASC' },
+    });
+  }
+
+  async markErased(manager: EntityManager, id: string, at: Date): Promise<void> {
+    await manager.getRepository(OnboardingDocumentEntity).update({ id }, { erasedAt: at });
   }
 }

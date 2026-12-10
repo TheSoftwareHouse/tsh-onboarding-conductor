@@ -1,7 +1,8 @@
-import type { ConnectorRejectionReason } from '@tsh/ddl-schema';
+import type { ConnectorRejectionReason, LocalRecord } from '@tsh/ddl-schema';
 import type { AgreementType } from '../agreements/agreement.types';
 import type { EncryptionKeyRotationInterval } from '../encryption/encryption-key-rotation';
 import type { ConnectorSelectionScope } from '../workflows/domain/connector-selection';
+import type { CustomerDataDeliveryFailureReason } from '../connectors/ports/customer-data-delivery';
 import { generateUuidV7 } from '../utils/uuid.util';
 
 /**
@@ -126,6 +127,11 @@ export const CONNECTOR_SETTINGS_ACTIONS = [
 
 export type ConnectorSettingsAuditAction = (typeof CONNECTOR_SETTINGS_ACTIONS)[number];
 
+/** An operator changing an organisation-wide setting on `/v1/admin/organization/settings`. */
+export const ORGANIZATION_SETTINGS_ACTIONS = ['organization.settings_changed'] as const;
+
+export type OrganizationSettingsAuditAction = (typeof ORGANIZATION_SETTINGS_ACTIONS)[number];
+
 /** An operator binding a workflow step's connector slot to another adapter, or reverting it. */
 export const WORKFLOW_ACTIONS = [
   'workflow.connector_selected',
@@ -166,6 +172,21 @@ export const CONNECTOR_OUTCOME_ACTIONS = [
 ] as const;
 
 export type ConnectorOutcomeAuditAction = (typeof CONNECTOR_OUTCOME_ACTIONS)[number];
+
+/**
+ * The consumer's endpoint acknowledged a customer's data, or did not. Filed against the
+ * onboarding. `delivered` is written with the submit that records the delivery; `delivery_failed`
+ * outlives the submit it failed. `local_record_dropped` is written with the finishing step that
+ * drops the record; `document_erase_failed` outlives the request, as an erase runs after commit.
+ */
+export const CUSTOMER_DATA_DELIVERY_ACTIONS = [
+  'customer_data.delivered',
+  'customer_data.delivery_failed',
+  'customer_data.local_record_dropped',
+  'customer_data.document_erase_failed',
+] as const;
+
+export type CustomerDataDeliveryAuditAction = (typeof CUSTOMER_DATA_DELIVERY_ACTIONS)[number];
 
 /**
  * A rejected or unhandled response on the `/v1` HTTP surface, written by the global exception
@@ -293,6 +314,7 @@ export type AuditAction =
   | WebhookAction
   | AdminAccessAction
   | ConnectorSettingsAuditAction
+  | OrganizationSettingsAuditAction
   | WorkflowAuditAction
   | OnboardingsExportAuditAction
   | ConnectorFailureAuditAction
@@ -300,6 +322,7 @@ export type AuditAction =
   | ApiFailureAuditAction
   | AgreementAuditAction
   | CustomerAuditAction
+  | CustomerDataDeliveryAuditAction
   | WorkflowDraftAuditAction
   | PendingConnectorAuditAction
   | EncryptionAuditAction
@@ -368,6 +391,7 @@ export const AUDIT_ACTION_ENTRY_TYPES: Record<AuditAction, AuditEntryType> = {
   // Connector credential changes.
   'connector_settings.updated': 'success',
   'connector_settings.deleted': 'success',
+  'organization.settings_changed': 'success',
 
   // Workflow connector bindings.
   'workflow.connector_selected': 'success',
@@ -396,6 +420,12 @@ export const AUDIT_ACTION_ENTRY_TYPES: Record<AuditAction, AuditEntryType> = {
   'agreement.version_published': 'success',
   'agreement.linked': 'success',
   'agreement.accepted': 'success',
+
+  // Customer data sent to the consumer's endpoint: acknowledged, or not.
+  'customer_data.delivered': 'success',
+  'customer_data.delivery_failed': 'failed',
+  'customer_data.local_record_dropped': 'success',
+  'customer_data.document_erase_failed': 'failed',
 
   // Customers: an external ID change went through.
   'customer.external_id_changed': 'success',
@@ -618,6 +648,26 @@ export type ConnectorSettingsAuditInput = {
   metadata: ConnectorSettingsAuditMetadata;
 };
 
+export const ORGANIZATION_SETTINGS_RESOURCE_TYPE = 'organization_settings';
+
+/** The organisation settings an audit row can name; today only the customer-data default. */
+export const ORGANIZATION_SETTINGS_AUDIT_SETTINGS = ['localRecord'] as const;
+
+/** `from` and `to` are the setting's old and new values; `resourceId` is the organization's id. */
+export type OrganizationSettingsAuditMetadata = {
+  setting: (typeof ORGANIZATION_SETTINGS_AUDIT_SETTINGS)[number];
+  from: string;
+  to: string;
+};
+
+export type OrganizationSettingsAuditInput = {
+  action: OrganizationSettingsAuditAction;
+  /** The operator who made the change, or the unknown-actor constant. */
+  actorId: string;
+  resourceId: string;
+  metadata: OrganizationSettingsAuditMetadata;
+};
+
 export const WORKFLOW_RESOURCE_TYPE = 'workflow';
 
 /** `resourceId` is the workflow key; `connectorId` is `null` when the selection was cleared. */
@@ -698,6 +748,59 @@ export type ConnectorFailureAuditInput = {
   metadata: ConnectorFailureAuditMetadata;
   /** Required here, not optional as on the insert: this row's write is deferred past its event. */
   stamp: AuditEventStamp;
+};
+
+/** Identifiers only: never a field value, the endpoint's URL, a header or an error message. */
+export type CustomerDataDeliveredAuditMetadata = {
+  stepName: string;
+  connectorId: string;
+  connectorName: string;
+  /** What the local record kept for this send, frozen when it was made. */
+  localRecord: LocalRecord;
+};
+
+export type CustomerDataDeliveredAuditInput = {
+  /** The onboarding whose customer data was delivered. */
+  resourceId: string;
+  metadata: CustomerDataDeliveredAuditMetadata;
+};
+
+/** The reason is the exception's value-free enum; `status` is the endpoint's response status. */
+export type CustomerDataDeliveryFailedAuditMetadata = {
+  stepName: string;
+  connectorId: string;
+  reason: CustomerDataDeliveryFailureReason;
+  status?: number;
+};
+
+export type CustomerDataDeliveryFailedAuditInput = {
+  /** The onboarding whose delivery failed. */
+  resourceId: string;
+  metadata: CustomerDataDeliveryFailedAuditMetadata;
+  /** Required here, not optional as on the insert: this row's write is deferred past its event. */
+  stamp: AuditEventStamp;
+};
+
+/** A count only: never a field value, a file name or an object key. */
+export type LocalRecordDroppedAuditMetadata = {
+  documentCount: number;
+};
+
+export type LocalRecordDroppedAuditInput = {
+  /** The onboarding whose local record was dropped. */
+  resourceId: string;
+  metadata: LocalRecordDroppedAuditMetadata;
+};
+
+/** The document's id only: never its file name or object key. */
+export type DocumentEraseFailedAuditMetadata = {
+  documentId: string;
+};
+
+export type DocumentEraseFailedAuditInput = {
+  /** The onboarding whose document could not be erased. */
+  resourceId: string;
+  metadata: DocumentEraseFailedAuditMetadata;
 };
 
 export type ConnectorOutcomeAuditMetadata = {

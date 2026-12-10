@@ -1,6 +1,9 @@
 import Ajv, { AnySchema, type ValidateFunction } from 'ajv';
 import { normalizeWorkflowAgreements } from './agreements/agreement.normalizer';
-import { normalizeWorkflowCustomer } from './customers/customer.normalizer';
+import {
+  normalizeWorkflowCustomer,
+  normalizeWorkflowLocalRecords,
+} from './customers/customer.normalizer';
 import {
   normalizeCondition,
   validateFieldDependencies,
@@ -191,7 +194,8 @@ const normalizeStepDefinition = (
   // Last, because a root declaration names a step and one of its fields: both have to be normalized
   // before the binding can be checked against them.
   const agreements = normalizeWorkflowAgreements(definition, stepsByName);
-  const customer = normalizeWorkflowCustomer(definition, stepsByName);
+  const customer = normalizeWorkflowCustomer(definition, stepsByName, initial);
+  const localRecords = normalizeWorkflowLocalRecords(definition, stepsByName);
 
   return {
     id: definition.id,
@@ -205,6 +209,7 @@ const normalizeStepDefinition = (
     scores,
     agreements,
     ...(customer === undefined ? {} : { customer }),
+    localRecords,
   };
 };
 

@@ -25,6 +25,9 @@ import {
 import { AgreementsService } from '../src/agreements/agreements.service';
 import { OnboardingAgreementsRepository } from '../src/onboardings/onboarding-agreements.repository';
 import { OnboardingsRepository } from '../src/onboardings/onboardings.repository';
+import { CustomerDataDeliveriesRepository } from '../src/customers/customer-data-deliveries.repository';
+import { LocalRecordDropService } from '../src/onboardings/local-record-drop.service';
+import { OrganizationSettingsService } from '../src/organization-settings/organization-settings.service';
 import { CustomersRepository } from '../src/customers/customers.repository';
 import { OrganizationsRepository } from '../src/organizations/organizations.repository';
 import { OnboardingsService } from '../src/onboardings/onboardings.service';
@@ -3679,6 +3682,9 @@ describe('OnboardingsController (e2e)', () => {
       getApp().get(OnboardingAgreementsRepository),
       getApp().get(OrganizationsRepository),
       getApp().get(CustomersRepository),
+      getApp().get(CustomerDataDeliveriesRepository),
+      getApp().get(OrganizationSettingsService),
+      getApp().get(LocalRecordDropService),
     );
 
     await expect(
@@ -3857,6 +3863,10 @@ describe('OnboardingsController (e2e)', () => {
       { name: '0005_single_admin_role_and_superadmin_membership_2056233600000' },
       { name: '0006_customers_2056320000000' },
       { name: '0007_drop_agreements_workflow_id_2056406400000' },
+      { name: '0009_customer_data_deliveries_2056579200000' },
+      { name: '0010_organization_settings_2056665600000' },
+      { name: '0012_local_record_drop_2056838400000' },
+      { name: '0013_validate_local_record_check_2056924800000' },
     ]);
 
     const tables = await dataSource.query(
@@ -3874,6 +3884,7 @@ describe('OnboardingsController (e2e)', () => {
       { table_name: 'audit_log' },
       { table_name: 'client_webhook_outbox' },
       { table_name: 'connectors' },
+      { table_name: 'customer_data_deliveries' },
       { table_name: 'customers' },
       { table_name: 'encryption_keys' },
       { table_name: 'migrations' },
@@ -3881,6 +3892,7 @@ describe('OnboardingsController (e2e)', () => {
       { table_name: 'onboarding_agreements' },
       { table_name: 'onboarding_documents' },
       { table_name: 'onboardings' },
+      { table_name: 'organization_settings' },
       { table_name: 'otp_challenges' },
       { table_name: 'workflow_connector_selections' },
       { table_name: 'workflow_versions' },
@@ -4007,6 +4019,13 @@ describe('OnboardingsController (e2e)', () => {
         column_name: 'customer_external_id',
         data_type: 'character varying',
         udt_name: 'varchar',
+        is_nullable: 'YES',
+        column_default: null,
+      },
+      {
+        column_name: 'local_record_dropped_at',
+        data_type: 'timestamp with time zone',
+        udt_name: 'timestamptz',
         is_nullable: 'YES',
         column_default: null,
       },

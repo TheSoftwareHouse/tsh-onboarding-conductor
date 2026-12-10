@@ -1,4 +1,5 @@
 import type {
+  LocalRecord,
   NormalizedFileField,
   NormalizedWorkflowAgreementDeclaration,
   NormalizedWorkflowConnectorDeclaration,
@@ -12,6 +13,7 @@ import type {
   WorkflowTransitionStatus,
 } from '@tsh/ddl-schema';
 import type { ConnectorExecutionContext } from '../../connectors/ports/connector-adapter.port';
+import type { CustomerDataDelivery } from '../../connectors/ports/customer-data-delivery';
 import type {
   ConnectorAdapterSummary,
   ConnectorExecutionPort,
@@ -354,6 +356,18 @@ export class Workflow {
     return this.definition.agreements.filter((declaration) => declaration.step === stepName);
   }
 
+  /** The local-record choice the given step declares, `null` when it declares none. */
+  findStepLocalRecord(stepName: string | null): LocalRecord | null {
+    if (stepName === null) {
+      return null;
+    }
+
+    return (
+      this.definition.localRecords.find((declaration) => declaration.step === stepName)
+        ?.localRecord ?? null
+    );
+  }
+
   getRootNotifyWebhook(): NormalizedWorkflowNotifyWebhookDeclaration | undefined {
     return this.definition.webhook?.notify;
   }
@@ -519,6 +533,7 @@ export class Workflow {
     const connectorContext = { ...onboardingContext, ...connectorData };
     const nextContext = { ...onboardingContext, ...acceptedData };
     let rejectionReason: WorkflowEvaluationRejectionReason | undefined;
+    let customerDataDeliveries: readonly CustomerDataDelivery[] = [];
 
     if (this.connectorExecutionPort) {
       const outcome = continuation
@@ -554,6 +569,8 @@ export class Workflow {
           nextState: terminalInvalidState,
         });
       }
+
+      customerDataDeliveries = outcome.customerDataDeliveries ?? [];
 
       if (outcome.isRejected()) {
         resolvedTrigger = 'rejected';
@@ -594,6 +611,7 @@ export class Workflow {
       terminalInvalidState,
       'terminal',
       transitionContext,
+      customerDataDeliveries,
     );
   }
 
@@ -607,6 +625,7 @@ export class Workflow {
     terminalInvalidState?: WorkflowNextState,
     invalidKind: 'terminal' | 'manual' = 'terminal',
     transitionContext?: Readonly<Record<string, unknown>>,
+    customerDataDeliveries: readonly CustomerDataDelivery[] = [],
   ): WorkflowEvaluationResult {
     const transition = currentStep.resolveTransition(
       trigger,
@@ -661,10 +680,17 @@ export class Workflow {
         nextState,
         resolvedRejectionReason ?? 'CONNECTOR_REJECTED',
         transition,
+        customerDataDeliveries,
       );
     }
 
-    return WorkflowEvaluationResult.accepted(acceptedData, currentStep.name, nextState, transition);
+    return WorkflowEvaluationResult.accepted(
+      acceptedData,
+      currentStep.name,
+      nextState,
+      transition,
+      customerDataDeliveries,
+    );
   }
 
   private buildTerminalInvalidState(

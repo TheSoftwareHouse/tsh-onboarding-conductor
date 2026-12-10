@@ -1,3 +1,4 @@
+import type { LocalRecord } from './customers/local-record';
 import type { WorkflowFieldTypeAlias, WorkflowFieldTypeName } from './fields/field-type.registry';
 import type { WorkflowFieldFormat } from './formats/field-format.registry';
 import type { NormalizedWorkflowCondition, RawWorkflowCondition } from './workflow-condition';
@@ -56,6 +57,9 @@ export const UNSAFE_NAMES: readonly string[] = Object.getOwnPropertyNames(Object
  */
 export const CUSTOM_CONNECTOR_TYPE = 'custom';
 
+/** The connector type a step carries to send a customer's data to the consumer's endpoint. */
+export const CUSTOMER_DATA_DELIVERY_CONNECTOR_TYPE = 'customer_data_delivery';
+
 export const CONNECTOR_TYPES = [
   // Identity and compliance.
   'kyc',
@@ -71,6 +75,8 @@ export const CONNECTOR_TYPES = [
   'payment',
   'e_signature',
   'document_storage',
+  // Handing a customer's collected data to the client's own system.
+  CUSTOMER_DATA_DELIVERY_CONNECTOR_TYPE,
   // No capability of its own.
   CUSTOM_CONNECTOR_TYPE,
 ] as const;
@@ -389,6 +395,12 @@ export const CUSTOMER_MODE = {
 
 export type WorkflowCustomerMode = (typeof CUSTOMER_MODE)[keyof typeof CUSTOMER_MODE];
 
+/** A step's choice of whether the local record is kept after it sends, declared at the root. */
+export type WorkflowLocalRecordDeclaration = {
+  readonly step: string;
+  readonly localRecord: LocalRecord;
+};
+
 /**
  * The customer an onboarding creates or requires, declared at the root like an agreement: the step whose
  * accepted submit creates it is named rather than implied. A `create-customer` step publishes the
@@ -494,6 +506,8 @@ export type CompiledWorkflowDefinition = {
   agreements?: RawWorkflowAgreementDeclaration[];
   /** Carried through the compile with `step` naming the compiled entry step. */
   customer?: WorkflowCustomerDeclaration;
+  /** Published by `send-customer-data` steps that set `localRecord`; `step` names the compiled step. */
+  localRecords?: WorkflowLocalRecordDeclaration[];
 };
 
 export type NormalizedWorkflowField = {
@@ -589,4 +603,6 @@ export type NormalizedWorkflowDefinition = {
   agreements: readonly NormalizedWorkflowAgreementDeclaration[];
   /** Absent on a workflow that declares no customer. */
   customer?: WorkflowCustomerDeclaration;
+  /** Empty on a workflow declaring none, so every consumer reads one shape. */
+  localRecords: readonly WorkflowLocalRecordDeclaration[];
 };

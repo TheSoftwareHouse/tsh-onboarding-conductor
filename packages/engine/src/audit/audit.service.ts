@@ -16,7 +16,10 @@ import {
   CONNECTOR_OUTCOME_ACTIONS,
   CONNECTOR_SETTINGS_ACTIONS,
   CONNECTOR_SETTINGS_RESOURCE_TYPE,
+  ORGANIZATION_SETTINGS_ACTIONS,
+  ORGANIZATION_SETTINGS_RESOURCE_TYPE,
   CUSTOMER_AUDIT_ACTIONS,
+  CUSTOMER_DATA_DELIVERY_ACTIONS,
   CUSTOMER_AUDIT_RESOURCE_TYPE,
   WORKFLOW_ACTIONS,
   WORKFLOW_RESOURCE_TYPE,
@@ -59,9 +62,21 @@ import {
   type ConnectorSettingsAuditAction,
   type ConnectorSettingsAuditInput,
   type ConnectorSettingsAuditMetadata,
+  type OrganizationSettingsAuditAction,
+  type OrganizationSettingsAuditInput,
+  type OrganizationSettingsAuditMetadata,
   type CustomerAuditAction,
   type CustomerAuditInput,
+  type CustomerDataDeliveredAuditInput,
+  type CustomerDataDeliveredAuditMetadata,
+  type CustomerDataDeliveryAuditAction,
+  type CustomerDataDeliveryFailedAuditInput,
+  type CustomerDataDeliveryFailedAuditMetadata,
   type CustomerDataReadAuditInput,
+  type DocumentEraseFailedAuditInput,
+  type DocumentEraseFailedAuditMetadata,
+  type LocalRecordDroppedAuditInput,
+  type LocalRecordDroppedAuditMetadata,
   type CustomerDataReadAuditMetadata,
   type CustomerExternalIdChangedAuditMetadata,
   type WorkflowAuditAction,
@@ -309,6 +324,37 @@ export class AuditService {
   }
 
   /**
+   * Records one change to an organisation setting.
+   *
+   * Writes in its own transaction, like `logConnectorSettingsChange`: the settings write it
+   * follows already committed, so this row has no other work to join. Metadata is limited to
+   * `setting`, `from` and `to` by {@link OrganizationSettingsAuditMetadata} and re-filtered on
+   * the way in.
+   */
+  async logOrganizationSettingsChange(
+    dataSource: DataSource,
+    input: OrganizationSettingsAuditInput,
+  ): Promise<unknown> {
+    this.assertOrganizationSettingsChangeAllowed(input.action);
+
+    return dataSource.transaction((manager) =>
+      this.repository.insert(manager, {
+        actorType: 'operator',
+        actorId: input.actorId === '' ? ADMIN_ACCESS_UNKNOWN_ACTOR : input.actorId,
+        action: input.action,
+        entryType: getAuditEntryType(input.action),
+        resourceType: ORGANIZATION_SETTINGS_RESOURCE_TYPE,
+        resourceId: input.resourceId,
+        metadata: this.filterOrganizationSettingsMetadata(input.metadata),
+        before: null,
+        after: null,
+        hashPrev: null,
+        hashSelf: null,
+      }),
+    );
+  }
+
+  /**
    * Records one credential change made through `/v1/admin/connectors`.
    *
    * Writes in its own transaction, like `logAdminAccess`: the settings write it
@@ -520,6 +566,104 @@ export class AuditService {
         hashPrev: null,
         hashSelf: null,
         stamp: input.stamp,
+      }),
+    );
+  }
+
+  /**
+   * Records that the consumer's endpoint acknowledged an onboarding's customer data, on the
+   * caller's manager so the row stands or falls with the delivery record it describes.
+   */
+  async logCustomerDataDelivered(
+    manager: EntityManager,
+    input: CustomerDataDeliveredAuditInput,
+  ): Promise<unknown> {
+    return this.repository.insert(manager, {
+      actorType: 'system',
+      actorId: 'engine',
+      action: 'customer_data.delivered',
+      entryType: getAuditEntryType('customer_data.delivered'),
+      resourceType: CONNECTOR_FAILURE_RESOURCE_TYPE,
+      resourceId: input.resourceId,
+      metadata: this.filterCustomerDataDeliveredMetadata(input.metadata),
+      before: null,
+      after: null,
+      hashPrev: null,
+      hashSelf: null,
+    });
+  }
+
+  /**
+   * Records that a delivery of customer data failed. Writes in its own transaction, like
+   * `logConnectorFailure` and for the same reason: the executor runs inside the submit's
+   * transaction, and a row on that manager would be rolled back with the failed submit.
+   */
+  async logCustomerDataDeliveryFailed(
+    dataSource: DataSource,
+    input: CustomerDataDeliveryFailedAuditInput,
+  ): Promise<unknown> {
+    return dataSource.transaction((manager) =>
+      this.repository.insert(manager, {
+        actorType: 'system',
+        actorId: 'engine',
+        action: 'customer_data.delivery_failed',
+        entryType: getAuditEntryType('customer_data.delivery_failed'),
+        resourceType: CONNECTOR_FAILURE_RESOURCE_TYPE,
+        resourceId: input.resourceId,
+        metadata: this.filterCustomerDataDeliveryFailedMetadata(input.metadata),
+        before: null,
+        after: null,
+        hashPrev: null,
+        hashSelf: null,
+        stamp: input.stamp,
+      }),
+    );
+  }
+
+  /**
+   * Records that an onboarding's local record was dropped, on the caller's manager so the row
+   * stands or falls with the drop it describes.
+   */
+  async logLocalRecordDropped(
+    manager: EntityManager,
+    input: LocalRecordDroppedAuditInput,
+  ): Promise<unknown> {
+    return this.repository.insert(manager, {
+      actorType: 'system',
+      actorId: 'engine',
+      action: 'customer_data.local_record_dropped',
+      entryType: getAuditEntryType('customer_data.local_record_dropped'),
+      resourceType: CONNECTOR_FAILURE_RESOURCE_TYPE,
+      resourceId: input.resourceId,
+      metadata: this.filterLocalRecordDroppedMetadata(input.metadata),
+      before: null,
+      after: null,
+      hashPrev: null,
+      hashSelf: null,
+    });
+  }
+
+  /**
+   * Records that a document could not be erased. Writes in its own transaction: the erase runs
+   * after the request's transaction has committed, and a failed erase must leave its trace.
+   */
+  async logDocumentEraseFailed(
+    dataSource: DataSource,
+    input: DocumentEraseFailedAuditInput,
+  ): Promise<unknown> {
+    return dataSource.transaction((manager) =>
+      this.repository.insert(manager, {
+        actorType: 'system',
+        actorId: 'engine',
+        action: 'customer_data.document_erase_failed',
+        entryType: getAuditEntryType('customer_data.document_erase_failed'),
+        resourceType: CONNECTOR_FAILURE_RESOURCE_TYPE,
+        resourceId: input.resourceId,
+        metadata: this.filterDocumentEraseFailedMetadata(input.metadata),
+        before: null,
+        after: null,
+        hashPrev: null,
+        hashSelf: null,
       }),
     );
   }
@@ -788,6 +932,10 @@ export class AuditService {
       return this.filterConnectorSettingsMetadata(metadata as ConnectorSettingsAuditMetadata);
     }
 
+    if (action !== undefined && this.isOrganizationSettingsAction(action)) {
+      return this.filterOrganizationSettingsMetadata(metadata as OrganizationSettingsAuditMetadata);
+    }
+
     if (action !== undefined && this.isWorkflowAction(action)) {
       return this.filterWorkflowMetadata(metadata as WorkflowConnectorSelectionAuditMetadata);
     }
@@ -816,6 +964,25 @@ export class AuditService {
       return action === 'customer.data_read'
         ? this.filterCustomerDataReadMetadata(metadata as CustomerDataReadAuditMetadata)
         : this.filterCustomerMetadata(metadata as CustomerExternalIdChangedAuditMetadata);
+    }
+
+    if (action !== undefined && this.isCustomerDataDeliveryAction(action)) {
+      switch (action) {
+        case 'customer_data.delivered':
+          return this.filterCustomerDataDeliveredMetadata(
+            metadata as CustomerDataDeliveredAuditMetadata,
+          );
+        case 'customer_data.local_record_dropped':
+          return this.filterLocalRecordDroppedMetadata(metadata as LocalRecordDroppedAuditMetadata);
+        case 'customer_data.document_erase_failed':
+          return this.filterDocumentEraseFailedMetadata(
+            metadata as DocumentEraseFailedAuditMetadata,
+          );
+        default:
+          return this.filterCustomerDataDeliveryFailedMetadata(
+            metadata as CustomerDataDeliveryFailedAuditMetadata,
+          );
+      }
     }
 
     if (action !== undefined && this.isWorkflowDraftAction(action)) {
@@ -954,6 +1121,13 @@ export class AuditService {
     metadata: ConnectorSettingsAuditMetadata,
   ): ConnectorSettingsAuditMetadata {
     return { connectorId: metadata.connectorId, keys: metadata.keys };
+  }
+
+  /** Allowlists organisation-settings metadata on the way in and again on the way out. */
+  private filterOrganizationSettingsMetadata(
+    metadata: OrganizationSettingsAuditMetadata,
+  ): OrganizationSettingsAuditMetadata {
+    return { setting: metadata.setting, from: metadata.from, to: metadata.to };
   }
 
   /** Allowlists workflow connector-selection metadata on the way in and again on the way out. */
@@ -1143,6 +1317,46 @@ export class AuditService {
     return safeMetadata;
   }
 
+  /** Allowlists the identifiers of a delivered row; there is no value, URL or header to keep. */
+  private filterCustomerDataDeliveredMetadata(
+    metadata: CustomerDataDeliveredAuditMetadata,
+  ): CustomerDataDeliveredAuditMetadata {
+    return {
+      stepName: metadata.stepName,
+      connectorId: metadata.connectorId,
+      connectorName: metadata.connectorName,
+      localRecord: metadata.localRecord,
+    };
+  }
+
+  private filterLocalRecordDroppedMetadata(
+    metadata: LocalRecordDroppedAuditMetadata,
+  ): LocalRecordDroppedAuditMetadata {
+    return { documentCount: metadata.documentCount };
+  }
+
+  private filterDocumentEraseFailedMetadata(
+    metadata: DocumentEraseFailedAuditMetadata,
+  ): DocumentEraseFailedAuditMetadata {
+    return { documentId: metadata.documentId };
+  }
+
+  /**
+   * Allowlists a failed row to the reason, the status, the step and the connector, never a message.
+   * The reason and status come first because the panel's activity log shows only the first three
+   * metadata pairs, and they are why the delivery failed.
+   */
+  private filterCustomerDataDeliveryFailedMetadata(
+    metadata: CustomerDataDeliveryFailedAuditMetadata,
+  ): CustomerDataDeliveryFailedAuditMetadata {
+    return {
+      reason: metadata.reason,
+      ...(metadata.status !== undefined && { status: metadata.status }),
+      stepName: metadata.stepName,
+      connectorId: metadata.connectorId,
+    };
+  }
+
   /**
    * Allowlists connector-outcome metadata both on the way in and again on the way out through the
    * admin list endpoint, mirroring `filterConnectorFailureMetadata`'s style. Optional fields are
@@ -1250,6 +1464,12 @@ export class AuditService {
     }
   }
 
+  private assertOrganizationSettingsChangeAllowed(action: OrganizationSettingsAuditAction): void {
+    if (!isAuditAction(ORGANIZATION_SETTINGS_ACTIONS, action)) {
+      throw new Error(`Unsupported organization settings audit action: ${action}`);
+    }
+  }
+
   private assertWorkflowChangeAllowed(action: WorkflowAuditAction): void {
     if (!isAuditAction(WORKFLOW_ACTIONS, action)) {
       throw new Error(`Unsupported workflow audit action: ${action}`);
@@ -1330,6 +1550,10 @@ export class AuditService {
     return isAuditAction(CONNECTOR_SETTINGS_ACTIONS, action);
   }
 
+  private isOrganizationSettingsAction(action: string): action is OrganizationSettingsAuditAction {
+    return isAuditAction(ORGANIZATION_SETTINGS_ACTIONS, action);
+  }
+
   private isWorkflowAction(action: string): action is WorkflowAuditAction {
     return isAuditAction(WORKFLOW_ACTIONS, action);
   }
@@ -1356,6 +1580,10 @@ export class AuditService {
 
   private isCustomerAction(action: string): action is CustomerAuditAction {
     return isAuditAction(CUSTOMER_AUDIT_ACTIONS, action);
+  }
+
+  private isCustomerDataDeliveryAction(action: string): action is CustomerDataDeliveryAuditAction {
+    return isAuditAction(CUSTOMER_DATA_DELIVERY_ACTIONS, action);
   }
 
   private isWorkflowDraftAction(action: string): action is WorkflowDraftAuditAction {

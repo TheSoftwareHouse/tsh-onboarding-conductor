@@ -37,6 +37,7 @@ const customerDataSchema = z.object({
       createdAt: z.string(),
       fields: z.array(z.object({ key: z.string(), label: z.string(), value: z.unknown() })),
       otherData: z.record(z.string(), z.unknown()).nullable(),
+      localRecordDroppedAt: z.string().nullable(),
     }),
   ),
 });
@@ -74,7 +75,10 @@ export interface CustomerDataField {
   value: unknown;
 }
 
-/** The data collected by one onboarding. `otherData` holds keys its workflow does not declare. */
+/**
+ * The data collected by one onboarding. `otherData` holds keys its workflow does not declare.
+ * `localRecordDroppedAt` is set once the engine dropped the collected data after sending it on.
+ */
 export interface CustomerOnboardingData {
   onboardingId: string;
   workflowKey: string;
@@ -82,6 +86,7 @@ export interface CustomerOnboardingData {
   createdAt: string;
   fields: CustomerDataField[];
   otherData: Record<string, unknown> | null;
+  localRecordDroppedAt: string | null;
 }
 
 /** A customer's collected data, newest onboarding first. Every read is audited by the engine. */

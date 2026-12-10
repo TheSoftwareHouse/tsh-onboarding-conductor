@@ -48,6 +48,10 @@ const CONFIG_HINTS: Readonly<Record<HintOwner, Readonly<Record<string, MemberHin
       errorsPath: 'Where the response lists field errors; by default, errors.',
       fieldMapping: 'Only to fill a placeholder from another field: placeholder → field.',
     },
+    [STEP_TYPE.sendCustomerData]: {
+      localRecord:
+        'full keeps the collected data and documents after a successful send; essentials drops them when the onboarding finishes, keeping only the essentials. Unset follows the organization setting.',
+    },
   },
   connector: {
     [ANY_STEP_TYPE]: {
@@ -70,6 +74,7 @@ const CONFIG_HINTS: Readonly<Record<HintOwner, Readonly<Record<string, MemberHin
 const CONFIG_LABELS: MemberHints = {
   url: 'URL',
   timeoutMs: 'Timeout (ms)',
+  localRecord: 'Local record',
 };
 
 function readOwn<T>(record: Readonly<Record<string, T>> | undefined, key: string): T | undefined {

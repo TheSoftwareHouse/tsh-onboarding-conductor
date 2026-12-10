@@ -30,6 +30,7 @@ describe('admin permissions', () => {
         'agreement:write',
         'customer:read',
         'customer:write',
+        'settings:read',
       ].sort(),
     );
   });
@@ -38,6 +39,12 @@ describe('admin permissions', () => {
     expect(held('manager').filter((permission) => permission.startsWith(`${resource}:`))).toEqual(
       [],
     );
+  });
+
+  it('lets manager read settings but not write them, and admin do both', () => {
+    expect(held('manager')).toContain('settings:read');
+    expect(held('manager')).not.toContain('settings:write');
+    expect(held('admin')).toEqual(expect.arrayContaining(['settings:read', 'settings:write']));
   });
 
   it('grants admin every engine permission and has no owner role', () => {

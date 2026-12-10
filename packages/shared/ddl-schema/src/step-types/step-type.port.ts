@@ -1,3 +1,4 @@
+import type { LocalRecord } from '../customers/local-record';
 import type { JsonSchemaFragment } from '../fields/field-type.port';
 import type { RawWorkflowCondition } from '../workflow-condition';
 import type {
@@ -168,6 +169,8 @@ export type StepPublication = {
   readonly createsCustomer?: true;
   /** With `createsCustomer`: the start may name an existing customer instead, so the mode is `either`. */
   readonly acceptsExistingCustomer?: true;
+  /** The step's own choice of whether the local record is kept after it sends; the compiler turns it into the root `localRecords`. */
+  readonly localRecord?: LocalRecord;
 };
 
 /**

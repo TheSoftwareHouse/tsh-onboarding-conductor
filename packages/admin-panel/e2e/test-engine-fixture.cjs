@@ -73,6 +73,15 @@ const ACCOUNTS = {
     hasPermission: true,
     withoutPermissions: ['customer:read'],
   },
+  // May read the organization settings but not change them: the panel shows the value as text.
+  'manager@example.com': {
+    id: 'user-manager',
+    twoFactorEnabled: true,
+    hasPermission: true,
+    withoutPermissions: ['settings:write'],
+    // The Organization page shows its sections only inside an organization.
+    organizations: [{ id: 'org-alpha', name: 'Alpha', slug: 'alpha' }],
+  },
   // Belongs to two organizations, so the panel offers its organization switcher.
   'switcher@example.com': {
     id: 'user-switcher',
@@ -104,6 +113,8 @@ function createSession(email, twoFactorEnabled) {
     hasPermission: ACCOUNTS[email].hasPermission,
     // As the engine's session hook does: a new session acts in the user's first organization.
     activeOrganizationId: organizationsOf(email)[0]?.id ?? null,
+    // The organization-settings default, held on the session so tests running in parallel never share it.
+    localRecord: 'full',
   };
 }
 
@@ -204,6 +215,19 @@ async function respondToAuth(request, response, pathname) {
     case 'GET /organization/list':
       sendJson(response, 200, session ? organizationsOf(session.email) : []);
       return true;
+
+    case 'GET /organization/get-full-organization': {
+      const organization = session
+        ? organizationsOf(session.email).find(({ id }) => id === session.activeOrganizationId)
+        : undefined;
+
+      sendJson(
+        response,
+        200,
+        organization ? { ...organization, members: [], invitations: [] } : null,
+      );
+      return true;
+    }
 
     case 'POST /organization/set-active': {
       const { organizationId } = await readJsonBody(request);
@@ -566,7 +590,7 @@ function sendJson(response, statusCode, payload) {
 function sendCorsHeaders(response) {
   response.setHeader('access-control-allow-origin', PANEL_ORIGIN);
   response.setHeader('access-control-allow-credentials', 'true');
-  response.setHeader('access-control-allow-methods', 'GET, POST, PUT, OPTIONS');
+  response.setHeader('access-control-allow-methods', 'GET, POST, PUT, PATCH, OPTIONS');
   response.setHeader('access-control-allow-headers', 'content-type');
   response.setHeader('access-control-max-age', '86400');
   response.setHeader('vary', 'origin');
@@ -736,6 +760,7 @@ const CUSTOMER_DETAILS = {
           { key: 'consent', label: 'Consent', value: true },
         ],
         otherData: { legacy_flag: 'kept' },
+        localRecordDroppedAt: null,
       },
     ],
   },
@@ -792,6 +817,8 @@ const ADMIN_PERMISSIONS = [
   'agreement:read',
   'agreement:write',
   'organization:update',
+  'settings:read',
+  'settings:write',
   'member:create',
   'member:update',
   'member:delete',
@@ -973,8 +1000,57 @@ async function respondToDraftRoute(request, response, pathname) {
   return false;
 }
 
+const ORGANIZATION_SETTINGS_PATH = '/v1/admin/organization/settings';
+const LOCAL_RECORD_VALUES = ['full', 'essentials'];
+
+/** Answers the organization-settings route, or returns false when the request is not one. */
+async function respondToOrganizationSettings(request, response, pathname) {
+  if (pathname !== ORGANIZATION_SETTINGS_PATH) {
+    return false;
+  }
+
+  sendCorsHeaders(response);
+
+  if (request.method === 'OPTIONS') {
+    response.writeHead(204);
+    response.end();
+    return true;
+  }
+
+  if (refuseAdminRequest(request, response)) {
+    return true;
+  }
+
+  const session = findSession(request);
+
+  if (request.method === 'PATCH') {
+    const { localRecord } = JSON.parse(await readBody(request));
+
+    if (!LOCAL_RECORD_VALUES.includes(localRecord)) {
+      sendJson(response, 400, {
+        statusCode: 400,
+        message: ['localRecord must be one of the following values: full, essentials'],
+        error: 'Bad Request',
+      });
+      return true;
+    }
+
+    session.localRecord = localRecord;
+  }
+
+  sendJson(response, 200, { localRecord: session?.localRecord ?? 'full' });
+  return true;
+}
+
 const server = http.createServer(async (request, response) => {
   const { pathname } = new URL(request.url || '/', `http://${HOST}`);
+
+  if (
+    request.headers.origin === PANEL_ORIGIN &&
+    (await respondToOrganizationSettings(request, response, pathname))
+  ) {
+    return;
+  }
 
   // Draft routes are not onboarding reads: they bypass the runner's onboarding request audit.
   if (pathname.startsWith('/v1/admin/workflows') && request.headers.origin === PANEL_ORIGIN) {

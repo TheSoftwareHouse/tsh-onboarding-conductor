@@ -91,7 +91,8 @@ which holds the flows the e2e suites run against, each written as `custom` steps
 compiled step each (a new fixture is written in specialized step types): `base`, `conditional-fields-and-transitions`, `file-upload`, `manual-review`,
 `otp-sms`, `otp-email-typed`, `sendgrid-email` and `scoring` — `otp-sms` is the one to copy for a code
 sent to a phone, `otp-email-typed` for a code sent by email, and `scoring` for named scores and
-score-conditioned transitions. The production reference
+score-conditioned transitions. `send-customer-data-drop` and `send-customer-data-default`, written
+in specialized step types, send customer data and drop or keep the local record (Story 3.3). The production reference
 flow is [`eu-b2c-individual-kyc-eea`](../workflows/built-in/), shipped built-in in both forms —
 revision 1 as `custom` steps, revision 2 (`-v2`) through the specialized types: EU B2C individual
 KYC across all 30 EEA states, where the applicant chooses between a passport and a national ID card.
@@ -401,8 +402,14 @@ A step names a type, its config, the fragments merged into it, and a target step
 ```
 
 Most steps compile to exactly one runtime step of the same name; a few types — `otp-verify`, a
-two-sided `document-capture` — compile to several, named `<step>_<key>`. Five rules are worth
+two-sided `document-capture` — compile to several, named `<step>_<key>`. Six rules are worth
 knowing before you start:
+
+**A step type can publish a root declaration.** `publish` returns it, and the compiler assembles every
+step's before any `compile` runs. `create-customer` publishes the root `customer`; `send-customer-data`
+publishes its optional `localRecord` as a root `localRecords` entry naming the compiled step, which
+the engine reads with `Workflow.findStepLocalRecord` and freezes at send (decision record
+[0065](decisions/0065-local-record-per-send-step.md)).
 
 **An edge names a step, not a compiled step.** The compiler resolves it to that step's entry step,
 so you never have to know that `capture_id_card` starts at `capture_id_card_front`. Every
@@ -604,7 +611,7 @@ When a provider needs real code — an SDK, a signature scheme, a non-JSON paylo
 An adapter declares an `id` — its own unique identifier, `smtp` — and a `type`, what it
 does, from `CONNECTOR_TYPES`: `kyc`, `kyb`, `aml`, `credit`, `otp_verification`,
 `email_delivery`, `sms_delivery`, `bank_verification`, `payment`, `e_signature`,
-`document_storage` and `custom`.
+`document_storage`, `customer_data_delivery` and `custom`.
 Two providers of the same capability share a value, so `sendgrid_email` and `smtp` are both
 `email_delivery`, and `custom` covers a connector with no capability of its own. The capability
 groups connectors for an operator; it never changes how one is invoked. `execute` receives the declaration,
@@ -670,6 +677,14 @@ unconfigured and raises `503 CONNECTOR_NOT_CONFIGURED` at execution time. An ada
    shipped Veriff family carries Sumsub's `levelName` and `questionnaireDefinitionId` for that
    reason. The page lists adapters in the `fixtures` scope only outside production.
 
+A `customer_data_delivery` adapter (the capability of the `send-customer-data` step) has one extra
+duty: it answers `ConnectorExecutionResult.accepted()` when the destination acknowledged the data, or
+throws `CustomerDataDeliveryFailedException` (`ports/customer-data-delivery.ts`) when it did not,
+with a `reason` of `timeout`, `network` or `status`. It returns neither `rejected` nor `invalidData`.
+The engine records an acknowledged delivery and audits a failed one by the connector type, so the
+adapter writes neither. [http-customer-data.connector.ts](../packages/engine/src/connectors/adapters/built-in/http-customer-data.connector.ts)
+is the reference.
+
 Workflows then reach your adapter by its `id`, which a step's connector declaration names directly
 (`{"name": "...", "id": "smtp", "type": "email_delivery"}`). `fieldMapping` and
 `optionalFieldMapping` are the two channels from onboarding data into it. What they may name is
@@ -677,7 +692,7 @@ settled at load time: a source field must be written in the same step, or in a s
 passes through — except for an optional mapping, which is exempt from that second half precisely
 because it declares a source that may be absent. Nothing else in the engine changes.
 
-Adapters shipped today: `http_request`, `sendgrid_email`, `smtp`, `smtp_email_otp`, `sumsub_kyc`,
+Adapters shipped today: `http_request`, `http_customer_data`, `sendgrid_email`, `smtp`, `smtp_email_otp`, `sumsub_kyc`,
 `twilio_sms_otp`, `veriff_kyc`, and the `mock_*` fixtures used by the example workflows. A one-time-code provider
 extends a base class instead of implementing the port: see
 [Add an OTP provider](#add-an-otp-provider).

@@ -49,6 +49,16 @@ export class CustomerOnboardingDataResponseDto {
       'definition is no longer available. `null` when there are none.',
   })
   otherData!: Record<string, unknown> | null;
+
+  @ApiProperty({
+    type: String,
+    format: 'date-time',
+    nullable: true,
+    description:
+      'When the collected data and documents were dropped after being sent on. `null` when they ' +
+      'are kept.',
+  })
+  localRecordDroppedAt!: string | null;
 }
 
 /** The data collected about a customer, per onboarding, newest first. */

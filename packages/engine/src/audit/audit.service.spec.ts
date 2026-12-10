@@ -1172,6 +1172,110 @@ describe('AuditService', () => {
     });
   });
 
+  describe('organization settings changes', () => {
+    function createSut() {
+      const repository = {
+        insert: jest.fn(),
+        findByFilters: jest.fn(),
+      } as unknown as jest.Mocked<Pick<AuditRepository, 'insert' | 'findByFilters'>>;
+      const manager = createManager();
+      const dataSource = {
+        transaction: jest.fn(async (callback: (tx: EntityManager) => unknown) => callback(manager)),
+      } as unknown as DataSource;
+
+      return {
+        repository,
+        manager,
+        dataSource,
+        sut: new AuditService(repository as unknown as AuditRepository),
+      };
+    }
+
+    it('writes a settings-changed row against the organization settings type, in its own transaction', async () => {
+      const { sut, repository, manager, dataSource } = createSut();
+
+      await sut.logOrganizationSettingsChange(dataSource, {
+        action: 'organization.settings_changed',
+        actorId: 'operator-oid',
+        resourceId: 'org-1',
+        metadata: { setting: 'localRecord', from: 'none', to: 'full' },
+      });
+
+      expect(dataSource.transaction).toHaveBeenCalledTimes(1);
+      expect(repository.insert).toHaveBeenCalledWith(manager, {
+        actorType: 'operator',
+        actorId: 'operator-oid',
+        action: 'organization.settings_changed',
+        entryType: 'success',
+        resourceType: 'organization_settings',
+        resourceId: 'org-1',
+        metadata: { setting: 'localRecord', from: 'none', to: 'full' },
+        before: null,
+        after: null,
+        hashPrev: null,
+        hashSelf: null,
+      });
+    });
+
+    it('rejects an action outside the organization settings allowlist', async () => {
+      const { sut, dataSource } = createSut();
+
+      await expect(
+        sut.logOrganizationSettingsChange(dataSource, {
+          action: 'organization.invented',
+          actorId: 'operator-oid',
+          resourceId: 'org-1',
+          metadata: { setting: 'localRecord', from: 'none', to: 'full' },
+        } as never),
+      ).rejects.toThrow(/Unsupported organization settings audit action/);
+
+      expect(dataSource.transaction).not.toHaveBeenCalled();
+    });
+
+    it('returns organization settings metadata through the list endpoint with smuggled keys stripped', async () => {
+      const repository = {
+        insert: jest.fn(),
+        findByFilters: jest.fn(),
+      } as unknown as jest.Mocked<Pick<AuditRepository, 'insert' | 'findByFilters'>>;
+      const sut = new AuditService(repository as unknown as AuditRepository);
+      repository.findByFilters.mockResolvedValue({
+        items: [
+          Object.assign(new AuditLogEntity(), {
+            id: '01912345-6789-7abc-8def-0123456789af',
+            occurredAt: new Date('2026-07-21T10:00:00.000Z'),
+            actorType: 'operator',
+            actorId: 'operator-oid',
+            action: 'organization.settings_changed',
+            resourceType: 'organization_settings',
+            resourceId: 'org-1',
+            metadata: {
+              setting: 'localRecord',
+              from: 'none',
+              to: 'full',
+              smuggledValue: 'should-not-surface',
+            },
+            before: null,
+            after: null,
+            hashPrev: null,
+            hashSelf: null,
+          }),
+        ],
+        total: 1,
+        page: 1,
+        limit: 20,
+        totalPages: 1,
+      });
+
+      const result = await sut.list(createManager());
+
+      expect(result.items[0].metadata).toEqual({
+        setting: 'localRecord',
+        from: 'none',
+        to: 'full',
+      });
+    });
+  });
+
   describe('workflow connector selections', () => {
     function createSut() {
       const repository = {
@@ -2288,6 +2392,194 @@ describe('AuditService', () => {
       ).rejects.toThrow(/Unsupported customer audit action/);
 
       expect(repository.insert).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('customer data deliveries', () => {
+    const ONBOARDING_ID = '01912345-6789-7abc-8def-0123456789aa';
+
+    function createSut() {
+      const repository = {
+        insert: jest.fn(),
+        findByFilters: jest.fn(),
+      } as unknown as jest.Mocked<Pick<AuditRepository, 'insert' | 'findByFilters'>>;
+      const manager = createManager();
+      const dataSource = {
+        transaction: jest.fn(async (callback: (tx: EntityManager) => unknown) => callback(manager)),
+      } as unknown as DataSource;
+
+      return {
+        repository,
+        manager,
+        dataSource,
+        sut: new AuditService(repository as unknown as AuditRepository),
+      };
+    }
+
+    it('files a delivered row as a success on the caller manager, keeping only identifiers', async () => {
+      const { sut, repository, manager } = createSut();
+
+      await sut.logCustomerDataDelivered(manager, {
+        resourceId: ONBOARDING_ID,
+        metadata: {
+          stepName: 'send',
+          connectorId: 'http_customer_data',
+          connectorName: 'crm',
+          localRecord: 'essentials',
+          url: 'https://secret.example',
+        } as never,
+      });
+
+      expect(repository.insert).toHaveBeenCalledWith(manager, {
+        actorType: 'system',
+        actorId: 'engine',
+        action: 'customer_data.delivered',
+        entryType: 'success',
+        resourceType: 'onboarding',
+        resourceId: ONBOARDING_ID,
+        metadata: {
+          stepName: 'send',
+          connectorId: 'http_customer_data',
+          connectorName: 'crm',
+          localRecord: 'essentials',
+        },
+        before: null,
+        after: null,
+        hashPrev: null,
+        hashSelf: null,
+      });
+    });
+
+    it('files a failed row as failed in its own transaction, with the stamp and ordered keys', async () => {
+      const { sut, repository, manager, dataSource } = createSut();
+      const stamp: AuditEventStamp = {
+        id: '01912345-6789-7abc-8def-0123456789ab',
+        occurredAt: new Date('2026-01-01T00:00:00.000Z'),
+      };
+
+      await sut.logCustomerDataDeliveryFailed(dataSource, {
+        resourceId: ONBOARDING_ID,
+        metadata: {
+          stepName: 'send',
+          connectorId: 'http_customer_data',
+          reason: 'status',
+          status: 503,
+        },
+        stamp,
+      });
+
+      expect(dataSource.transaction).toHaveBeenCalledTimes(1);
+      expect(repository.insert).toHaveBeenCalledWith(manager, {
+        actorType: 'system',
+        actorId: 'engine',
+        action: 'customer_data.delivery_failed',
+        entryType: 'failed',
+        resourceType: 'onboarding',
+        resourceId: ONBOARDING_ID,
+        metadata: {
+          stepName: 'send',
+          connectorId: 'http_customer_data',
+          reason: 'status',
+          status: 503,
+        },
+        before: null,
+        after: null,
+        hashPrev: null,
+        hashSelf: null,
+        stamp,
+      });
+      // Reason and status first: the panel's activity log shows only the first three pairs.
+      expect(Object.keys(repository.insert.mock.calls[0][1].metadata)).toEqual([
+        'reason',
+        'status',
+        'stepName',
+        'connectorId',
+      ]);
+    });
+
+    it('drops the status when the failure carried none', async () => {
+      const { sut, repository, dataSource } = createSut();
+
+      await sut.logCustomerDataDeliveryFailed(dataSource, {
+        resourceId: ONBOARDING_ID,
+        metadata: { stepName: 'send', connectorId: 'http_customer_data', reason: 'timeout' },
+        stamp: { id: '01912345-6789-7abc-8def-0123456789ab', occurredAt: new Date() },
+      });
+
+      expect(repository.insert.mock.calls[0][1].metadata).toEqual({
+        stepName: 'send',
+        connectorId: 'http_customer_data',
+        reason: 'timeout',
+      });
+    });
+  });
+
+  describe('local record drop', () => {
+    const ONBOARDING_ID = '01912345-6789-7abc-8def-0123456789aa';
+
+    function createSut() {
+      const repository = {
+        insert: jest.fn(),
+        findByFilters: jest.fn(),
+      } as unknown as jest.Mocked<Pick<AuditRepository, 'insert' | 'findByFilters'>>;
+      const manager = createManager();
+      const dataSource = {
+        transaction: jest.fn(async (callback: (tx: EntityManager) => unknown) => callback(manager)),
+      } as unknown as DataSource;
+
+      return {
+        repository,
+        manager,
+        dataSource,
+        sut: new AuditService(repository as unknown as AuditRepository),
+      };
+    }
+
+    it('files a drop as a success on the caller manager, keeping only the count', async () => {
+      const { sut, repository, manager } = createSut();
+
+      await sut.logLocalRecordDropped(manager, {
+        resourceId: ONBOARDING_ID,
+        metadata: { documentCount: 2, context: { secret: 'x' } } as never,
+      });
+
+      expect(repository.insert).toHaveBeenCalledWith(manager, {
+        actorType: 'system',
+        actorId: 'engine',
+        action: 'customer_data.local_record_dropped',
+        entryType: 'success',
+        resourceType: 'onboarding',
+        resourceId: ONBOARDING_ID,
+        metadata: { documentCount: 2 },
+        before: null,
+        after: null,
+        hashPrev: null,
+        hashSelf: null,
+      });
+    });
+
+    it('files an erase failure as failed in its own transaction, keeping only the document id', async () => {
+      const { sut, repository, manager, dataSource } = createSut();
+
+      await sut.logDocumentEraseFailed(dataSource, {
+        resourceId: ONBOARDING_ID,
+        metadata: { documentId: 'doc-1', objectKey: 'secret/key' } as never,
+      });
+
+      expect(dataSource.transaction).toHaveBeenCalledTimes(1);
+      expect(repository.insert).toHaveBeenCalledWith(manager, {
+        actorType: 'system',
+        actorId: 'engine',
+        action: 'customer_data.document_erase_failed',
+        entryType: 'failed',
+        resourceType: 'onboarding',
+        resourceId: ONBOARDING_ID,
+        metadata: { documentId: 'doc-1' },
+        before: null,
+        after: null,
+        hashPrev: null,
+        hashSelf: null,
+      });
     });
   });
 

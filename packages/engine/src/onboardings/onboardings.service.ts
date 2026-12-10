@@ -4,6 +4,8 @@ import { AgreementsService } from '../agreements/agreements.service';
 import { AgreementVersionEntity } from '../agreements/entity/agreement-version.entity';
 import { AgreementNotFoundException } from '../agreements/errors/agreement-not-found.exception';
 import { AgreementNotPublishedException } from '../agreements/errors/agreement-not-published.exception';
+import type { CustomerDataDelivery } from '../connectors/ports/customer-data-delivery';
+import { CustomerDataDeliveriesRepository } from '../customers/customer-data-deliveries.repository';
 import { CustomersRepository } from '../customers/customers.repository';
 import { CustomerExternalIdTakenError } from '../customers/errors/customer-external-id-taken.error';
 import { CustomerExternalIdNotAcceptedException } from './errors/customer-external-id-not-accepted.exception';
@@ -43,8 +45,10 @@ import { AuditService, RejectedAttemptOutcome } from '../audit/audit.service';
 import type { AuditOnboardingSnapshot } from '../audit/audit.types';
 import { markAuditRecorded } from '../audit/audit-recorded.marker';
 import { toPaginatedMeta } from '../pagination';
+import { OrganizationSettingsService } from '../organization-settings/organization-settings.service';
 import { OrganizationsRepository } from '../organizations/organizations.repository';
 import { OnboardingAgreementsRepository } from './onboarding-agreements.repository';
+import { LocalRecordDropService } from './local-record-drop.service';
 import { OnboardingsRepository } from './onboardings.repository';
 import type { Workflow } from '../workflows/domain/workflow';
 import { WorkflowEntity } from '../workflows/entity/workflow.entity';
@@ -91,6 +95,9 @@ export class OnboardingsService {
     private readonly onboardingAgreementsRepository: OnboardingAgreementsRepository,
     private readonly organizationsRepository: OrganizationsRepository,
     private readonly customersRepository: CustomersRepository,
+    private readonly customerDataDeliveriesRepository: CustomerDataDeliveriesRepository,
+    private readonly organizationSettingsService: OrganizationSettingsService,
+    private readonly localRecordDropService: LocalRecordDropService,
   ) {}
 
   async start(dto: CreateOnboardingDto): Promise<CreateOnboardingResponseDto> {
@@ -495,6 +502,8 @@ export class OnboardingsService {
       onboarding.workflowVersionId,
     );
 
+    let recordDropped = false;
+
     try {
       const response = await this.dataSource.transaction(async (manager) => {
         await this.onboardingsRepository.lockAndRefreshPreflight(manager, onboarding);
@@ -544,12 +553,21 @@ export class OnboardingsService {
           manualTrigger: trigger,
         });
 
+        // The last write: it clears the context the writes above may still read.
+        recordDropped = await this.dropLocalRecordIfDue(manager, onboarding);
+
         return {
           appliedStep,
           status: onboarding.status,
           currentStep: onboarding.currentStep,
         };
       });
+
+      // Erased before notify: eraseDocuments never throws, notify may.
+
+      if (recordDropped) {
+        await this.localRecordDropService.eraseDocuments(onboarding.id);
+      }
 
       await this.webhookService.notify(onboarding, workflow);
 
@@ -594,6 +612,8 @@ export class OnboardingsService {
     const workflow = await this.workflowRegistryService.getByVersionId(
       onboarding.workflowVersionId,
     );
+
+    let recordDropped = false;
 
     try {
       const response = await this.dataSource.transaction(async (manager) => {
@@ -657,6 +677,14 @@ export class OnboardingsService {
           await this.createDeclaredCustomer(manager, workflow, appliedStep ?? null, onboarding);
         }
 
+        await this.recordCustomerDataDeliveries(
+          manager,
+          workflow,
+          evaluationResult.getCustomerDataDeliveries(),
+          appliedStep ?? null,
+          onboarding,
+        );
+
         await this.onboardingsRepository.saveLocked(manager, onboarding);
         await this.auditService.log(manager, {
           action: 'onboarding.state_transition',
@@ -678,6 +706,9 @@ export class OnboardingsService {
           });
         }
 
+        // The last write: it clears the context the writes above may still read.
+        recordDropped = await this.dropLocalRecordIfDue(manager, onboarding);
+
         return {
           appliedStep: appliedStep ?? null,
           status: onboarding.status,
@@ -685,6 +716,12 @@ export class OnboardingsService {
           rejectionReason: onboarding.rejectionReason,
         } satisfies SubmitOnboardingResponseDto;
       });
+
+      // Erased before notify: eraseDocuments never throws, notify may.
+
+      if (recordDropped) {
+        await this.localRecordDropService.eraseDocuments(onboarding.id);
+      }
 
       await this.webhookService.notify(onboarding, workflow);
 
@@ -721,6 +758,20 @@ export class OnboardingsService {
 
       throw error;
     }
+  }
+
+  /** Drops the local record when the finishing step is due to, and persists the cleared row. */
+  private async dropLocalRecordIfDue(
+    manager: EntityManager,
+    onboarding: OnboardingEntity,
+  ): Promise<boolean> {
+    const dropped = await this.localRecordDropService.dropIfDue(manager, onboarding);
+
+    if (dropped) {
+      await this.onboardingsRepository.saveLocked(manager, onboarding);
+    }
+
+    return dropped;
   }
 
   /**
@@ -837,6 +888,56 @@ export class OnboardingsService {
 
       return agreement;
     });
+  }
+
+  /**
+   * Records each acknowledged delivery of the customer's data, in the transaction that applied
+   * the step, so a delivery is never on record for a move that rolled back. What the local record
+   * keeps is frozen here: the step's own choice, else the organization's, read in this transaction.
+   */
+  private async recordCustomerDataDeliveries(
+    manager: EntityManager,
+    workflow: Workflow,
+    deliveries: readonly CustomerDataDelivery[],
+    appliedStep: string | null,
+    onboarding: OnboardingEntity,
+  ): Promise<void> {
+    if (deliveries.length === 0) {
+      return;
+    }
+
+    // The step type requires the customer declaration to come first, so the customer exists.
+    if (onboarding.customerId === null || appliedStep === null) {
+      throw new Error(
+        `Onboarding ${onboarding.id} delivered customer data without a customer or an applied step`,
+      );
+    }
+
+    const localRecord =
+      workflow.findStepLocalRecord(appliedStep) ??
+      (await this.organizationSettingsService.getLocalRecord(manager, onboarding.organizationId));
+
+    for (const delivery of deliveries) {
+      await this.customerDataDeliveriesRepository.create(manager, {
+        onboardingId: onboarding.id,
+        customerId: onboarding.customerId,
+        organizationId: onboarding.organizationId,
+        stepName: appliedStep,
+        connectorId: delivery.connectorId,
+        connectorName: delivery.connectorName,
+        deliveredAt: delivery.deliveredAt,
+        localRecord,
+      });
+      await this.auditService.logCustomerDataDelivered(manager, {
+        resourceId: onboarding.id,
+        metadata: {
+          stepName: appliedStep,
+          connectorId: delivery.connectorId,
+          connectorName: delivery.connectorName,
+          localRecord,
+        },
+      });
+    }
   }
 
   /**

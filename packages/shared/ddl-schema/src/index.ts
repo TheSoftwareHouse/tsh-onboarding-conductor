@@ -2,6 +2,11 @@ export const ddlSchemaPackageName = '@tsh/ddl-schema';
 
 export * from './workflow-contract';
 export {
+  DEFAULT_LOCAL_RECORD,
+  LOCAL_RECORD_VALUES,
+  type LocalRecord,
+} from './customers/local-record';
+export {
   WORKFLOW_INVALID,
   WorkflowInvalidError,
   validateAndNormalizeWorkflow,
