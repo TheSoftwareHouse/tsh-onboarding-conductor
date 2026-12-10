@@ -21,6 +21,7 @@ export interface InitialOnboardingData {
   pendingConnector: OnboardingEntity['pendingConnector'];
   customerId: string | null;
   customerExternalId: string | null;
+  businessExternalId: string | null;
 }
 
 export class OnboardingsRepository {
@@ -66,6 +67,7 @@ export class OnboardingsRepository {
       pendingConnector: persistedOnboarding.pendingConnector,
       customerId: persistedOnboarding.customerId,
       customerExternalId: persistedOnboarding.customerExternalId,
+      businessExternalId: persistedOnboarding.businessExternalId,
     });
   }
 

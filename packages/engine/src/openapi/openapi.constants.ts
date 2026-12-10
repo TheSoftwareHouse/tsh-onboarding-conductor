@@ -78,6 +78,12 @@ export const API_TAGS = {
       "clear that ID. Changing it also rewrites the copy on the customer's unfinished " +
       'onboardings. Requires an operator session.',
   },
+  adminBusinesses: {
+    name: 'Admin: businesses',
+    description:
+      "The organization's businesses: the page of them, one by id, and the onboardings of a " +
+      'business. Read only: a business is created by an onboarding. Requires an operator session.',
+  },
   adminWorkflows: {
     name: 'Admin: workflows',
     description:

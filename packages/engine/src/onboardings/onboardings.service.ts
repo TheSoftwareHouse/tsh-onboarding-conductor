@@ -5,8 +5,13 @@ import { AgreementVersionEntity } from '../agreements/entity/agreement-version.e
 import { AgreementNotPublishedException } from '../agreements/errors/agreement-not-published.exception';
 import type { CustomerDataDelivery } from '../connectors/ports/customer-data-delivery';
 import { CustomerDataDeliveriesRepository } from '../customers/customer-data-deliveries.repository';
+import { BusinessesRepository } from '../businesses/businesses.repository';
+import { BusinessExternalIdTakenError } from '../businesses/errors/business-external-id-taken.error';
 import { CustomersRepository } from '../customers/customers.repository';
 import { CustomerExternalIdTakenError } from '../customers/errors/customer-external-id-taken.error';
+import { BusinessExternalIdNotAcceptedException } from './errors/business-external-id-not-accepted.exception';
+import { BusinessExternalIdTakenException } from './errors/business-external-id-taken.exception';
+import { BusinessIdNotAcceptedException } from './errors/business-id-not-accepted.exception';
 import { CustomerExternalIdNotAcceptedException } from './errors/customer-external-id-not-accepted.exception';
 import { CustomerExternalIdTakenException } from './errors/customer-external-id-taken.exception';
 import { CustomerIdNotAcceptedException } from './errors/customer-id-not-accepted.exception';
@@ -91,6 +96,7 @@ export class OnboardingsService {
     private readonly organizationsRepository: OrganizationsRepository,
     private readonly customersRepository: CustomersRepository,
     private readonly customerDataDeliveriesRepository: CustomerDataDeliveriesRepository,
+    private readonly businessesRepository: BusinessesRepository,
   ) {}
 
   async start(dto: CreateOnboardingDto): Promise<CreateOnboardingResponseDto> {
@@ -121,6 +127,18 @@ export class OnboardingsService {
       throw new CustomerIdRequiredException();
     } else if (externalId !== null && declaration === undefined) {
       throw new CustomerExternalIdNotAcceptedException();
+    }
+
+    const businessDeclaration = workflow.findBusinessDeclaration();
+    const businessExternalId = dto.businessExternalId ?? null;
+
+    // Refused before any lookup, so the key cannot be used to probe businesses.
+    if ((dto.businessId ?? null) !== null) {
+      throw new BusinessIdNotAcceptedException();
+    }
+
+    if (businessExternalId !== null && businessDeclaration === undefined) {
+      throw new BusinessExternalIdNotAcceptedException();
     }
 
     const onboardingId = generateUuidV7();
@@ -170,6 +188,21 @@ export class OnboardingsService {
         }
       }
 
+      if (businessExternalId !== null) {
+        // Same order as the customer's: lock first, so a concurrent start waits and then sees us.
+        await this.businessesRepository.lockExternalId(manager, organizationId, businessExternalId);
+
+        if (
+          await this.businessesRepository.isExternalIdClaimed(
+            manager,
+            organizationId,
+            businessExternalId,
+          )
+        ) {
+          throw new BusinessExternalIdTakenException();
+        }
+      }
+
       const createdOnboarding = await this.onboardingsRepository.createInitial(manager, {
         id: onboardingId,
         organizationId,
@@ -184,6 +217,7 @@ export class OnboardingsService {
         pendingConnector: null,
         customerId,
         customerExternalId,
+        businessExternalId,
       });
 
       // `createInitial` returns a freshly saved row, not a joined read, so the relation
@@ -384,6 +418,7 @@ export class OnboardingsService {
         // Only an approval accepts the step; a rejection or an invalid verdict creates nothing.
         if (trigger === 'manual.approve') {
           await this.createDeclaredCustomer(manager, workflow, appliedStep ?? null, onboarding);
+          await this.createDeclaredBusiness(manager, workflow, appliedStep ?? null, onboarding);
         }
 
         await this.onboardingsRepository.saveLocked(manager, onboarding);
@@ -511,6 +546,7 @@ export class OnboardingsService {
         // rejection or a failure-made invalid outcome leaves the step unfinished.
         if (evaluationResult.isAccepted()) {
           await this.createDeclaredCustomer(manager, workflow, appliedStep ?? null, onboarding);
+          await this.createDeclaredBusiness(manager, workflow, appliedStep ?? null, onboarding);
         }
 
         await this.recordCustomerDataDeliveries(
@@ -778,6 +814,51 @@ export class OnboardingsService {
     } catch (error: unknown) {
       if (error instanceof CustomerExternalIdTakenError) {
         throw new CustomerExternalIdTakenException();
+      }
+
+      throw error;
+    }
+  }
+
+  /**
+   * Creates the business the workflow's declaration stands for, in the onboarding's own
+   * organization, once: an onboarding that already holds one (a loop back to the step) keeps it.
+   * Called when the declared step is accepted: by a submit, or by a manual review that approves it.
+   */
+  private async createDeclaredBusiness(
+    manager: EntityManager,
+    workflow: Workflow,
+    appliedStep: string | null,
+    onboarding: OnboardingEntity,
+  ): Promise<void> {
+    const declaration = workflow.findBusinessDeclaration();
+
+    if (
+      declaration === undefined ||
+      appliedStep !== declaration.step ||
+      onboarding.businessId !== null
+    ) {
+      return;
+    }
+
+    try {
+      if (onboarding.businessExternalId !== null) {
+        await this.businessesRepository.lockExternalId(
+          manager,
+          onboarding.organizationId,
+          onboarding.businessExternalId,
+        );
+      }
+
+      const business = await this.businessesRepository.create(manager, {
+        organizationId: onboarding.organizationId,
+        externalId: onboarding.businessExternalId,
+      });
+
+      onboarding.businessId = business.id;
+    } catch (error: unknown) {
+      if (error instanceof BusinessExternalIdTakenError) {
+        throw new BusinessExternalIdTakenException();
       }
 
       throw error;
