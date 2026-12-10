@@ -52,4 +52,12 @@ export class EncryptionKeyEntity {
    */
   @Column({ name: 'reencrypt_requested_at', type: 'timestamptz', nullable: true })
   reencryptRequestedAt!: Date | null;
+
+  /**
+   * Fingerprint of the master key (`ENCRYPTION_KEY`) this row's `wrapped_key` is sealed under, or
+   * `null` on a row written before the fingerprint existed (migration `0008`). Lets boot tell a
+   * wrong master key apart from a corrupt row.
+   */
+  @Column({ name: 'kek_fingerprint', type: 'varchar', length: 32, nullable: true })
+  kekFingerprint!: string | null;
 }

@@ -110,9 +110,10 @@ services:
       AUTH_MICROSOFT_TENANT_ID: ${AUTH_MICROSOFT_TENANT_ID:-}
       DATABASE_URL: postgres://orchestrator:orchestrator_pass@postgres:5432/orchestrator?sslmode=disable
       REDIS_URL: redis://redis:6379/0
-      # The key-encryption key, forwarded from `.env`; unset means this process cannot turn
-      # encryption on, which is the shipped default. Both engine services must hold the same value.
+      # The master key and, during a rotation, the one it replaces, forwarded from `.env`. Both
+      # engine services must hold the same values.
       ENCRYPTION_KEY: ${ENCRYPTION_KEY:-}
+      ENCRYPTION_KEY_PREVIOUS: ${ENCRYPTION_KEY_PREVIOUS:-}
       # The key ring's background refresh and the sweep's poll interval/batch size. Forwarded to
       # both engine services: the sweep runs on the worker, but the ring refresh keeps this
       # container's own reads and writes current with a change made from the admin panel.
@@ -202,9 +203,10 @@ services:
       AUTH_MICROSOFT_TENANT_ID: ${AUTH_MICROSOFT_TENANT_ID:-}
       DATABASE_URL: postgres://orchestrator:orchestrator_pass@postgres:5432/orchestrator?sslmode=disable
       REDIS_URL: redis://redis:6379/0
-      # The key-encryption key, forwarded from `.env`; unset means this process cannot turn
-      # encryption on, which is the shipped default. Both engine services must hold the same value.
+      # The master key and, during a rotation, the one it replaces, forwarded from `.env`. Both
+      # engine services must hold the same values.
       ENCRYPTION_KEY: ${ENCRYPTION_KEY:-}
+      ENCRYPTION_KEY_PREVIOUS: ${ENCRYPTION_KEY_PREVIOUS:-}
       # The key ring's background refresh and the sweep's poll interval/batch size. Forwarded to
       # both engine services: the sweep runs on the worker, but the ring refresh keeps this
       # container's own reads and writes current with a change made from the admin panel.

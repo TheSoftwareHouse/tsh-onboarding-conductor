@@ -18,7 +18,11 @@ import { validateAdminPanelOrigin } from '../utils/admin-panel/admin-panel.valid
 import { parseConnectorCallbackUnsignedTypes } from './connector-callback-unsigned-types.config';
 import { parseConnectorMocks } from './connector-mocks.config';
 import { NodeEnv, parseEnvironmentName } from './environment.config';
-import { isEncryptionKeyConfigured, parseEncryptionKey } from './encryption.config';
+import {
+  DEVELOPMENT_ENCRYPTION_KEY,
+  isEncryptionKeyConfigured,
+  parseEncryptionKey,
+} from './encryption.config';
 import { parseHttpConnectorSecrets } from './http-connector-secrets.config';
 
 export enum AppMode {
@@ -457,19 +461,28 @@ export class AppConfig {
   STORAGE_S3_SECRET_ACCESS_KEY!: string;
 
   /**
-   * The key-encryption key: a base64-encoded 32-byte AES-256-GCM key that wraps every data key
-   * `encryption_keys` ever holds. Optional at boot — a deployment that never turns encryption on
-   * needs none — but required before encryption can be turned on or a data key rotated from the
-   * admin panel (`PATCH /v1/admin/encryption`, `POST /v1/admin/encryption/keys`), and required at
-   * boot once `encryption_keys` holds any row, since without it that data is unreadable. When
-   * present it must be valid, checked in `validateConfig()` below. Losing it makes every wrapped
-   * data key, and every row any of them encrypted, unrecoverable; there is no escrow or recovery
-   * path. Never logged, echoed or defaulted.
+   * The master key: a base64-encoded 32-byte AES-256-GCM key that wraps every data key
+   * `encryption_keys` holds. Required in every mode, and checked in `validateConfig()` below, so a
+   * missing or malformed key stops the engine at boot. Losing it makes every wrapped data key, and
+   * every row any of them encrypted, unrecoverable; there is no escrow or recovery path. Never
+   * logged, echoed or defaulted. `.env.dist` ships `DEVELOPMENT_ENCRYPTION_KEY`, which
+   * `NODE_ENV=production` refuses.
+   */
+  @IsString()
+  @IsNotEmpty()
+  @Type(() => String)
+  ENCRYPTION_KEY!: string;
+
+  /**
+   * The master key this deployment rotated away from. Set it, with the new key in `ENCRYPTION_KEY`,
+   * for one restart of every process: the engine re-wraps every data key it finds under this key.
+   * Optional; blank counts as unset, as Compose forwards an unset `.env` entry as an empty string.
+   * Validated like `ENCRYPTION_KEY` and never equal to it.
    */
   @IsString()
   @IsOptional()
   @Type(() => String)
-  ENCRYPTION_KEY?: string;
+  ENCRYPTION_KEY_PREVIOUS?: string;
 
   /**
    * How often `EncryptionKeyRingService` re-reads `encryption_keys` in the background. This is
@@ -620,11 +633,30 @@ export function validateConfig(config: Record<string, unknown>) {
     }
   }
 
-  if (isEncryptionKeyConfigured(validatedConfig.ENCRYPTION_KEY)) {
-    // A configured key must be usable: a typo found here, at boot, names the exact problem
-    // (non-base64, wrong length) rather than surfacing as a failed wrap the first time an
-    // operator turns encryption on.
-    parseEncryptionKey(validatedConfig.ENCRYPTION_KEY);
+  // A malformed key found here, at boot, names the exact problem (non-base64, wrong length)
+  // rather than surfacing as a failed wrap once the key ring starts.
+  const encryptionKey = parseEncryptionKey(validatedConfig.ENCRYPTION_KEY);
+
+  if (isEncryptionKeyConfigured(validatedConfig.ENCRYPTION_KEY_PREVIOUS)) {
+    const previousKey = parseEncryptionKey(
+      validatedConfig.ENCRYPTION_KEY_PREVIOUS,
+      'ENCRYPTION_KEY_PREVIOUS',
+    );
+
+    if (previousKey.equals(encryptionKey)) {
+      throw new Error('ENCRYPTION_KEY_PREVIOUS must differ from ENCRYPTION_KEY');
+    }
+  }
+
+  if (
+    validatedConfig.NODE_ENV === NodeEnv.PRODUCTION &&
+    encryptionKey.equals(parseEncryptionKey(DEVELOPMENT_ENCRYPTION_KEY))
+  ) {
+    // `.env.dist` ships this key so a fresh clone boots, which makes it public. A production `.env`
+    // copied from that sample would encrypt everything under a key anyone can read.
+    throw new Error(
+      'ENCRYPTION_KEY is the development key shipped in .env.dist and cannot be used when NODE_ENV=production',
+    );
   }
 
   validateBetterAuthConfig(validatedConfig);
