@@ -49,6 +49,7 @@ const DATA = {
         { key: 'middle', label: 'Middle', value: null },
       ],
       otherData: { legacy: 1 },
+      localRecordDroppedAt: null,
     },
     {
       onboardingId: '33333333-3333-4333-8333-333333333333',
@@ -57,6 +58,7 @@ const DATA = {
       createdAt: '2026-06-01T00:00:00.000Z',
       fields: [],
       otherData: null,
+      localRecordDroppedAt: '2026-06-02T00:00:00.000Z',
     },
   ],
 };
@@ -179,6 +181,10 @@ describe('fetchCustomerData', () => {
         ...DATA,
         onboardings: [{ ...DATA.onboardings[0], fields: [{ key: 'k', value: 1 }] }],
       },
+    ],
+    [
+      'a non-string localRecordDroppedAt',
+      { ...DATA, onboardings: [{ ...DATA.onboardings[0], localRecordDroppedAt: 5 }] },
     ],
     ['no customerId', { onboardings: [] }],
   ])('rejects %s', async (_label, data) => {
