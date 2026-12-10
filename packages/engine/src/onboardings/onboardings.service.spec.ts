@@ -3069,7 +3069,7 @@ describe('OnboardingsService', () => {
           );
         });
 
-        it('stores full when the step is unset and the organization has no settings row', async () => {
+        it('stores full when the step is unset and the organization setting is full', async () => {
           const harness = await run(null, 'full');
 
           expect(harness.organizationSettingsService.getLocalRecord).toHaveBeenCalledWith(

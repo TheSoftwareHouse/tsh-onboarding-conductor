@@ -1949,7 +1949,8 @@ state-change webhook, `eraseDocuments` deletes each document's staged and final 
 `onboarding_documents.erased_at`; a failure on one document writes
 `customer_data.document_erase_failed` and the next is still erased, and an erase failure never fails
 the request. Nothing retries it: rows with `erased_at IS NULL` on a dropped onboarding are the
-backlog. A failed send rolls the submit back and drops nothing. The `submittedData` copies that
+backlog. A failed send leaves no delivery row and drops nothing: it rolls the submit back, or under
+`continue_on_error` the step continues without one. The `submittedData` copies that
 `webhook.inbound_callback_applied` and `onboarding.pending_connector_reconciled` keep in audit
 metadata remain after a drop. The encryption sweep needs no change: it loads and writes each row
 under its claim's `FOR UPDATE SKIP LOCKED` lock in one transaction, so it serializes with a drop; a

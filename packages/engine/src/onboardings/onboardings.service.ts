@@ -760,11 +760,6 @@ export class OnboardingsService {
     }
   }
 
-  /**
-   * The row that says who applied a connector's result: the engine on a provider's callback, or
-   * the operator who asked the provider instead of waiting. Both carry the same metadata so a
-   * reader can tell the two apart by action alone.
-   */
   /** Drops the local record when the finishing step is due to, and persists the cleared row. */
   private async dropLocalRecordIfDue(
     manager: EntityManager,
@@ -779,6 +774,11 @@ export class OnboardingsService {
     return dropped;
   }
 
+  /**
+   * The row that says who applied a connector's result: the engine on a provider's callback, or
+   * the operator who asked the provider instead of waiting. Both carry the same metadata so a
+   * reader can tell the two apart by action alone.
+   */
   private async logAppliedContinuation(
     manager: EntityManager,
     onboarding: OnboardingEntity,

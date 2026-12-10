@@ -21,8 +21,9 @@ resolves `step override ?? organization default` and leaves open when the value 
      `customer_data_deliveries.local_record`. The value is also added to the
      `customer_data.delivered` audit metadata as `localRecord`.
    - A later change of the organization setting does not affect sends already made.
-   - A failed send throws, the submit rolls back and no row exists, so nothing is dropped on its
-     account.
+   - A failed send leaves no delivery row, so nothing is dropped on its account: either it throws
+     and the submit rolls back, or under `errorHandler: continue_on_error` the step continues
+     without one.
 2. **Any `essentials` wins (D2).** If at least one acknowledged delivery of the onboarding
    resolved to `essentials`, the record is dropped.
 3. **This onboarding only (D3).** A drop clears the onboarding's own `context` and its uploaded

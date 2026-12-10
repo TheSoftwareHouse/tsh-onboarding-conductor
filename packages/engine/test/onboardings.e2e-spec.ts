@@ -26,6 +26,8 @@ import { AgreementsService } from '../src/agreements/agreements.service';
 import { OnboardingAgreementsRepository } from '../src/onboardings/onboarding-agreements.repository';
 import { OnboardingsRepository } from '../src/onboardings/onboardings.repository';
 import { CustomerDataDeliveriesRepository } from '../src/customers/customer-data-deliveries.repository';
+import { LocalRecordDropService } from '../src/onboardings/local-record-drop.service';
+import { OrganizationSettingsService } from '../src/organization-settings/organization-settings.service';
 import { CustomersRepository } from '../src/customers/customers.repository';
 import { OrganizationsRepository } from '../src/organizations/organizations.repository';
 import { OnboardingsService } from '../src/onboardings/onboardings.service';
@@ -3681,6 +3683,8 @@ describe('OnboardingsController (e2e)', () => {
       getApp().get(OrganizationsRepository),
       getApp().get(CustomersRepository),
       getApp().get(CustomerDataDeliveriesRepository),
+      getApp().get(OrganizationSettingsService),
+      getApp().get(LocalRecordDropService),
     );
 
     await expect(
