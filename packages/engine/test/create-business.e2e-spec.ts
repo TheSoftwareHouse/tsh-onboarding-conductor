@@ -14,11 +14,13 @@ const APPROVING_WORKFLOW_ID = 'create-business-e2e';
 const REJECTING_WORKFLOW_ID = 'create-business-rejected-e2e';
 const INVALIDATING_WORKFLOW_ID = 'create-business-invalid-e2e';
 const PLAIN_WORKFLOW_ID = 'create-business-absent-e2e';
+const REVIEWED_WORKFLOW_ID = 'create-business-reviewed-e2e';
 const WORKFLOW_IDS = [
   APPROVING_WORKFLOW_ID,
   REJECTING_WORKFLOW_ID,
   INVALIDATING_WORKFLOW_ID,
   PLAIN_WORKFLOW_ID,
+  REVIEWED_WORKFLOW_ID,
 ];
 
 type BusinessRow = { id: string; organization_id: string; external_id: string | null };
@@ -81,6 +83,22 @@ describe('create-business step (e2e)', () => {
             edges: { success: 'finish' },
           },
           { name: 'finish', type: 'terminal', config: { outcome: 'approved' } },
+        ],
+      },
+      {
+        // A review that can reject before the business exists.
+        id: REVIEWED_WORKFLOW_ID,
+        version: 1,
+        initial: 'review',
+        steps: [
+          {
+            name: 'review',
+            type: 'manual-review',
+            edges: { approve: 'register', reject: 'refused', invalid: 'refused' },
+          },
+          { name: 'register', type: 'create-business', edges: { success: 'finish' } },
+          { name: 'finish', type: 'terminal', config: { outcome: 'approved' } },
+          { name: 'refused', type: 'terminal', config: { outcome: 'rejected' } },
         ],
       },
     ];
@@ -378,6 +396,28 @@ describe('create-business step (e2e)', () => {
     }).expect(409);
 
     expect(response.body.code).toBe('BUSINESS_EXTERNAL_ID_TAKEN');
+  });
+
+  it('releases the claim on a businessExternalId when the onboarding ends rejected before the business exists', async () => {
+    const externalId = newExternalId('released');
+    const onboardingId = await startOnboarding(REVIEWED_WORKFLOW_ID, externalId);
+
+    await http()
+      .post(`/v1/onboardings/${onboardingId}/review/reject`)
+      .set('Cookie', admin.cookie)
+      .expect(200);
+
+    const onboarding = await readOnboarding(onboardingId);
+
+    expect(onboarding.status).toBe('rejected');
+    expect(onboarding.business_id).toBeNull();
+
+    const second = await start({
+      workflowId: REVIEWED_WORKFLOW_ID,
+      businessExternalId: externalId,
+    }).expect(201);
+
+    createdOnboardingIds.add(second.body.onboardingId as string);
   });
 
   it('refuses to compile a workflow declaring a business and a customer', async () => {
