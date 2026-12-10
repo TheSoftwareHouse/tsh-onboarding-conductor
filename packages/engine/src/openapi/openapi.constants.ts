@@ -111,8 +111,9 @@ export const API_TAGS = {
   adminEncryption: {
     name: 'Admin: encryption',
     description:
-      'Encryption of `onboardings.context`: whether it is on, the key history with derived ' +
-      'sweep progress, the switch that turns it on or off, and the write that rotates the key. ' +
+      'Mandatory encryption of `onboardings.context` and `audit_log` payloads: the key history ' +
+      'with derived sweep progress, the rotation schedule, and the writes that rotate the key or ' +
+      're-encrypt every row onto it. ' +
       'A response never carries key material. Requires an operator session.',
   },
 } as const satisfies Record<string, ApiTag>;

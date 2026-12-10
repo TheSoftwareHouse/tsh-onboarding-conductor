@@ -7,9 +7,6 @@ import { EncryptionAdminService } from './encryption-admin.service';
 import { EncryptionKeyRingService } from './encryption-key-ring.service';
 import { EncryptionKeysRepository } from './encryption-keys.repository';
 import { EncryptionKeyEntity } from './entity/encryption-key.entity';
-import { DEFAULT_ENCRYPTION_KEY_ROTATION_INTERVAL } from './encryption-key-rotation';
-import { EncryptionDisabledException } from './errors/encryption-disabled.exception';
-import { EncryptionKeyNotConfiguredException } from './errors/encryption-key-not-configured.exception';
 import { EncryptionKeyRingConflictException } from './errors/encryption-key-ring-conflict.exception';
 
 const manager = {} as EntityManager;
@@ -40,7 +37,7 @@ function fakeRow(overrides: Partial<EncryptionKeyEntity> = {}): EncryptionKeyEnt
   });
 }
 
-function createHarness(options: { keyConfigured?: boolean; rows?: EncryptionKeyEntity[] } = {}) {
+function createHarness(options: { rows?: EncryptionKeyEntity[] } = {}) {
   const rows = options.rows ?? [];
   const repository = {
     insert: jest.fn().mockResolvedValue(undefined),
@@ -73,24 +70,7 @@ function createHarness(options: { keyConfigured?: boolean; rows?: EncryptionKeyE
     generateWrappedKey: jest
       .fn()
       .mockResolvedValue({ id: 'key-new', wrappedKey: 'wrapped-new', kekFingerprint: 'fp-new' }),
-    // The ring's own `insertFirstKey`, as the real one behaves: nothing when an unretired row
-    // exists, otherwise a freshly wrapped key stored through the repository.
-    insertFirstKey: jest.fn(async (entityManager: EntityManager, key: object) => {
-      if ((await repository.findActive(entityManager)) !== null) {
-        return null;
-      }
-
-      await repository.insert(entityManager, {
-        id: 'key-new',
-        wrappedKey: 'wrapped-new',
-        kekFingerprint: 'fp-new',
-        ...key,
-      } as Parameters<typeof repository.insert>[1]);
-
-      return 'key-new';
-    }),
     reload: jest.fn().mockResolvedValue(undefined),
-    isKeyEncryptionKeyConfigured: jest.fn().mockReturnValue(options.keyConfigured ?? true),
   } as unknown as jest.Mocked<EncryptionKeyRingService>;
 
   const auditService = {
@@ -125,7 +105,7 @@ describe('EncryptionAdminService', () => {
         rows: [fakeRow({ id: 'key-2', deletedAt: null })],
       });
 
-      const view = await service.requestReencryption('operator-oid');
+      await service.requestReencryption('operator-oid');
 
       expect(repository.setReencryptRequestedAt).toHaveBeenCalledWith(manager, expect.any(Date));
       expect(auditService.logEncryption).toHaveBeenCalledWith(dataSource, {
@@ -135,14 +115,13 @@ describe('EncryptionAdminService', () => {
         resourceId: 'key-2',
         metadata: { keyId: 'key-2' },
       });
-      expect(view.enabled).toBe(true);
     });
 
-    it('refuses while encryption is off, where there is no key to move anything onto', async () => {
+    it('fails loudly when no active key exists: boot provisions one, so that is a broken invariant', async () => {
       const { service, auditService } = createHarness({ rows: [] });
 
-      await expect(service.requestReencryption('operator-oid')).rejects.toBeInstanceOf(
-        EncryptionDisabledException,
+      await expect(service.requestReencryption('operator-oid')).rejects.toThrow(
+        'holds no active key',
       );
       expect(auditService.logEncryption).not.toHaveBeenCalled();
     });
@@ -168,18 +147,6 @@ describe('EncryptionAdminService', () => {
   });
 
   describe('getState', () => {
-    it('reports encryption off with the key history intact when no row is unretired', async () => {
-      const { service, repository } = createHarness({
-        rows: [fakeRow({ id: 'key-1', deletedAt: new Date('2026-01-02T00:00:00.000Z') })],
-      });
-
-      const view = await service.getState();
-
-      expect(view.enabled).toBe(false);
-      expect(view.keys).toEqual([expect.objectContaining({ id: 'key-1', active: false })]);
-      expect(repository.countSweepStatus).toHaveBeenCalledWith(manager, null, false);
-    });
-
     it('shares one progress count across reads that arrive together, and takes a fresh one once it ages out', async () => {
       jest.useFakeTimers();
 
@@ -203,7 +170,7 @@ describe('EncryptionAdminService', () => {
       }
     });
 
-    it('reports encryption on, with progress counted against the unretired key', async () => {
+    it('reports the key history, with progress counted against the unretired key', async () => {
       const { service, repository } = createHarness({
         rows: [
           fakeRow({ id: 'key-2', deletedAt: null }),
@@ -214,7 +181,6 @@ describe('EncryptionAdminService', () => {
 
       const view = await service.getState();
 
-      expect(view.enabled).toBe(true);
       expect(view.keys).toEqual([
         expect.objectContaining({ id: 'key-2', active: true, pendingActivation: false }),
         expect.objectContaining({ id: 'key-1', active: false, pendingActivation: false }),
@@ -223,7 +189,7 @@ describe('EncryptionAdminService', () => {
       expect(view.progress).toEqual({ pending: 3, total: 10 });
     });
 
-    it('reports on-but-pending during the grace window: enabled, no key active, the new key pending activation', async () => {
+    it('reports a key inside its grace window as pending activation, not active', async () => {
       const inFifteenSeconds = new Date(Date.now() + REFRESH_INTERVAL_MS);
       const { service } = createHarness({
         rows: [fakeRow({ id: 'key-1', activatedAt: inFifteenSeconds, deletedAt: null })],
@@ -231,34 +197,9 @@ describe('EncryptionAdminService', () => {
 
       const view = await service.getState();
 
-      expect(view.enabled).toBe(true);
       expect(view.keys).toEqual([
         expect.objectContaining({ id: 'key-1', active: false, pendingActivation: true }),
       ]);
-    });
-
-    it('reports off-but-active during the grace window after turning encryption off', async () => {
-      const inFifteenSeconds = new Date(Date.now() + REFRESH_INTERVAL_MS);
-      const { service, repository } = createHarness({
-        rows: [fakeRow({ id: 'key-1', deletedAt: inFifteenSeconds })],
-      });
-
-      const view = await service.getState();
-
-      expect(view.enabled).toBe(false);
-      expect(view.keys).toEqual([
-        expect.objectContaining({ id: 'key-1', active: true, pendingActivation: false }),
-      ]);
-      expect(repository.countSweepStatus).toHaveBeenCalledWith(manager, null, false);
-    });
-
-    it('reports whether this process holds the key-encryption key', async () => {
-      await expect(
-        createHarness({ keyConfigured: false }).service.getState(),
-      ).resolves.toMatchObject({ keyConfigured: false });
-      await expect(createHarness().service.getState()).resolves.toMatchObject({
-        keyConfigured: true,
-      });
     });
 
     it("reports the active key's schedule and when it next falls due", async () => {
@@ -275,20 +216,20 @@ describe('EncryptionAdminService', () => {
       });
     });
 
-    it('reports no schedule while automatic rotation is off, and none at all while encryption is', async () => {
-      const withKey = createHarness({ rows: [fakeRow({ deletedAt: null })] });
-      const withoutKey = createHarness({
-        rows: [
-          fakeRow({ deletedAt: new Date('2026-01-02T00:00:00.000Z'), rotationInterval: '1w' }),
-        ],
+    it('reports no schedule while automatic rotation is off', async () => {
+      const { service } = createHarness({ rows: [fakeRow({ deletedAt: null })] });
+
+      await expect(service.getState()).resolves.toMatchObject({
+        rotation: { interval: null, nextRotationAt: null },
+      });
+    });
+
+    it('fails loudly when no key is unretired: boot provisions one, so that is a broken invariant', async () => {
+      const { service } = createHarness({
+        rows: [fakeRow({ deletedAt: new Date('2026-01-02T00:00:00.000Z') })],
       });
 
-      await expect(withKey.service.getState()).resolves.toMatchObject({
-        rotation: { interval: null, nextRotationAt: null },
-      });
-      await expect(withoutKey.service.getState()).resolves.toMatchObject({
-        rotation: { interval: null, nextRotationAt: null },
-      });
+      await expect(service.getState()).rejects.toThrow('holds no active key');
     });
 
     it('never exposes wrappedKey on any reported key', async () => {
@@ -300,210 +241,23 @@ describe('EncryptionAdminService', () => {
     });
   });
 
-  describe('setEnabled(true)', () => {
-    it('refuses with a named 503 when no key-encryption key is configured, touching nothing', async () => {
-      const { service, repository, ring } = createHarness({ keyConfigured: false });
-
-      await expect(service.setEnabled(true, 'operator-oid')).rejects.toBeInstanceOf(
-        EncryptionKeyNotConfiguredException,
-      );
-      expect(ring.generateWrappedKey).not.toHaveBeenCalled();
-      expect(repository.insert).not.toHaveBeenCalled();
-    });
-
-    it('inserts a first key one refresh interval ahead of now, reloads the ring, and audits it', async () => {
-      const { service, repository, ring, auditService } = createHarness();
-      const before = Date.now();
-
-      await service.setEnabled(true, 'operator-oid');
-
-      expect(repository.insert).toHaveBeenCalledWith(manager, {
-        id: 'key-new',
-        wrappedKey: 'wrapped-new',
-        kekFingerprint: 'fp-new',
-        createdBy: 'operator-oid',
-        activatedAt: expect.any(Date),
-        rotationInterval: DEFAULT_ENCRYPTION_KEY_ROTATION_INTERVAL,
-      });
-      const [, inserted] = repository.insert.mock.calls[0];
-      expect(inserted.activatedAt.getTime()).toBeGreaterThanOrEqual(before + REFRESH_INTERVAL_MS);
-      expect(repository.softDeleteActive).not.toHaveBeenCalled();
-      expect(ring.reload).toHaveBeenCalledTimes(1);
-      expect(auditService.logEncryption).toHaveBeenCalledTimes(1);
-      expect(auditService.logEncryption).toHaveBeenCalledWith(expect.anything(), {
-        action: 'encryption.enabled',
-        actorType: 'operator',
-        actorId: 'operator-oid',
-        resourceId: 'key-new',
-        metadata: { keyId: 'key-new' },
-      });
-    });
-
-    it('is idempotent: changes and audits nothing when an unretired key already exists', async () => {
-      const { service, repository, ring, auditService } = createHarness({
-        rows: [fakeRow({ id: 'key-1', deletedAt: null })],
-      });
-
-      const view = await service.setEnabled(true, 'operator-oid');
-
-      expect(repository.insert).not.toHaveBeenCalled();
-      expect(ring.reload).not.toHaveBeenCalled();
-      expect(auditService.logEncryption).not.toHaveBeenCalled();
-      expect(view.enabled).toBe(true);
-    });
-
-    it('treats the loser of two operators turning encryption on at the same instant as "already on": no error, no reload, no audit', async () => {
-      const { service, repository, ring, auditService } = createHarness();
-      repository.insert.mockRejectedValueOnce(activeKeyConflict());
-      repository.findAll.mockResolvedValue([fakeRow({ id: 'key-winner', deletedAt: null })]);
-
-      const view = await service.setEnabled(true, 'operator-oid');
-
-      expect(view.enabled).toBe(true);
-      expect(ring.reload).not.toHaveBeenCalled();
-      expect(auditService.logEncryption).not.toHaveBeenCalled();
-    });
-
-    it('still audits the change when the local ring reload fails, since the change is already durable', async () => {
-      const { service, ring, auditService } = createHarness();
-      ring.reload.mockRejectedValueOnce(new Error('connection reset'));
-
-      const view = await service.setEnabled(true, 'operator-oid');
-
-      expect(view).toBeDefined();
-      expect(auditService.logEncryption).toHaveBeenCalledWith(
-        expect.anything(),
-        expect.objectContaining({ action: 'encryption.enabled' }),
-      );
-    });
-
-    it('surfaces an unrelated insert failure rather than swallowing it', async () => {
-      const { service, repository } = createHarness();
-      repository.insert.mockRejectedValueOnce(new Error('connection reset'));
-
-      await expect(service.setEnabled(true, 'operator-oid')).rejects.toThrow('connection reset');
-    });
-
-    it('falls back to the unknown-actor constant for an empty actor id', async () => {
-      const { service, repository, auditService } = createHarness();
-
-      await service.setEnabled(true, '');
-
-      expect(repository.insert).toHaveBeenCalledWith(
-        manager,
-        expect.objectContaining({ createdBy: ADMIN_ACCESS_UNKNOWN_ACTOR }),
-      );
-      expect(auditService.logEncryption).toHaveBeenCalledWith(
-        expect.anything(),
-        expect.objectContaining({ actorId: ADMIN_ACCESS_UNKNOWN_ACTOR }),
-      );
-    });
-
-    it('returns the resulting state', async () => {
-      const { service, repository } = createHarness();
-      repository.findAll.mockResolvedValue([fakeRow({ id: 'key-new', deletedAt: null })]);
-
-      const view = await service.setEnabled(true, 'operator-oid');
-
-      expect(view.enabled).toBe(true);
-      expect(view.keys).toEqual([expect.objectContaining({ id: 'key-new' })]);
-    });
-  });
-
-  describe('setEnabled(false)', () => {
-    it('retires the active key one refresh interval ahead of now, reloads the ring, and audits it', async () => {
-      const { service, repository, ring, auditService } = createHarness({
-        rows: [fakeRow({ id: 'key-1', deletedAt: null })],
-      });
-      const before = Date.now();
-
-      await service.setEnabled(false, 'operator-oid');
-
-      expect(repository.softDeleteActive).toHaveBeenCalledWith(manager, expect.any(Date));
-      const [, deletedAt] = repository.softDeleteActive.mock.calls[0];
-      expect(deletedAt.getTime()).toBeGreaterThanOrEqual(before + REFRESH_INTERVAL_MS);
-      expect(repository.insert).not.toHaveBeenCalled();
-      expect(ring.reload).toHaveBeenCalledTimes(1);
-      expect(auditService.logEncryption).toHaveBeenCalledWith(expect.anything(), {
-        action: 'encryption.disabled',
-        actorType: 'operator',
-        actorId: 'operator-oid',
-        resourceId: 'key-1',
-        metadata: { keyId: 'key-1' },
-      });
-    });
-
-    it('is idempotent: changes and audits nothing when encryption is already off', async () => {
-      const { service, repository, ring, auditService } = createHarness({
-        rows: [fakeRow({ id: 'key-1', deletedAt: new Date('2026-01-02T00:00:00.000Z') })],
-      });
-
-      const view = await service.setEnabled(false, 'operator-oid');
-
-      expect(repository.softDeleteActive).not.toHaveBeenCalled();
-      expect(ring.reload).not.toHaveBeenCalled();
-      expect(auditService.logEncryption).not.toHaveBeenCalled();
-      expect(view.enabled).toBe(false);
-    });
-
-    it('audits nothing when a concurrent request retired the key between its read and its write', async () => {
-      const { service, repository, ring, auditService } = createHarness({
-        rows: [fakeRow({ id: 'key-1', deletedAt: null })],
-      });
-      repository.softDeleteActive.mockResolvedValue(0);
-
-      await service.setEnabled(false, 'operator-oid');
-
-      expect(ring.reload).not.toHaveBeenCalled();
-      expect(auditService.logEncryption).not.toHaveBeenCalled();
-    });
-
-    it('does not need the key-encryption key: it only marks a row', async () => {
-      const { service, repository } = createHarness({
-        keyConfigured: false,
-        rows: [fakeRow({ id: 'key-1', deletedAt: null })],
-      });
-
-      await service.setEnabled(false, 'operator-oid');
-
-      expect(repository.softDeleteActive).toHaveBeenCalledTimes(1);
-    });
-  });
-
   describe('addKey', () => {
-    it('refuses with a named 503 when no key-encryption key is configured, touching neither ring nor repository', async () => {
-      const { service, repository, ring } = createHarness({
-        keyConfigured: false,
-        rows: [fakeRow({ id: 'key-old', deletedAt: null })],
-      });
-
-      await expect(service.addKey('operator-oid')).rejects.toBeInstanceOf(
-        EncryptionKeyNotConfiguredException,
-      );
-      expect(ring.generateWrappedKey).not.toHaveBeenCalled();
-      expect(repository.insert).not.toHaveBeenCalled();
-    });
-
-    it('refuses with a named 409 when encryption is off, inserting nothing', async () => {
+    it('fails loudly when no key exists to supersede, inserting nothing', async () => {
       const { service, repository, ring, auditService } = createHarness();
 
-      await expect(service.addKey('operator-oid')).rejects.toBeInstanceOf(
-        EncryptionDisabledException,
-      );
+      await expect(service.addKey('operator-oid')).rejects.toThrow('holds no active key');
       expect(repository.insert).not.toHaveBeenCalled();
       expect(ring.reload).not.toHaveBeenCalled();
       expect(auditService.logEncryption).not.toHaveBeenCalled();
     });
 
-    it('refuses when a concurrent request retired the key between its read and its write', async () => {
+    it('fails loudly when a concurrent request retired the key between its read and its write', async () => {
       const { service, repository } = createHarness({
         rows: [fakeRow({ id: 'key-old', deletedAt: null })],
       });
       repository.softDeleteActive.mockResolvedValueOnce(0);
 
-      await expect(service.addKey('operator-oid')).rejects.toBeInstanceOf(
-        EncryptionDisabledException,
-      );
+      await expect(service.addKey('operator-oid')).rejects.toThrow('holds no active key');
       expect(repository.insert).not.toHaveBeenCalled();
     });
 
@@ -705,7 +459,7 @@ describe('EncryptionAdminService', () => {
         rows: [fakeRow({ id: 'key-1', deletedAt: null, rotationInterval: '1w' })],
       });
 
-      const view = await service.setRotationInterval('48h', 'operator-oid');
+      await service.setRotationInterval('48h', 'operator-oid');
 
       expect(repository.updateRotationInterval).toHaveBeenCalledWith(manager, '48h');
       expect(auditService.logEncryption).toHaveBeenCalledWith(expect.anything(), {
@@ -715,7 +469,6 @@ describe('EncryptionAdminService', () => {
         resourceId: 'key-1',
         metadata: { keyId: 'key-1', rotationInterval: '48h' },
       });
-      expect(view.enabled).toBe(true);
     });
 
     it('turns automatic rotation off with null, auditing that as the change it is', async () => {
@@ -744,24 +497,24 @@ describe('EncryptionAdminService', () => {
       expect(view.rotation.interval).toBe('1w');
     });
 
-    it('refuses with a named 409 when encryption is off: there is no key to schedule', async () => {
+    it('fails loudly when no key exists to carry the schedule', async () => {
       const { service, repository, auditService } = createHarness();
 
-      await expect(service.setRotationInterval('1w', 'operator-oid')).rejects.toBeInstanceOf(
-        EncryptionDisabledException,
+      await expect(service.setRotationInterval('1w', 'operator-oid')).rejects.toThrow(
+        'holds no active key',
       );
       expect(repository.updateRotationInterval).not.toHaveBeenCalled();
       expect(auditService.logEncryption).not.toHaveBeenCalled();
     });
 
-    it('refuses when a concurrent request turned encryption off between the read and the write', async () => {
+    it('fails loudly when a concurrent request retired the key between the read and the write', async () => {
       const { service, repository, auditService } = createHarness({
         rows: [fakeRow({ id: 'key-1', deletedAt: null })],
       });
       repository.updateRotationInterval.mockResolvedValueOnce(null);
 
-      await expect(service.setRotationInterval('1w', 'operator-oid')).rejects.toBeInstanceOf(
-        EncryptionDisabledException,
+      await expect(service.setRotationInterval('1w', 'operator-oid')).rejects.toThrow(
+        'holds no active key',
       );
       expect(auditService.logEncryption).not.toHaveBeenCalled();
     });
@@ -875,7 +628,7 @@ describe('EncryptionAdminService', () => {
       expect(repository.insert).not.toHaveBeenCalled();
     });
 
-    it('does nothing when encryption is off', async () => {
+    it('does nothing when no key exists', async () => {
       const { service, repository } = createHarness();
 
       await expect(service.rotateIfDue()).resolves.toBeNull();
@@ -902,18 +655,6 @@ describe('EncryptionAdminService', () => {
       repository.insert.mockRejectedValueOnce(new Error('connection reset'));
 
       await expect(service.rotateIfDue()).rejects.toThrow('connection reset');
-    });
-
-    it('refuses on a process holding no key-encryption key: it could not wrap a new one', async () => {
-      const { service, repository } = createHarness({
-        keyConfigured: false,
-        rows: [fakeRow({ deletedAt: null, createdAt: daysAgo(3), rotationInterval: '48h' })],
-      });
-
-      await expect(service.rotateIfDue()).rejects.toBeInstanceOf(
-        EncryptionKeyNotConfiguredException,
-      );
-      expect(repository.insert).not.toHaveBeenCalled();
     });
   });
 });

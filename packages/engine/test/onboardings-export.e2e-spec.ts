@@ -275,9 +275,8 @@ describe('GET /v1/onboardings/export (e2e)', () => {
 
     if (app) {
       try {
-        // Turn encryption off for good measure, then delete only what this suite wrote. Keys are
-        // cleared only once no row is an envelope: a key still named by data is never deleted.
-        await http().patch('/v1/admin/encryption').send({ enabled: false });
+        // Delete only what this suite wrote. Keys are cleared only once no row is an envelope: a
+        // key still named by data is never deleted.
         const ownIds = [...seededIds, ...startedIds];
 
         await dataSource().query('DELETE FROM onboardings WHERE id = ANY($1::uuid[])', [ownIds]);
@@ -578,7 +577,6 @@ describe('GET /v1/onboardings/export (e2e)', () => {
   it(
     'exports decrypted values while encryption is on',
     async () => {
-      await http().patch('/v1/admin/encryption').send({ enabled: true }).expect(200);
       await waitUntil(async () => {
         const state = (await http().get('/v1/admin/encryption')).body as {
           keys: Array<{ active: boolean }>;

@@ -184,14 +184,6 @@ export class EncryptionKeyRingService implements EncryptionKeyRing, OnModuleInit
     await this.reloadInFlight;
   }
 
-  /**
-   * Always `true`: the constructor refuses to build a ring without a master key. Kept only until
-   * the sweep, the rotation poller and the admin service stop asking.
-   */
-  isKeyEncryptionKeyConfigured(): boolean {
-    return true;
-  }
-
   activeKeyId(): string | null {
     return resolveActiveKeyId(this.rows, new Date());
   }

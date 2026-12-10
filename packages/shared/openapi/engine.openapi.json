@@ -3,12 +3,12 @@
   "paths": {
     "/v1/admin/encryption": {
       "get": {
-        "description": "Whether encryption is turned on, whether this process holds the key-encryption key, every key that has ever protected `onboardings.context` (most recent first, retired ones included — retiring never destroys material), how often the key rotates on its own and when it next does, and how many onboardings the background sweep still has to move toward the chosen state. `progress` and `rotation.nextRotationAt` are both derived from the rows themselves, never stored counters.",
+        "description": "Every key that has ever protected `onboardings.context` or an `audit_log` payload (most recent first, retired ones included — retiring never destroys material), how often the key rotates on its own and when it next does, and how many rows the background sweep still has to encrypt. `progress` and `rotation.nextRotationAt` are both derived from the rows themselves, never stored counters.",
         "operationId": "getEncryptionState",
         "parameters": [],
         "responses": {
           "200": {
-            "description": "The chosen state, the key history, the rotation schedule and the sweep progress toward that state.",
+            "description": "The key history, the rotation schedule and the sweep progress.",
             "content": {
               "application/json": {
                 "schema": {
@@ -99,129 +99,7 @@
             "adminSession": []
           }
         ],
-        "summary": "Read the encryption state and key history",
-        "tags": [
-          "Admin: encryption"
-        ]
-      },
-      "patch": {
-        "description": "Turning it on generates a data key, wraps it under the key-encryption key and stores it; turning it off retires the active key. Neither takes effect instantly: for `ENCRYPTION_KEY_RING_REFRESH_INTERVAL_MS` the previous state keeps governing new writes so every engine process learns of the change first. From the change onward the background sweep moves every stored onboarding toward the chosen state — encrypting plain JSON rows, or decrypting every row back to plain JSON — with no further operator action. Idempotent: asking for the state that already holds changes nothing. Returns the resulting state, as `GET` would.",
-        "operationId": "setEncryptionEnabled",
-        "parameters": [],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/SetEncryptionEnabledRequestDto"
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "The state after the change.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/EncryptionStateResponseDto"
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "The body or query violates its declared shape; `message` names each violated rule.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/NestHttpError"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "`ADMIN_SESSION_REQUIRED`: There is no valid admin session; sign in again.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "allOf": [
-                    {
-                      "$ref": "#/components/schemas/ApiError"
-                    },
-                    {
-                      "type": "object",
-                      "properties": {
-                        "code": {
-                          "type": "string",
-                          "enum": [
-                            "ADMIN_SESSION_REQUIRED"
-                          ]
-                        }
-                      }
-                    }
-                  ]
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "`ADMIN_ORIGIN_REFUSED`: A write sent from a page on another origin. The session cookie travels with any same-site request, so the origin is what tells the panel's own write from a forged one.\n\n`ADMIN_PERMISSION_MISSING`: The session is valid but neither the platform role nor the active organization grants the permission this route needs; signing in again cannot fix this.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "allOf": [
-                    {
-                      "$ref": "#/components/schemas/ApiError"
-                    },
-                    {
-                      "type": "object",
-                      "properties": {
-                        "code": {
-                          "type": "string",
-                          "enum": [
-                            "ADMIN_ORIGIN_REFUSED",
-                            "ADMIN_PERMISSION_MISSING"
-                          ]
-                        }
-                      }
-                    }
-                  ]
-                }
-              }
-            }
-          },
-          "503": {
-            "description": "`ENCRYPTION_KEY_NOT_CONFIGURED`: This engine process has no `ENCRYPTION_KEY` configured, so it can neither create nor wrap a data key; configure the key-encryption key and restart the engine.\n\n`AUTH_UNAVAILABLE`: The auth store could not be reached, so the session was never judged. Retry.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "allOf": [
-                    {
-                      "$ref": "#/components/schemas/ApiError"
-                    },
-                    {
-                      "type": "object",
-                      "properties": {
-                        "code": {
-                          "type": "string",
-                          "enum": [
-                            "AUTH_UNAVAILABLE"
-                          ]
-                        }
-                      }
-                    }
-                  ]
-                }
-              }
-            }
-          }
-        },
-        "security": [
-          {
-            "adminSession": []
-          }
-        ],
-        "summary": "Turn encryption on or off",
+        "summary": "Read the encryption key history and sweep progress",
         "tags": [
           "Admin: encryption"
         ]
@@ -229,7 +107,7 @@
     },
     "/v1/admin/encryption/rotation": {
       "patch": {
-        "description": "Stores the automatic-rotation schedule on the active key, or clears it with `null`. The next rotation is always the active key's creation plus this interval, never this request's own instant, so choosing an interval shorter than the active key's age makes it due immediately and the engine rotates on its next check (`ENCRYPTION_KEY_ROTATION_CHECK_INTERVAL_MS`). A rotation — scheduled or asked for with `POST /keys` — creates a key that carries the same schedule forward and restarts the countdown from its own creation. Turning encryption on schedules no rotation at all. Idempotent: choosing the interval already in force changes nothing. Returns the resulting state, as `GET` would.",
+        "description": "Stores the automatic-rotation schedule on the active key, or clears it with `null`. The next rotation is always the active key's creation plus this interval, never this request's own instant, so choosing an interval shorter than the active key's age makes it due immediately and the engine rotates on its next check (`ENCRYPTION_KEY_ROTATION_CHECK_INTERVAL_MS`). A rotation — scheduled or asked for with `POST /keys` — creates a key that carries the same schedule forward and restarts the countdown from its own creation. Idempotent: choosing the interval already in force changes nothing. Returns the resulting state, as `GET` would.",
         "operationId": "setEncryptionKeyRotation",
         "parameters": [],
         "requestBody": {
@@ -305,31 +183,6 @@
                           "enum": [
                             "ADMIN_ORIGIN_REFUSED",
                             "ADMIN_PERMISSION_MISSING"
-                          ]
-                        }
-                      }
-                    }
-                  ]
-                }
-              }
-            }
-          },
-          "409": {
-            "description": "`ENCRYPTION_DISABLED`: Encryption is turned off, so there is no active key to rotate or to schedule; turn it on first with `PATCH /v1/admin/encryption`.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "allOf": [
-                    {
-                      "$ref": "#/components/schemas/ApiError"
-                    },
-                    {
-                      "type": "object",
-                      "properties": {
-                        "code": {
-                          "type": "string",
-                          "enum": [
-                            "ENCRYPTION_DISABLED"
                           ]
                         }
                       }
@@ -444,7 +297,7 @@
             }
           },
           "409": {
-            "description": "`ENCRYPTION_DISABLED`: Encryption is turned off, so there is no active key to rotate or to schedule; turn it on first with `PATCH /v1/admin/encryption`.\n\n`ENCRYPTION_KEY_RING_CONFLICT`: Another change to the key ring committed at the same instant; the ring is unaffected — refresh and retry the request.",
+            "description": "`ENCRYPTION_KEY_RING_CONFLICT`: Another change to the key ring committed at the same instant; the ring is unaffected — refresh and retry the request.",
             "content": {
               "application/json": {
                 "schema": {
@@ -458,7 +311,6 @@
                         "code": {
                           "type": "string",
                           "enum": [
-                            "ENCRYPTION_DISABLED",
                             "ENCRYPTION_KEY_RING_CONFLICT"
                           ]
                         }
@@ -470,7 +322,7 @@
             }
           },
           "503": {
-            "description": "`ENCRYPTION_KEY_NOT_CONFIGURED`: This engine process has no `ENCRYPTION_KEY` configured, so it can neither create nor wrap a data key; configure the key-encryption key and restart the engine.\n\n`AUTH_UNAVAILABLE`: The auth store could not be reached, so the session was never judged. Retry.",
+            "description": "`AUTH_UNAVAILABLE`: The auth store could not be reached, so the session was never judged. Retry.",
             "content": {
               "application/json": {
                 "schema": {
@@ -508,7 +360,7 @@
     },
     "/v1/admin/encryption/reencryption": {
       "post": {
-        "description": "Records a standing request for the background sweep to move every stored onboarding onto the active key, including rows still naming a superseded one. Rotation alone does not do this: it changes which key new writes use and leaves stored rows where they are until something rewrites them. This is the answer to a data key whose material leaked, where those rows must stop naming it without waiting. The work is a batch per sweep tick, each row decrypted and re-encrypted inside one transaction, so no row is ever stored as plain JSON on the way across — unlike turning encryption off and on again, which writes every onboarding to disk unencrypted in between. `progress.pending` counts rows not yet on the active key for as long as the request stands, and the sweep clears it once none are left. Idempotent: asking again while one stands re-stamps it and changes nothing else.",
+        "description": "Records a standing request for the background sweep to move every stored row onto the active key, including rows still naming a superseded one. Rotation alone does not do this: it changes which key new writes use and leaves stored rows where they are until something rewrites them. This is the answer to a data key whose material leaked, where those rows must stop naming it without waiting. The work is a batch per sweep tick, each row decrypted and re-encrypted inside one transaction, so no row is ever stored as plain JSON on the way across. `progress.pending` counts rows not yet on the active key for as long as the request stands, and the sweep clears it once none are left. Idempotent: asking again while one stands re-stamps it and changes nothing else.",
         "operationId": "requestEncryptionReencryption",
         "parameters": [],
         "responses": {
@@ -573,33 +425,8 @@
               }
             }
           },
-          "409": {
-            "description": "`ENCRYPTION_DISABLED`: Encryption is turned off, so there is no active key to rotate or to schedule; turn it on first with `PATCH /v1/admin/encryption`.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "allOf": [
-                    {
-                      "$ref": "#/components/schemas/ApiError"
-                    },
-                    {
-                      "type": "object",
-                      "properties": {
-                        "code": {
-                          "type": "string",
-                          "enum": [
-                            "ENCRYPTION_DISABLED"
-                          ]
-                        }
-                      }
-                    }
-                  ]
-                }
-              }
-            }
-          },
           "503": {
-            "description": "`ENCRYPTION_KEY_NOT_CONFIGURED`: This engine process has no `ENCRYPTION_KEY` configured, so it can neither create nor wrap a data key; configure the key-encryption key and restart the engine.\n\n`AUTH_UNAVAILABLE`: The auth store could not be reached, so the session was never judged. Retry.",
+            "description": "`AUTH_UNAVAILABLE`: The auth store could not be reached, so the session was never judged. Retry.",
             "content": {
               "application/json": {
                 "schema": {
@@ -629,7 +456,7 @@
             "adminSession": []
           }
         ],
-        "summary": "Re-encrypt every stored onboarding onto the active key",
+        "summary": "Re-encrypt every stored row onto the active key",
         "tags": [
           "Admin: encryption"
         ]
@@ -8503,7 +8330,7 @@
     },
     {
       "name": "Admin: encryption",
-      "description": "Encryption of `onboardings.context`: whether it is on, the key history with derived sweep progress, the switch that turns it on or off, and the write that rotates the key. A response never carries key material. Requires an operator session."
+      "description": "Mandatory encryption of `onboardings.context` and `audit_log` payloads: the key history with derived sweep progress, the rotation schedule, and the writes that rotate the key or re-encrypt every row onto it. A response never carries key material. Requires an operator session."
     }
   ],
   "servers": [],
@@ -8584,7 +8411,7 @@
         "type": "object",
         "properties": {
           "interval": {
-            "description": "How often the engine rotates the key on its own; `null` when it does not, and while encryption is off.",
+            "description": "How often the engine rotates the key on its own; `null` when it does not.",
             "oneOf": [
               {
                 "allOf": [
@@ -8618,12 +8445,12 @@
           "pending": {
             "type": "integer",
             "minimum": 0,
-            "description": "Onboardings not yet in the chosen state: stored as plain JSON while encryption is on, still encrypted while it is off. A row on a superseded key is not pending — rotation is lazy, so it moves to the current key the next time it is written."
+            "description": "Rows still stored as plain JSON. A row on a superseded key is not pending — rotation is lazy, so it moves to the current key the next time it is written — unless a re-encryption is requested (`reencrypting`)."
           },
           "total": {
             "type": "integer",
             "minimum": 0,
-            "description": "Every onboarding."
+            "description": "Every onboarding and audit-log row."
           }
         },
         "required": [
@@ -8634,16 +8461,8 @@
       "EncryptionStateResponseDto": {
         "type": "object",
         "properties": {
-          "enabled": {
-            "type": "boolean",
-            "description": "Whether encryption is turned on: a key exists that has not been retired. `true` from the moment an operator turns it on, including the grace window before that key activates (`keys[].pendingActivation`); `false` from the moment it is turned off, including the grace window in which the retiring key still protects new writes (`keys[].active`)."
-          },
-          "keyConfigured": {
-            "type": "boolean",
-            "description": "Whether this engine process holds the key-encryption key (`ENCRYPTION_KEY`). Without it, encryption cannot be turned on and no key can be added from this process."
-          },
           "keys": {
-            "description": "Every key that has ever protected `onboardings.context`, most recent first.",
+            "description": "Every key that has ever protected stored data, most recent first.",
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/EncryptionKeyResponseDto"
@@ -8657,29 +8476,14 @@
           },
           "reencrypting": {
             "type": "boolean",
-            "description": "Whether an operator's request to re-encrypt every stored onboarding onto the active key is still outstanding. While it is, `progress.pending` counts rows on a superseded key as work; otherwise those rows are not pending, because rotation is lazy."
+            "description": "Whether an operator's request to re-encrypt every stored row onto the active key is still outstanding. While it is, `progress.pending` counts rows on a superseded key as work; otherwise those rows are not pending, because rotation is lazy."
           }
         },
         "required": [
-          "enabled",
-          "keyConfigured",
           "keys",
           "rotation",
           "progress",
           "reencrypting"
-        ]
-      },
-      "SetEncryptionEnabledRequestDto": {
-        "type": "object",
-        "properties": {
-          "enabled": {
-            "type": "boolean",
-            "description": "`true` turns encryption on — creating a first key if none is active — and encrypts every stored onboarding in the background; `false` turns it off, retires the active key, and decrypts every stored onboarding back to plain JSON in the background. Asking for the state that already holds changes nothing.",
-            "example": true
-          }
-        },
-        "required": [
-          "enabled"
         ]
       },
       "SetEncryptionRotationRequestDto": {

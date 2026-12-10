@@ -643,9 +643,8 @@ export class EncryptionSweepService implements OnApplicationBootstrap, OnModuleD
         resourceId: resolved.resourceId,
         metadata: {
           keyId: resolved.resourceId,
-          // `EncryptionAuditMetadata` has no slot for a table, so a row outside `onboardings` is
-          // named `<table>:<id>` — the prefix is what tells the two tables' rows apart.
-          onboardingId: source.table === 'onboardings' ? rowId : `${source.table}:${rowId}`,
+          table: source.table,
+          ...(source.table === 'onboardings' ? { onboardingId: rowId } : { rowId }),
           reason: error.name,
         },
       });

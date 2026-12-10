@@ -329,12 +329,11 @@ export class EncryptionKeysRepository {
    * rows it only needs to count. Deliberately a full sequential scan: it counts against the
    * *target*, not against what this process can read, so it stays honest about a row the sweep
    * cannot move, and it is cheap only because the sweep runs it on a tick that has found work
-   * rather than on every idle tick — `hasPendingSweep` is the steady-state probe. A `null`
-   * `activeKeyId` has no key to measure against, so only plaintext rows are pending.
+   * rather than on every idle tick — `hasPendingSweep` is the steady-state probe.
    */
   async countSweepStatus(
     manager: EntityManager,
-    activeKeyId: string | null,
+    activeKeyId: string,
     reencrypting = false,
   ): Promise<{ pending: number; total: number }> {
     let pending = 0;
@@ -342,10 +341,9 @@ export class EncryptionKeysRepository {
 
     for (const source of SWEEP_SOURCES) {
       const marker = source.markerColumn;
-      const [pendingFilter, parameters] =
-        activeKeyId !== null && reencrypting
-          ? [`${plaintext(marker)} OR ${marker} ->> 'k' IS DISTINCT FROM $1`, [activeKeyId]]
-          : [plaintext(marker), []];
+      const [pendingFilter, parameters] = reencrypting
+        ? [`${plaintext(marker)} OR ${marker} ->> 'k' IS DISTINCT FROM $1`, [activeKeyId]]
+        : [plaintext(marker), []];
 
       const [row] = await manager.query<{ total: string; pending: string }[]>(
         `SELECT count(*) AS total,

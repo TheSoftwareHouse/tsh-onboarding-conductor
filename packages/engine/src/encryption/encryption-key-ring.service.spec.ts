@@ -610,10 +610,6 @@ describe('EncryptionKeyRingService', () => {
       jest.advanceTimersByTime(DEFAULT_REFRESH_INTERVAL_MS * 3);
       expect(repository.findAll.mock.calls.length).toBe(callsAtFailure);
     });
-
-    it('still reports the master key as configured', () => {
-      expect(createHarness().sut.isKeyEncryptionKeyConfigured()).toBe(true);
-    });
   });
 
   describe('a peer that changed the keys under a running process', () => {

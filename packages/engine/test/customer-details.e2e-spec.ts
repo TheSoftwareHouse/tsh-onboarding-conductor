@@ -288,14 +288,7 @@ describe('admin customer details (e2e)', () => {
           await dataSource.query('DELETE FROM onboardings WHERE id = ANY($1::uuid[])', [ids]);
         }
 
-        // Encryption goes off and the keys go only once no row is an envelope: a key still named
-        // by data is never deleted. It runs before the operators go, for it needs a session.
-        if (admin) {
-          await http()
-            .patch('/v1/admin/encryption')
-            .set('Cookie', admin.cookie)
-            .send({ enabled: false });
-        }
+        // The keys go only once no row is an envelope: a key still named by data is never deleted.
 
         if ((await countEnvelopes()) === 0) {
           await dataSource.query('DELETE FROM encryption_keys');
@@ -538,11 +531,6 @@ describe('admin customer details (e2e)', () => {
   it(
     'returns the plaintext value while encryption is on, with the stored context encrypted',
     async () => {
-      await http()
-        .patch('/v1/admin/encryption')
-        .set('Cookie', admin.cookie)
-        .send({ enabled: true })
-        .expect(200);
       await waitUntil(async () => {
         const state = (await asAdmin('/v1/admin/encryption')).body as {
           keys: Array<{ active: boolean }>;

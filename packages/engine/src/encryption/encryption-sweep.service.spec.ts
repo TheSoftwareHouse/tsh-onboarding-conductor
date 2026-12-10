@@ -543,7 +543,12 @@ describe('EncryptionSweepService', () => {
         actorType: 'system',
         actorId: 'engine',
         resourceId: ACTIVE_KEY,
-        metadata: { keyId: ACTIVE_KEY, onboardingId: 'poison', reason: 'EncryptionFailedError' },
+        metadata: {
+          keyId: ACTIVE_KEY,
+          table: 'onboardings',
+          onboardingId: 'poison',
+          reason: 'EncryptionFailedError',
+        },
       });
     });
 
@@ -562,7 +567,8 @@ describe('EncryptionSweepService', () => {
           action: 'encryption.reencryption_failed',
           metadata: {
             keyId: ACTIVE_KEY,
-            onboardingId: 'audit_log:bad-audit',
+            table: 'audit_log',
+            rowId: 'bad-audit',
             reason: 'EncryptionFailedError',
           },
         }),
