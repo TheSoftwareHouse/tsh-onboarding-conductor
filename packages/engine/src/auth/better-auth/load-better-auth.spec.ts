@@ -13,12 +13,14 @@ function sourceFiles(dir: string): string[] {
 }
 
 describe('load-better-auth', () => {
-  it('is the only module under src/ that names the better-auth specifier', () => {
+  it('is the only module under src/ that names a better-auth specifier', () => {
     const offenders = sourceFiles(SRC).filter(
       (file) =>
         file !== LOADER &&
         file !== __filename &&
-        /['"`]better-auth(\/[^'"`]*)?['"`]/.test(readFileSync(file, 'utf8')),
+        /['"`](@better-auth\/[^'"`]+|better-auth(\/[^'"`]*)?)['"`]/.test(
+          readFileSync(file, 'utf8'),
+        ),
     );
 
     expect(offenders).toEqual([]);

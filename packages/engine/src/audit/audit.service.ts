@@ -1240,6 +1240,15 @@ export class AuditService {
     if (metadata.organizationId !== undefined) {
       safeMetadata.organizationId = metadata.organizationId;
     }
+    if (metadata.name !== undefined) {
+      safeMetadata.name = metadata.name;
+    }
+    if (metadata.start !== undefined) {
+      safeMetadata.start = metadata.start;
+    }
+    if (metadata.enabled !== undefined) {
+      safeMetadata.enabled = metadata.enabled;
+    }
 
     return safeMetadata;
   }

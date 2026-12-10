@@ -112,6 +112,106 @@ describe('toAuthChangeEvent', () => {
     });
   });
 
+  describe('api key paths', () => {
+    const PLAIN_KEY = 'osk_plain-secret-value';
+    const stored = {
+      id: 'key-1',
+      name: 'Billing service',
+      start: 'osk_ab',
+      prefix: 'osk_',
+      referenceId: 'org-1',
+    };
+
+    it('maps create to the key id, label, start and organisation, never the key value', () => {
+      const event = toAuthChangeEvent(
+        '/api-key/create',
+        { organizationId: 'org-1', configId: 'organization', name: 'Billing service' },
+        { ...stored, key: PLAIN_KEY },
+        SESSION,
+      );
+
+      expect(event).toEqual({
+        action: 'auth.api_key_created',
+        actorId: 'operator-id',
+        resourceType: 'api_key',
+        resourceId: 'key-1',
+        metadata: { name: 'Billing service', start: 'osk_ab', organizationId: 'org-1' },
+      });
+      expect(JSON.stringify(event)).not.toContain(PLAIN_KEY);
+      expect(event?.metadata).not.toHaveProperty('key');
+    });
+
+    it('maps update to the key the call returned', () => {
+      const event = toAuthChangeEvent(
+        '/api-key/update',
+        { keyId: 'key-1', name: 'Renamed' },
+        { ...stored, name: 'Renamed' },
+        SESSION,
+      );
+
+      expect(event).toMatchObject({
+        action: 'auth.api_key_updated',
+        resourceType: 'api_key',
+        resourceId: 'key-1',
+        metadata: { name: 'Renamed', start: 'osk_ab', organizationId: 'org-1' },
+      });
+    });
+
+    it('records enabled when the update set it, so a disable is not a rename', () => {
+      const event = toAuthChangeEvent(
+        '/api-key/update',
+        { keyId: 'key-1', enabled: false },
+        { ...stored, enabled: false },
+        SESSION,
+      );
+
+      expect(event?.metadata).toEqual({
+        name: 'Billing service',
+        start: 'osk_ab',
+        organizationId: 'org-1',
+        enabled: false,
+      });
+    });
+
+    it('records no enabled for a plain rename', () => {
+      const event = toAuthChangeEvent(
+        '/api-key/update',
+        { keyId: 'key-1', name: 'Renamed' },
+        { ...stored, name: 'Renamed' },
+        SESSION,
+      );
+
+      expect(event?.metadata).not.toHaveProperty('enabled');
+    });
+
+    it('maps delete to the id in the body, as the call returns only success', () => {
+      expect(
+        toAuthChangeEvent('/api-key/delete', { keyId: 'key-1' }, { success: true }, SESSION),
+      ).toEqual({
+        action: 'auth.api_key_revoked',
+        actorId: 'operator-id',
+        resourceType: 'api_key',
+        resourceId: 'key-1',
+        metadata: {},
+      });
+    });
+
+    it.each(['/api-key/create', '/api-key/update', '/api-key/delete'])(
+      'audits the refusal of %s like every other mapped path',
+      (path) => {
+        expect(isAuditedPath(path)).toBe(true);
+      },
+    );
+
+    it.each(['/api-key/list', '/api-key/get'])(
+      'audits the refusal of the read %s, though its success writes no row',
+      (path) => {
+        expect(isAuditedPath(path)).toBe(true);
+        expect(toAuthChangeEvent(path, {}, { apiKeys: [] }, SESSION)).toBeNull();
+      },
+    );
+  });
+
   describe('admin paths', () => {
     it.each([
       [
