@@ -12,7 +12,6 @@ import { EncryptionController } from './encryption.controller';
 import { EncryptionPort } from './encryption.port';
 import { clearEncryptionPort, setEncryptionPort } from './encryption.registry';
 import { EncryptionKeyEntity } from './entity/encryption-key.entity';
-import { UnconfiguredEncryptionService } from './unconfigured-encryption.service';
 
 /**
  * Provides the key ring (`EncryptionKeysRepository`, `EncryptionKeyRingService`), the admin
@@ -52,22 +51,19 @@ export class EncryptionModule implements OnModuleInit, OnModuleDestroy {
   private boundPort: EncryptionPort | undefined;
 
   /**
-   * Binds the process-wide `EncryptionPort` and populates `encryption.registry.ts`. Which
-   * implementation is bound depends only on whether this process holds the key-encryption key;
-   * whether a write is actually encrypted is the ring's call, per write, so an operator turning
-   * encryption on or off from the admin panel needs no restart. Nest calls a module class's own
-   * `onModuleInit` only after every provider in the module — including `EncryptionKeyRingService`
-   * — has completed its own `onModuleInit`, so the ring's initial `reload()` has already run by
-   * the time this fires.
+   * Binds the process-wide `EncryptionPort` and populates `encryption.registry.ts`. Always the
+   * AES-GCM service: the ring refuses to boot without a master key, so there is no unconfigured
+   * variant. Whether a write is encrypted is the ring's call, per write. Nest calls a module
+   * class's own `onModuleInit` only after every provider in the module — including
+   * `EncryptionKeyRingService` — has completed its own, so the ring has provisioned and loaded
+   * its keys by the time this fires.
    *
    * A module-level hook rather than a dedicated provider/token: nothing needs to inject this
    * value through Nest (see `encryption.port.ts`'s doc comment) and the ring is already a
    * constructor dependency of this module.
    */
   onModuleInit(): void {
-    const port: EncryptionPort = this.ring.isKeyEncryptionKeyConfigured()
-      ? new AesGcmEncryptionService(this.ring)
-      : new UnconfiguredEncryptionService();
+    const port: EncryptionPort = new AesGcmEncryptionService(this.ring);
 
     this.boundPort = port;
     setEncryptionPort(port);

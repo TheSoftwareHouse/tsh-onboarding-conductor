@@ -7,6 +7,7 @@ import { NestExpressApplication } from '@nestjs/platform-express';
 import { Test } from '@nestjs/testing';
 import request from 'supertest';
 import { DataSource } from 'typeorm';
+import { AuditLogEntity } from '../src/audit/entity/audit-log.entity';
 import { OnboardingEntity } from '../src/onboardings/entity/onboarding.entity';
 import { createOperator, deleteOperators, type Operator } from './admin-session.support';
 import { startE2eServer } from './e2e-server';
@@ -226,13 +227,21 @@ describe('admin customer details (e2e)', () => {
     return Number(row.count);
   };
 
-  const dataReadRows = (customerId: string): Promise<AuditRow[]> =>
-    query<AuditRow>(
-      `SELECT actor_id, resource_type, metadata FROM audit_log
-        WHERE action = 'customer.data_read' AND resource_id = $1
-        ORDER BY occurred_at ASC`,
-      [customerId],
-    );
+  const dataReadRows = async (customerId: string): Promise<AuditRow[]> => {
+    const rows = await getApp()
+      .get(DataSource)
+      .getRepository(AuditLogEntity)
+      .find({
+        where: { action: 'customer.data_read', resourceId: customerId },
+        order: { occurredAt: 'ASC' },
+      });
+
+    return rows.map((row) => ({
+      actor_id: row.actorId,
+      resource_type: row.resourceType,
+      metadata: row.metadata,
+    }));
+  };
 
   beforeAll(async () => {
     workflowsDir = mkdtempSync(path.join(tmpdir(), 'engine-customer-details-workflows-'));

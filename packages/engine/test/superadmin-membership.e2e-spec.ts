@@ -33,6 +33,7 @@ process.env.ADMIN_PANEL_ORIGIN = PANEL_ORIGIN;
 process.env.ADMIN_AUTH_ENABLED = 'true';
 
 import { AppModule } from '../src/app.module';
+import { AuditLogEntity } from '../src/audit/entity/audit-log.entity';
 import { BETTER_AUTH_POOL } from '../src/auth/better-auth/better-auth.tokens';
 import { SuperadminMembershipService } from '../src/auth/superadmin-membership.service';
 
@@ -140,10 +141,15 @@ describe('Super admin membership (e2e)', () => {
     const deadline = Date.now() + 5000;
 
     for (;;) {
-      const rows: AuditRow[] = await dataSource.query(
-        `SELECT actor_id, resource_id, metadata FROM audit_log WHERE action = $1 AND resource_id = $2`,
-        [action, userId],
-      );
+      const rows: AuditRow[] = (
+        await dataSource.getRepository(AuditLogEntity).find({
+          where: { action, resourceId: userId },
+        })
+      ).map((row) => ({
+        actor_id: row.actorId,
+        resource_id: row.resourceId,
+        metadata: row.metadata as Record<string, string>,
+      }));
 
       if (rows.length >= count || Date.now() > deadline) {
         return rows;
@@ -309,13 +315,10 @@ describe('Super admin membership (e2e)', () => {
     ]);
     const countGrants = async (): Promise<number> =>
       (
-        await dataSource.query(
-          `SELECT count(*)::int AS "count" FROM audit_log
-            WHERE action = 'auth.superadmin_membership_granted' AND resource_id = $1
-              AND metadata->>'organizationId' = $2`,
-          [superadminId, firstOrganizationId],
-        )
-      )[0].count;
+        await dataSource.getRepository(AuditLogEntity).find({
+          where: { action: 'auth.superadmin_membership_granted', resourceId: superadminId },
+        })
+      ).filter((row) => row.metadata.organizationId === firstOrganizationId).length;
     const grantsBefore = await countGrants();
     const memberships = app.get(SuperadminMembershipService);
 

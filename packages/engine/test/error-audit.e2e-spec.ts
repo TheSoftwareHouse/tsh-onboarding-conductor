@@ -1,7 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import { NestExpressApplication } from '@nestjs/platform-express';
 import request from 'supertest';
-import { DataSource } from 'typeorm';
+import { DataSource, Like, MoreThanOrEqual } from 'typeorm';
+import { AuditLogEntity } from '../src/audit/entity/audit-log.entity';
 
 jest.setTimeout(120000);
 
@@ -58,27 +59,40 @@ const getApp = (): NestExpressApplication => {
 
 const dataSource = (): DataSource => getApp().get(DataSource);
 
+const toAuditLogRow = (row: AuditLogEntity): AuditLogRow => ({
+  id: row.id,
+  occurred_at: row.occurredAt.toISOString(),
+  actor_type: row.actorType,
+  actor_id: row.actorId,
+  action: row.action,
+  resource_type: row.resourceType,
+  resource_id: row.resourceId,
+  metadata: row.metadata,
+});
+
 const readAuditRows = async (
   resourceType: string,
   resourceId: string,
   since: Date,
 ): Promise<AuditLogRow[]> =>
-  dataSource().query(
-    `SELECT id, occurred_at, actor_type, actor_id, action, resource_type, resource_id, metadata
-     FROM audit_log
-     WHERE resource_type = $1 AND resource_id = $2 AND occurred_at >= $3
-     ORDER BY occurred_at DESC, id DESC`,
-    [resourceType, resourceId, since],
-  );
+  (
+    await dataSource()
+      .getRepository(AuditLogEntity)
+      .find({
+        where: { resourceType, resourceId, occurredAt: MoreThanOrEqual(since) },
+        order: { occurredAt: 'DESC', id: 'DESC' },
+      })
+  ).map(toAuditLogRow);
 
 const readApiFailureAuditRows = async (since: Date): Promise<AuditLogRow[]> =>
-  dataSource().query(
-    `SELECT id, occurred_at, actor_type, actor_id, action, resource_type, resource_id, metadata
-     FROM audit_log
-     WHERE action LIKE 'api.%' AND occurred_at >= $1
-     ORDER BY occurred_at DESC, id DESC`,
-    [since],
-  );
+  (
+    await dataSource()
+      .getRepository(AuditLogEntity)
+      .find({
+        where: { action: Like('api.%'), occurredAt: MoreThanOrEqual(since) },
+        order: { occurredAt: 'DESC', id: 'DESC' },
+      })
+  ).map(toAuditLogRow);
 
 /**
  * Every row this feature writes is best-effort and fire-and-forget - the filter and the guard

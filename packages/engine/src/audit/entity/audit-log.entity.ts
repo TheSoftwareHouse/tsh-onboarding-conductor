@@ -1,4 +1,5 @@
 import { Column, Entity, PrimaryColumn } from 'typeorm';
+import { createEncryptedJsonTransformer } from '../../encryption/encrypted-json.transformer';
 import type { AuditEntryType, AuditOnboardingSnapshot } from '../audit.types';
 
 @Entity({ name: 'audit_log' })
@@ -32,13 +33,25 @@ export class AuditLogEntity {
   @Column({ name: 'resource_id', type: 'varchar', length: 255 })
   resourceId!: string;
 
-  @Column({ type: 'jsonb', nullable: true })
+  @Column({
+    type: 'jsonb',
+    nullable: true,
+    transformer: createEncryptedJsonTransformer('audit_log.before'),
+  })
   before!: AuditOnboardingSnapshot | null;
 
-  @Column({ type: 'jsonb', nullable: true })
+  @Column({
+    type: 'jsonb',
+    nullable: true,
+    transformer: createEncryptedJsonTransformer('audit_log.after'),
+  })
   after!: AuditOnboardingSnapshot | null;
 
-  @Column({ name: 'metadata', type: 'jsonb' })
+  @Column({
+    name: 'metadata',
+    type: 'jsonb',
+    transformer: createEncryptedJsonTransformer('audit_log.metadata'),
+  })
   metadata!: Record<string, unknown>;
 
   @Column({ name: 'hash_prev', type: 'varchar', length: 255, nullable: true })

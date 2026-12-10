@@ -1,9 +1,7 @@
 /**
- * The application-level encryption seam. One implementation is bound at bootstrap depending on
- * whether the key-encryption key (`ENCRYPTION_KEY`) is configured — `AesGcmEncryptionService`
- * over the key ring when it is, `UnconfiguredEncryptionService` otherwise — and every column
- * transformer resolves it through `encryption.registry.ts` rather than depending on either
- * implementation directly. Whether a write is actually encrypted is *not* settled at bootstrap:
+ * The application-level encryption seam. `AesGcmEncryptionService` over the key ring is bound at
+ * bootstrap, and every column transformer resolves it through `encryption.registry.ts` rather than
+ * depending on the implementation directly. Whether a write is actually encrypted is *not* settled at bootstrap:
  * `enabled` follows the ring, which follows `encryption_keys`, so an operator turning encryption
  * on or off from the admin panel changes what the next write does without a restart. There is no
  * DI token for this interface: nothing injects an `EncryptionPort` through Nest today, because

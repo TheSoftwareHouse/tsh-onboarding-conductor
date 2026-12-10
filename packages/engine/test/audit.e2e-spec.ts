@@ -3,7 +3,9 @@ import { createServer, IncomingMessage, Server } from 'node:http';
 import { Logger } from '@nestjs/common';
 import { NestExpressApplication } from '@nestjs/platform-express';
 import request from 'supertest';
-import { DataSource } from 'typeorm';
+import { DataSource, type FindOptionsWhere, Like, Not } from 'typeorm';
+import { AuditLogEntity } from '../src/audit/entity/audit-log.entity';
+import { OnboardingEntity } from '../src/onboardings/entity/onboarding.entity';
 import { MockAsyncCallbackConnector } from '../src/connectors/adapters/fixtures/mock-async-callback.connector';
 import { MockOtpConnector } from '../src/connectors/adapters/fixtures/mock-otp.connector';
 import {
@@ -611,26 +613,33 @@ const seedAuditRows = async (
   return insertedIds;
 };
 
+/**
+ * Reads through the entity: `before`, `after` and `metadata` are encrypted at rest, so SQL cannot
+ * see their contents. Rows seeded with raw SQL stay plain and read back the same way.
+ */
+const findAuditRows = async (where: FindOptionsWhere<AuditLogEntity>): Promise<AuditLogRow[]> => {
+  const rows = await dataSource()
+    .getRepository(AuditLogEntity)
+    .find({ where, order: { occurredAt: 'DESC', id: 'DESC' } });
+
+  return rows.map((row) => ({
+    id: row.id,
+    occurred_at: row.occurredAt.toISOString(),
+    actor_type: row.actorType,
+    actor_id: row.actorId,
+    action: row.action,
+    resource_type: row.resourceType,
+    resource_id: row.resourceId,
+    before: row.before as Record<string, unknown> | null,
+    after: row.after as Record<string, unknown> | null,
+    metadata: row.metadata,
+    hash_prev: row.hashPrev,
+    hash_self: row.hashSelf,
+  }));
+};
+
 const readAuditRows = async (resourceId: string): Promise<AuditLogRow[]> => {
-  return dataSource().query(
-    `SELECT
-      id,
-      occurred_at,
-      actor_type,
-      actor_id,
-      action,
-      resource_type,
-      resource_id,
-      before,
-      after,
-      metadata,
-      hash_prev,
-      hash_self
-     FROM audit_log
-     WHERE resource_type = 'onboarding' AND resource_id = $1 AND action NOT LIKE 'webhook.%'
-     ORDER BY occurred_at DESC, id DESC`,
-    [resourceId],
-  );
+  return findAuditRows({ resourceType: 'onboarding', resourceId, action: Not(Like('webhook.%')) });
 };
 
 const readOutboxRows = async (onboardingId: string) => {
@@ -683,71 +692,17 @@ const failOutboundAuditWhenActionMatches = (action: string, message: string) => 
 };
 
 const readWebhookAuditRows = async (resourceId: string): Promise<AuditLogRow[]> => {
-  return dataSource().query(
-    `SELECT
-      id,
-      occurred_at,
-      actor_type,
-      actor_id,
-      action,
-      resource_type,
-      resource_id,
-      before,
-      after,
-      metadata,
-      hash_prev,
-      hash_self
-     FROM audit_log
-     WHERE resource_type = 'client_webhook_outbox' AND resource_id = $1
-     ORDER BY occurred_at DESC, id DESC`,
-    [resourceId],
-  );
+  return findAuditRows({ resourceType: 'client_webhook_outbox', resourceId });
 };
 
 const readInboundCallbackAuditRows = async (
   resourceId: string = UNRESOLVED_PROVIDER_CALLBACK_RESOURCE_ID,
 ): Promise<AuditLogRow[]> => {
-  return dataSource().query(
-    `SELECT
-      id,
-      occurred_at,
-      actor_type,
-      actor_id,
-      action,
-      resource_type,
-      resource_id,
-      before,
-      after,
-      metadata,
-      hash_prev,
-      hash_self
-     FROM audit_log
-     WHERE resource_type = 'provider_callback' AND resource_id = $1
-     ORDER BY occurred_at DESC, id DESC`,
-    [resourceId],
-  );
+  return findAuditRows({ resourceType: 'provider_callback', resourceId });
 };
 
 const readOnboardingAuditRows = async (resourceId: string): Promise<AuditLogRow[]> => {
-  return dataSource().query(
-    `SELECT
-      id,
-      occurred_at,
-      actor_type,
-      actor_id,
-      action,
-      resource_type,
-      resource_id,
-      before,
-      after,
-      metadata,
-      hash_prev,
-      hash_self
-     FROM audit_log
-     WHERE resource_type = 'onboarding' AND resource_id = $1
-     ORDER BY occurred_at DESC, id DESC`,
-    [resourceId],
-  );
+  return findAuditRows({ resourceType: 'onboarding', resourceId });
 };
 
 const expectExactAuditRow = (
@@ -780,27 +735,11 @@ const expectExactAuditRow = (
 };
 
 const readAppliedInboundAuditRows = async (onboardingId: string): Promise<AuditLogRow[]> => {
-  return dataSource().query(
-    `SELECT
-      id,
-      occurred_at,
-      actor_type,
-      actor_id,
-      action,
-      resource_type,
-      resource_id,
-      before,
-      after,
-      metadata,
-      hash_prev,
-      hash_self
-     FROM audit_log
-     WHERE resource_type = 'onboarding'
-       AND resource_id = $1
-       AND action = 'webhook.inbound_callback_applied'
-     ORDER BY occurred_at DESC, id DESC`,
-    [onboardingId],
-  );
+  return findAuditRows({
+    resourceType: 'onboarding',
+    resourceId: onboardingId,
+    action: 'webhook.inbound_callback_applied',
+  });
 };
 
 const waitForAuditRow = async (
@@ -831,14 +770,24 @@ const waitForAuditRow = async (
 };
 
 const readOnboardingRows = async (onboardingId: string) => {
-  return dataSource().query(
+  const rows: Array<Record<string, unknown>> = await dataSource().query(
     `SELECT o.id, w.key AS workflow_id, wv.version AS workflow_version, o.status,
-            o.current_step, o.context, o.completed_at
+            o.current_step, o.completed_at
      FROM onboardings o
      JOIN workflow_versions wv ON wv.workflow_version_id = o.workflow_version_id
      JOIN workflows w ON w.workflow_id = wv.workflow_id
      WHERE o.id = $1`,
     [onboardingId],
+  );
+
+  // `context` is encrypted at rest, so it is read through the entity rather than selected.
+  return Promise.all(
+    rows.map(async (row) => ({
+      ...row,
+      context: (
+        await dataSource().getRepository(OnboardingEntity).findOneByOrFail({ id: onboardingId })
+      ).context,
+    })),
   );
 };
 

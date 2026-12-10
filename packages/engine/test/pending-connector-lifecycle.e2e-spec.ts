@@ -7,6 +7,8 @@ import { NestExpressApplication } from '@nestjs/platform-express';
 import { Test } from '@nestjs/testing';
 import request from 'supertest';
 import { DataSource } from 'typeorm';
+import { AuditLogEntity } from '../src/audit/entity/audit-log.entity';
+import { OnboardingEntity } from '../src/onboardings/entity/onboarding.entity';
 import {
   MOCK_ASYNC_CALLBACK_VERDICT_FIELD,
   MockAsyncCallback2Connector,
@@ -139,25 +141,34 @@ describe('Parked onboarding lifecycle (e2e)', () => {
     return rows[0].status;
   };
 
-  const readAuditRows = (resourceId: string, action: string): Promise<AuditRow[]> =>
-    dataSource.query(
-      `SELECT actor_type, actor_id, action, entry_type, resource_type, resource_id, metadata
-         FROM audit_log
-        WHERE resource_id = $1 AND action = $2
-        ORDER BY occurred_at, id`,
-      [resourceId, action],
-    );
+  const toAuditRow = (row: AuditLogEntity): AuditRow => ({
+    actor_type: row.actorType,
+    actor_id: row.actorId,
+    action: row.action,
+    entry_type: row.entryType,
+    resource_type: row.resourceType,
+    resource_id: row.resourceId,
+    metadata: row.metadata,
+  });
+
+  const readAuditRows = async (resourceId: string, action: string): Promise<AuditRow[]> =>
+    (
+      await dataSource.getRepository(AuditLogEntity).find({
+        where: { resourceId, action },
+        order: { occurredAt: 'ASC', id: 'ASC' },
+      })
+    ).map(toAuditRow);
 
   const readLatestCallbackRejection = async (): Promise<AuditRow | undefined> => {
-    const rows: AuditRow[] = await dataSource.query(
-      `SELECT actor_type, actor_id, action, entry_type, resource_type, resource_id, metadata
-         FROM audit_log
-        WHERE resource_type = 'provider_callback' AND action = 'webhook.inbound_callback_rejected'
-        ORDER BY occurred_at DESC, id DESC
-        LIMIT 1`,
-    );
+    const row = await dataSource.getRepository(AuditLogEntity).findOne({
+      where: {
+        resourceType: 'provider_callback',
+        action: 'webhook.inbound_callback_rejected',
+      },
+      order: { occurredAt: 'DESC', id: 'DESC' },
+    });
 
-    return rows[0];
+    return row ? toAuditRow(row) : undefined;
   };
 
   const postCallbackTo = (providerId: string, rawBody: Uint8Array) =>
@@ -319,11 +330,10 @@ describe('Parked onboarding lifecycle (e2e)', () => {
       }).rawBody,
     ).expect(204);
     await expect(readStatus(onboardingId)).resolves.toBe('approved');
-    const rows: Array<{ context: Record<string, unknown> }> = await dataSource.query(
-      'SELECT context FROM onboardings WHERE id = $1',
-      [onboardingId],
-    );
-    expect(rows[0].context).toEqual({ [MOCK_ASYNC_CALLBACK_VERDICT_FIELD]: 'approved' });
+    const row = await dataSource
+      .getRepository(OnboardingEntity)
+      .findOneByOrFail({ id: onboardingId });
+    expect(row.context).toEqual({ [MOCK_ASYNC_CALLBACK_VERDICT_FIELD]: 'approved' });
   });
 
   it('drops a callback computed for a park the row no longer holds', async () => {

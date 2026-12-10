@@ -12,6 +12,8 @@ import { EncryptionKeyEntity } from './entity/encryption-key.entity';
 export interface NewEncryptionKey {
   id: string;
   wrappedKey: string;
+  /** Fingerprint of the master key that wrapped `wrappedKey`. */
+  kekFingerprint: string;
   createdBy: string;
   activatedAt: Date;
   /** The automatic-rotation schedule this key takes over, or `null` for none. */
@@ -123,14 +125,15 @@ function extractUpdatedKeyId(raw: unknown): string | null {
  */
 export class EncryptionKeysRepository {
   /**
-   * Inserts a newly wrapped key. Key material is append-only — no method here ever rewrites a
-   * `wrapped_key`, an `id` or a `created_at`; `updateRotationInterval` and `softDeleteActive` move
+   * Inserts a newly wrapped key. Key material is append-only — only `updateWrapping` rewrites a
+   * `wrapped_key`, and never an `id` or a `created_at`; `updateRotationInterval` and `softDeleteActive` move
    * the two columns that describe what the *active* key is currently doing, and nothing else.
    */
   async insert(manager: EntityManager, key: NewEncryptionKey): Promise<void> {
     await manager.getRepository(EncryptionKeyEntity).insert({
       id: key.id,
       wrappedKey: key.wrappedKey,
+      kekFingerprint: key.kekFingerprint,
       createdBy: key.createdBy,
       activatedAt: key.activatedAt,
       rotationInterval: key.rotationInterval,
@@ -207,6 +210,31 @@ export class EncryptionKeysRepository {
     await manager.query('SELECT pg_advisory_xact_lock(hashtext($1))', [
       'encryption.scheduled_rotation',
     ]);
+  }
+
+  /**
+   * Serializes the provisioning every process runs at boot — re-wrapping under a new master key,
+   * stamping fingerprints, minting the first data key — the same transaction-scoped advisory lock
+   * `lockKeyRotation` uses, so replicas starting together do each step once.
+   */
+  async lockKeyProvisioning(manager: EntityManager): Promise<void> {
+    await manager.query('SELECT pg_advisory_xact_lock(hashtext($1))', [
+      'encryption.key_provisioning',
+    ]);
+  }
+
+  /**
+   * Replaces one row's wrapped material and the fingerprint of the master key that produced it.
+   * The only method that rewrites a `wrapped_key`, and only ever to the same data key under a
+   * different master key — the data key, its `id` and its `created_at` never change.
+   */
+  async updateWrapping(
+    manager: EntityManager,
+    id: string,
+    wrappedKey: string,
+    kekFingerprint: string,
+  ): Promise<void> {
+    await manager.getRepository(EncryptionKeyEntity).update({ id }, { wrappedKey, kekFingerprint });
   }
 
   /**

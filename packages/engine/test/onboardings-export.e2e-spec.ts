@@ -6,6 +6,7 @@ import { NestExpressApplication } from '@nestjs/platform-express';
 import { Test } from '@nestjs/testing';
 import request from 'supertest';
 import { DataSource } from 'typeorm';
+import { AuditLogEntity } from '../src/audit/entity/audit-log.entity';
 import {
   BASE_WORKFLOW_AGREEMENT_KEY,
   BASE_WORKFLOW_AGREEMENT_TYPE,
@@ -179,13 +180,12 @@ describe('GET /v1/onboardings/export (e2e)', () => {
   };
 
   const countFailureRows = async (): Promise<number> => {
-    const [row] = await dataSource().query<Array<{ count: string }>>(
-      `SELECT count(*) FROM audit_log
-        WHERE action = 'api.request_failed' AND metadata->>'route' = $1`,
-      [EXPORT_ROUTE],
-    );
+    // `metadata` is encrypted at rest, so the route is matched on the decrypted entity.
+    const rows = await dataSource()
+      .getRepository(AuditLogEntity)
+      .find({ where: { action: 'api.request_failed' } });
 
-    return Number(row.count);
+    return rows.filter((row) => row.metadata.route === EXPORT_ROUTE).length;
   };
 
   const countEnvelopes = async (): Promise<number> => {
@@ -255,6 +255,7 @@ describe('GET /v1/onboardings/export (e2e)', () => {
     seededIds.push(specialRowId);
 
     // A second workflow, so the header is a union across more than one workflow version.
+    const plainRowId = randomUUID();
     await dataSource().query(
       `INSERT INTO onboardings (id, organization_id, workflow_version_id, status, current_step, context, created_at, updated_at)
        VALUES ($1,
@@ -264,8 +265,9 @@ describe('GET /v1/onboardings/export (e2e)', () => {
                  WHERE w.key = $2 AND wv.version = 1),
                'awaiting_user', 'accept_terms', $3::jsonb,
                TIMESTAMPTZ '2031-03-04 05:06:09+00', TIMESTAMPTZ '2031-03-04 05:06:09+00')`,
-      [randomUUID(), BASE_WORKFLOW_ID, JSON.stringify({ email: 'plain@example.com' })],
+      [plainRowId, BASE_WORKFLOW_ID, JSON.stringify({ email: 'plain@example.com' })],
     );
+    seededIds.push(plainRowId);
   }, TEST_TIMEOUT_MS);
 
   afterAll(async () => {
@@ -278,12 +280,7 @@ describe('GET /v1/onboardings/export (e2e)', () => {
         await http().patch('/v1/admin/encryption').send({ enabled: false });
         const ownIds = [...seededIds, ...startedIds];
 
-        await dataSource().query(
-          `DELETE FROM onboardings
-            WHERE id = ANY($1::uuid[])
-               OR context->>'email' = 'plain@example.com'`,
-          [ownIds],
-        );
+        await dataSource().query('DELETE FROM onboardings WHERE id = ANY($1::uuid[])', [ownIds]);
 
         if ((await countEnvelopes()) === 0) {
           await dataSource().query('DELETE FROM encryption_keys');
@@ -486,19 +483,15 @@ describe('GET /v1/onboardings/export (e2e)', () => {
 
     expect(await countExportAuditRows()).toBe(before + 1);
 
-    const [latest] = await dataSource().query<
-      Array<{
-        actor_type: string;
-        resource_type: string;
-        metadata: Record<string, unknown>;
-      }>
-    >(
-      `SELECT actor_type, resource_type, metadata FROM audit_log
-        WHERE action = 'onboardings.exported' ORDER BY occurred_at DESC LIMIT 1`,
-    );
+    const latest = await dataSource()
+      .getRepository(AuditLogEntity)
+      .findOneOrFail({
+        where: { action: 'onboardings.exported' },
+        order: { occurredAt: 'DESC' },
+      });
     expect(latest).toMatchObject({
-      actor_type: 'operator',
-      resource_type: 'onboardings_export',
+      actorType: 'operator',
+      resourceType: 'onboardings_export',
       metadata: { workflowId: BASE_WORKFLOW_ID, status: 'awaiting_user' },
     });
   });
@@ -519,13 +512,12 @@ describe('GET /v1/onboardings/export (e2e)', () => {
 
     expect(await countExportAuditRows()).toBe(exportRowsBefore);
 
-    const [latest] = await dataSource().query<Array<{ metadata: Record<string, unknown> }>>(
-      `SELECT metadata FROM audit_log
-        WHERE action = 'api.request_failed' AND metadata->>'route' = $1
-        ORDER BY occurred_at DESC LIMIT 1`,
-      [EXPORT_ROUTE],
-    );
-    expect(latest.metadata).toMatchObject({ status: 500, errorName: 'Error' });
+    const latest = (
+      await dataSource()
+        .getRepository(AuditLogEntity)
+        .find({ where: { action: 'api.request_failed' }, order: { occurredAt: 'DESC' } })
+    ).find((row) => row.metadata.route === EXPORT_ROUTE);
+    expect(latest?.metadata).toMatchObject({ status: 500, errorName: 'Error' });
   });
 
   it('aborts the connection and audits api.request_failed when a batch read fails after the first byte', async () => {

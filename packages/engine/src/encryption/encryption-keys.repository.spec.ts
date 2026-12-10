@@ -49,6 +49,7 @@ describe('EncryptionKeysRepository', () => {
     await sut.insert(manager, {
       id: 'key-1',
       wrappedKey: 'wrapped-material',
+      kekFingerprint: 'fp-1',
       createdBy: 'operator@tsh.io',
       activatedAt,
       rotationInterval: '1w',
@@ -58,9 +59,36 @@ describe('EncryptionKeysRepository', () => {
     expect(entityRepositoryMock.insert).toHaveBeenCalledWith({
       id: 'key-1',
       wrappedKey: 'wrapped-material',
+      kekFingerprint: 'fp-1',
       createdBy: 'operator@tsh.io',
       activatedAt,
       rotationInterval: '1w',
+    });
+  });
+
+  describe('lockKeyProvisioning', () => {
+    it('takes one transaction-scoped advisory lock, shared by every replica booting', async () => {
+      const { sut, manager, query } = createHarness();
+
+      await sut.lockKeyProvisioning(manager);
+      await sut.lockKeyProvisioning(manager);
+
+      expect(query).toHaveBeenCalledTimes(2);
+      expect(query.mock.calls[0][0]).toContain('pg_advisory_xact_lock');
+      expect(query.mock.calls[0]).toEqual(query.mock.calls[1]);
+    });
+  });
+
+  describe('updateWrapping', () => {
+    it('rewrites the wrapped material and fingerprint of one row, and nothing else', async () => {
+      const { sut, manager, entityRepositoryMock } = createHarness();
+
+      await sut.updateWrapping(manager, 'key-1', 'rewrapped', 'fp-new');
+
+      expect(entityRepositoryMock.update).toHaveBeenCalledWith(
+        { id: 'key-1' },
+        { wrappedKey: 'rewrapped', kekFingerprint: 'fp-new' },
+      );
     });
   });
 

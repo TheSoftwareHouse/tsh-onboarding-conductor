@@ -3,6 +3,8 @@ import { NestExpressApplication } from '@nestjs/platform-express';
 import { Test } from '@nestjs/testing';
 import request from 'supertest';
 import { DataSource } from 'typeorm';
+import { AuditLogEntity } from '../src/audit/entity/audit-log.entity';
+import { OnboardingEntity } from '../src/onboardings/entity/onboarding.entity';
 import { startE2eServer } from './e2e-server';
 
 const SCORING_WORKFLOW_ID = 'scoring';
@@ -134,21 +136,17 @@ describe('Onboarding scoring (e2e)', () => {
   const http = () => request(getApp().getHttpServer());
 
   const readOnboarding = async (id: string) => {
-    const rows = await getApp()
+    const row = await getApp()
       .get(DataSource)
-      .query(
-        `SELECT status, current_step, context, scores, completed_at
-       FROM onboardings
-       WHERE id = $1`,
-        [id],
-      );
+      .getRepository(OnboardingEntity)
+      .findOneByOrFail({ id });
 
-    return rows[0] as {
-      status: string;
-      current_step: string | null;
-      context: Record<string, unknown>;
-      scores: Record<string, number>;
-      completed_at: string | null;
+    return {
+      status: row.status,
+      current_step: row.currentStep,
+      context: row.context as Record<string, unknown>,
+      scores: row.scores,
+      completed_at: row.completedAt,
     };
   };
 
@@ -161,17 +159,24 @@ describe('Onboarding scoring (e2e)', () => {
   };
 
   const readStateTransitionAuditRow = async (onboardingId: string): Promise<AuditLogRow> => {
-    const rows = (await getApp()
+    const entities = await getApp()
       .get(DataSource)
-      .query(
-        `SELECT action, resource_id, before, after, metadata
-       FROM audit_log
-       WHERE resource_type = 'onboarding'
-         AND resource_id = $1
-         AND action = 'onboarding.state_transition'
-       ORDER BY occurred_at ASC, id ASC`,
-        [onboardingId],
-      )) as AuditLogRow[];
+      .getRepository(AuditLogEntity)
+      .find({
+        where: {
+          resourceType: 'onboarding',
+          resourceId: onboardingId,
+          action: 'onboarding.state_transition',
+        },
+        order: { occurredAt: 'ASC', id: 'ASC' },
+      });
+    const rows: AuditLogRow[] = entities.map((row) => ({
+      action: row.action,
+      resource_id: row.resourceId,
+      before: row.before as Record<string, unknown> | null,
+      after: row.after as Record<string, unknown> | null,
+      metadata: row.metadata,
+    }));
 
     expect(rows).toHaveLength(1);
     return rows[0];

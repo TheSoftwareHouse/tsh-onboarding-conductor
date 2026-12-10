@@ -70,7 +70,25 @@ function createHarness(options: { keyConfigured?: boolean; rows?: EncryptionKeyE
   } as unknown as jest.Mocked<DataSource>;
 
   const ring = {
-    generateWrappedKey: jest.fn().mockReturnValue({ id: 'key-new', wrappedKey: 'wrapped-new' }),
+    generateWrappedKey: jest
+      .fn()
+      .mockResolvedValue({ id: 'key-new', wrappedKey: 'wrapped-new', kekFingerprint: 'fp-new' }),
+    // The ring's own `insertFirstKey`, as the real one behaves: nothing when an unretired row
+    // exists, otherwise a freshly wrapped key stored through the repository.
+    insertFirstKey: jest.fn(async (entityManager: EntityManager, key: object) => {
+      if ((await repository.findActive(entityManager)) !== null) {
+        return null;
+      }
+
+      await repository.insert(entityManager, {
+        id: 'key-new',
+        wrappedKey: 'wrapped-new',
+        kekFingerprint: 'fp-new',
+        ...key,
+      } as Parameters<typeof repository.insert>[1]);
+
+      return 'key-new';
+    }),
     reload: jest.fn().mockResolvedValue(undefined),
     isKeyEncryptionKeyConfigured: jest.fn().mockReturnValue(options.keyConfigured ?? true),
   } as unknown as jest.Mocked<EncryptionKeyRingService>;
@@ -302,6 +320,7 @@ describe('EncryptionAdminService', () => {
       expect(repository.insert).toHaveBeenCalledWith(manager, {
         id: 'key-new',
         wrappedKey: 'wrapped-new',
+        kekFingerprint: 'fp-new',
         createdBy: 'operator-oid',
         activatedAt: expect.any(Date),
         rotationInterval: DEFAULT_ENCRYPTION_KEY_ROTATION_INTERVAL,
@@ -500,6 +519,7 @@ describe('EncryptionAdminService', () => {
       expect(repository.insert).toHaveBeenCalledWith(manager, {
         id: 'key-new',
         wrappedKey: 'wrapped-new',
+        kekFingerprint: 'fp-new',
         createdBy: 'operator-oid',
         activatedAt: expect.any(Date),
         rotationInterval: null,

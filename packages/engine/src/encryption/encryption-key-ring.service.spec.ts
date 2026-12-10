@@ -8,6 +8,8 @@ import { EncryptionKeyRingService } from './encryption-key-ring.service';
 import { EncryptionKeysRepository } from './encryption-keys.repository';
 import { EncryptionKeyEntity } from './entity/encryption-key.entity';
 import { EncryptionKeyNotConfiguredError } from './errors/encryption-key-not-configured.error';
+import { EncryptionMasterKeyMismatchError } from './errors/encryption-master-key-mismatch.error';
+import { LocalMasterKeyProvider } from './local-master-key.provider';
 import { EncryptionKeyNotFoundError } from './errors/encryption-key-not-found.error';
 import { EncryptionKeyUnwrapFailedError } from './errors/encryption-key-unwrap-failed.error';
 
@@ -16,27 +18,31 @@ const IV_BYTES = 12;
 const AUTH_TAG_BYTES = 16;
 const KEK = Buffer.alloc(32, 9);
 const KEK_BASE64 = KEK.toString('base64');
+const KEK_FINGERPRINT = new LocalMasterKeyProvider(KEK).fingerprint;
+const PREVIOUS_KEK = Buffer.alloc(32, 5);
+const PREVIOUS_KEK_BASE64 = PREVIOUS_KEK.toString('base64');
+const PREVIOUS_FINGERPRINT = new LocalMasterKeyProvider(PREVIOUS_KEK).fingerprint;
 
 /**
  * Wraps/unwraps independently of `EncryptionKeyRingService`, using the same scheme (AES-256-GCM,
  * the key's own id as AAD, `base64(iv || authTag || key)`), so tests can verify the service's own
  * wrap output and construct fixtures without depending on its private methods.
  */
-function wrap(aad: string, dataKey: Buffer): string {
+function wrap(aad: string, dataKey: Buffer, kek: Buffer = KEK): string {
   const iv = randomBytes(IV_BYTES);
-  const cipher = createCipheriv(ALGORITHM, KEK, iv);
+  const cipher = createCipheriv(ALGORITHM, kek, iv);
   cipher.setAAD(Buffer.from(aad, 'utf8'));
   const ciphertext = Buffer.concat([cipher.update(dataKey), cipher.final()]);
   const authTag = cipher.getAuthTag();
   return Buffer.concat([iv, authTag, ciphertext]).toString('base64');
 }
 
-function unwrap(aad: string, wrapped: string): Buffer {
+function unwrap(aad: string, wrapped: string, kek: Buffer = KEK): Buffer {
   const raw = Buffer.from(wrapped, 'base64');
   const iv = raw.subarray(0, IV_BYTES);
   const authTag = raw.subarray(IV_BYTES, IV_BYTES + AUTH_TAG_BYTES);
   const ciphertext = raw.subarray(IV_BYTES + AUTH_TAG_BYTES);
-  const decipher = createDecipheriv(ALGORITHM, KEK, iv);
+  const decipher = createDecipheriv(ALGORITHM, kek, iv);
   decipher.setAAD(Buffer.from(aad, 'utf8'));
   decipher.setAuthTag(authTag);
   return Buffer.concat([decipher.update(ciphertext), decipher.final()]);
@@ -73,31 +79,93 @@ describe('EncryptionKeyRingService', () => {
     jest.useRealTimers();
   });
 
-  const createHarness = (options: { kekConfigured?: boolean; refreshIntervalMs?: number } = {}) => {
-    const kekConfigured = options.kekConfigured ?? true;
-    const refreshIntervalMs = options.refreshIntervalMs ?? DEFAULT_REFRESH_INTERVAL_MS;
+  /**
+   * An in-memory `encryption_keys`. `lockKeyProvisioning` is a real mutex held until the
+   * surrounding transaction ends, so two harnesses sharing one `table` behave like two replicas
+   * booting against one database.
+   */
+  const createTable = (rows: EncryptionKeyEntity[] = []) => {
+    let held: Promise<void> = Promise.resolve();
 
+    return { rows, nextRelease: () => held, hold: (next: Promise<void>) => (held = next) };
+  };
+
+  const createHarness = (
+    options: {
+      key?: string;
+      previousKey?: string;
+      refreshIntervalMs?: number;
+      table?: ReturnType<typeof createTable>;
+    } = {},
+  ) => {
+    const refreshIntervalMs = options.refreshIntervalMs ?? DEFAULT_REFRESH_INTERVAL_MS;
+    const table = options.table ?? createTable();
+    const copy = (row: EncryptionKeyEntity) => Object.assign(new EncryptionKeyEntity(), row);
+
+    const releases = new WeakMap<object, () => void>();
     const repository = {
-      insert: jest.fn().mockResolvedValue(undefined),
-      findActive: jest.fn().mockResolvedValue(null),
-      findAll: jest.fn().mockResolvedValue([]),
-      softDeleteActive: jest.fn(),
+      insert: jest.fn(async (_manager: EntityManager, key: Partial<EncryptionKeyEntity>) => {
+        table.rows.push(
+          Object.assign(new EncryptionKeyEntity(), {
+            createdAt: new Date(),
+            deletedAt: null,
+            reencryptRequestedAt: null,
+            ...key,
+          }),
+        );
+      }),
+      findActive: jest.fn(async () => {
+        const active = table.rows.find((row) => row.deletedAt === null);
+
+        return active ? copy(active) : null;
+      }),
+      findAll: jest.fn(async () => table.rows.map(copy)),
+      updateWrapping: jest.fn(
+        async (_manager: EntityManager, id: string, wrappedKey: string, kekFingerprint: string) => {
+          Object.assign(table.rows.find((row) => row.id === id) ?? {}, {
+            wrappedKey,
+            kekFingerprint,
+          });
+        },
+      ),
+      lockKeyProvisioning: jest.fn(async (transactionManager: EntityManager) => {
+        const previous = table.nextRelease();
+        let release!: () => void;
+        table.hold(new Promise<void>((resolve) => (release = resolve)));
+        releases.set(transactionManager, release);
+        await previous;
+      }),
     };
 
-    const dataSource = { manager } as unknown as DataSource;
+    const dataSource = {
+      manager,
+      transaction: jest.fn(async (run: (entityManager: EntityManager) => Promise<unknown>) => {
+        const transactionManager = {} as EntityManager;
+
+        try {
+          return await run(transactionManager);
+        } finally {
+          releases.get(transactionManager)?.();
+        }
+      }),
+    } as unknown as DataSource;
 
     const configService = {
-      // `ENCRYPTION_KEY` is optional, so the ring reads it with `get`; the interval is required.
-      get: jest.fn().mockImplementation((key: keyof AppConfig) => {
+      getOrThrow: jest.fn().mockImplementation((key: keyof AppConfig) => {
         if (key === 'ENCRYPTION_KEY') {
-          return kekConfigured ? KEK_BASE64 : '';
+          return options.key ?? KEK_BASE64;
+        }
+
+        if (key === 'ENCRYPTION_KEY_RING_REFRESH_INTERVAL_MS') {
+          return refreshIntervalMs;
         }
 
         throw new Error(`Unexpected config key: ${String(key)}`);
       }),
-      getOrThrow: jest.fn().mockImplementation((key: keyof AppConfig) => {
-        if (key === 'ENCRYPTION_KEY_RING_REFRESH_INTERVAL_MS') {
-          return refreshIntervalMs;
+      // `ENCRYPTION_KEY_PREVIOUS` is optional, so it is the one value read with `get`.
+      get: jest.fn().mockImplementation((key: keyof AppConfig) => {
+        if (key === 'ENCRYPTION_KEY_PREVIOUS') {
+          return options.previousKey;
         }
 
         throw new Error(`Unexpected config key: ${String(key)}`);
@@ -110,7 +178,7 @@ describe('EncryptionKeyRingService', () => {
       configService,
     );
 
-    return { sut, repository, configService };
+    return { sut, repository, configService, table };
   };
 
   /**
@@ -128,7 +196,7 @@ describe('EncryptionKeyRingService', () => {
     it('unwraps a key it wrapped itself to the identical 32 bytes, once the row is loaded', async () => {
       const { sut, repository } = createHarness();
 
-      const { id, wrappedKey } = sut.generateWrappedKey();
+      const { id, wrappedKey } = await sut.generateWrappedKey();
 
       // Independently unwrap what the service produced, to confirm its wrap is correct without
       // reaching into its private state.
@@ -322,78 +390,297 @@ describe('EncryptionKeyRingService', () => {
   });
 
   describe('boot', () => {
-    it('loads the ring and never writes to the table, whether or not it is empty', async () => {
-      const { sut, repository } = createHarness();
+    const settled = (row: EncryptionKeyEntity) => ({ ...row });
+
+    it('refuses to build a ring without a master key', () => {
+      expect(() => createHarness({ key: '  ' })).toThrow(EncryptionKeyNotConfiguredError);
+      expect(() => createHarness({ key: '' })).toThrow(/ENCRYPTION_KEY is required/);
+    });
+
+    it('rejects a previous key that is not a valid master key', () => {
+      expect(() => createHarness({ previousKey: 'not-base64' })).toThrow(/ENCRYPTION_KEY_PREVIOUS/);
+    });
+
+    it('treats a blank previous key as unset', async () => {
+      const { sut, repository } = createHarness({ previousKey: '   ' });
+
+      await expect(sut.onModuleInit()).resolves.toBeUndefined();
+      expect(repository.updateWrapping).not.toHaveBeenCalled();
+    });
+
+    it('provisions one active key, stamped with the master key fingerprint, when the table is empty', async () => {
+      const { sut, repository, table } = createHarness();
+      const before = Date.now();
 
       await sut.onModuleInit();
 
-      expect(repository.findAll).toHaveBeenCalledTimes(1);
+      expect(table.rows).toHaveLength(1);
+      expect(repository.insert).toHaveBeenCalledTimes(1);
+      const [row] = table.rows;
+      expect(row).toMatchObject({
+        createdBy: 'engine',
+        kekFingerprint: KEK_FINGERPRINT,
+        deletedAt: null,
+        rotationInterval: null,
+      });
+      expect(row.activatedAt.getTime()).toBeGreaterThanOrEqual(before);
+      expect(sut.activeKeyId()).toBe(row.id); // usable at once, not after a grace window
+      expect(unwrap(row.id, row.wrappedKey)).toHaveLength(32);
+      expect(sut.keyFor(row.id)).toEqual(unwrap(row.id, row.wrappedKey));
+    });
+
+    it('inserts one key when two processes boot against the same empty table at once', async () => {
+      const table = createTable();
+      const first = createHarness({ table });
+      const second = createHarness({ table });
+
+      await Promise.all([first.sut.onModuleInit(), second.sut.onModuleInit()]);
+
+      expect(table.rows).toHaveLength(1);
+      expect(first.sut.activeKeyId()).toBe(table.rows[0].id);
+      expect(second.sut.activeKeyId()).toBe(table.rows[0].id);
+
+      await first.sut.onModuleDestroy();
+      await second.sut.onModuleDestroy();
+    });
+
+    it('inserts nothing when an unretired key already exists', async () => {
+      const table = createTable([fakeRow({ kekFingerprint: KEK_FINGERPRINT, deletedAt: null })]);
+      const { sut, repository } = createHarness({ table });
+
+      await sut.onModuleInit();
+
       expect(repository.insert).not.toHaveBeenCalled();
-      expect(sut.activeKeyId()).toBeNull(); // an empty table: encryption has never been turned on
+      expect(table.rows).toHaveLength(1);
+      expect(sut.activeKeyId()).toBe('key-1');
     });
 
-    it('holds an empty ring and starts no timer when no key-encryption key is configured and the table is empty', async () => {
-      const { sut, repository } = createHarness({ kekConfigured: false });
+    it('provisions a key beside rows that are all retired', async () => {
+      const table = createTable([fakeRow({ kekFingerprint: KEK_FINGERPRINT, deletedAt: past(1) })]);
+      const { sut } = createHarness({ table });
 
       await sut.onModuleInit();
-      jest.advanceTimersByTime(DEFAULT_REFRESH_INTERVAL_MS * 10);
 
-      expect(repository.findAll).toHaveBeenCalledTimes(1); // the emptiness check, nothing else
-      expect(sut.isKeyEncryptionKeyConfigured()).toBe(false);
-      expect(sut.activeKeyId()).toBeNull();
-      expect(sut.resolvableKeyIds()).toEqual([]);
+      expect(table.rows).toHaveLength(2);
+      expect(sut.activeKeyId()).toBe(table.rows[1].id);
+      expect(sut.keyFor('key-1')).toBeDefined(); // the retired key stays readable
     });
 
-    it('refuses to boot when the table holds keys but no key-encryption key is configured', async () => {
-      const { sut, repository } = createHarness({ kekConfigured: false });
-      repository.findAll.mockResolvedValue([fakeRow({ deletedAt: past(1) })]);
+    it('stamps the fingerprint on a row from before it was recorded, leaving its material alone', async () => {
+      const row = fakeRow({ kekFingerprint: null });
+      const table = createTable([row]);
+      const { sut, repository } = createHarness({ table });
 
-      await expect(sut.onModuleInit()).rejects.toBeInstanceOf(EncryptionKeyNotConfiguredError);
-      await expect(sut.onModuleInit()).rejects.toThrow(/ENCRYPTION_KEY is not configured/);
+      await sut.onModuleInit();
+
+      expect(repository.updateWrapping).toHaveBeenCalledWith(
+        expect.anything(),
+        'key-1',
+        row.wrappedKey,
+        KEK_FINGERPRINT,
+      );
+      expect(table.rows[0].kekFingerprint).toBe(KEK_FINGERPRINT);
+      expect(table.rows[0].wrappedKey).toBe(row.wrappedKey);
     });
 
-    it('reports the key-encryption key as configured when it is', () => {
+    it('re-wraps an unrecorded row the previous key opens, for an upgrade and a rotation in one restart', async () => {
+      const dataKey = Buffer.alloc(32, 14);
+      const table = createTable([
+        fakeRow({
+          id: 'legacy',
+          kekFingerprint: null,
+          wrappedKey: wrap('legacy', dataKey, PREVIOUS_KEK),
+        }),
+      ]);
+      const { sut, repository } = createHarness({ table, previousKey: PREVIOUS_KEK_BASE64 });
+
+      await sut.onModuleInit();
+
+      expect(repository.updateWrapping).toHaveBeenCalledTimes(1);
+      expect(table.rows[0].kekFingerprint).toBe(KEK_FINGERPRINT);
+      expect(unwrap('legacy', table.rows[0].wrappedKey)).toEqual(dataKey);
+      expect(sut.keyFor('legacy')).toEqual(dataKey);
+    });
+
+    it('still fails boot on an unrecorded row neither the current nor the previous key opens', async () => {
+      const table = createTable([
+        fakeRow({
+          id: 'stranger',
+          kekFingerprint: null,
+          wrappedKey: wrap('stranger', Buffer.alloc(32), Buffer.alloc(32, 99)),
+        }),
+      ]);
+      const { sut } = createHarness({ table, previousKey: PREVIOUS_KEK_BASE64 });
+
+      await expect(sut.onModuleInit()).rejects.toBeInstanceOf(EncryptionMasterKeyMismatchError);
+    });
+
+    it('fails boot on an unrecorded row the master key does not open', async () => {
+      const table = createTable([
+        fakeRow({
+          id: 'foreign',
+          kekFingerprint: null,
+          wrappedKey: wrap('foreign', Buffer.alloc(32), PREVIOUS_KEK),
+        }),
+      ]);
+      const { sut, repository } = createHarness({ table });
+
+      const error = await sut.onModuleInit().catch((caught: unknown) => caught);
+
+      expect(error).toBeInstanceOf(EncryptionMasterKeyMismatchError);
+      expect((error as Error).message).toContain('"foreign"');
+      expect(repository.insert).not.toHaveBeenCalled();
+    });
+
+    it('re-wraps every row under the previous key, retired ones included, and leaves the rest alone', async () => {
+      const dataKeyA = Buffer.alloc(32, 11);
+      const dataKeyB = Buffer.alloc(32, 12);
+      const current = fakeRow({
+        id: 'current',
+        kekFingerprint: KEK_FINGERPRINT,
+        wrappedKey: wrap('current', Buffer.alloc(32, 13)),
+        deletedAt: null,
+      });
+      const table = createTable([
+        fakeRow({
+          id: 'old-active',
+          kekFingerprint: PREVIOUS_FINGERPRINT,
+          wrappedKey: wrap('old-active', dataKeyA, PREVIOUS_KEK),
+          deletedAt: past(10),
+        }),
+        fakeRow({
+          id: 'old-retired',
+          kekFingerprint: PREVIOUS_FINGERPRINT,
+          wrappedKey: wrap('old-retired', dataKeyB, PREVIOUS_KEK),
+          deletedAt: past(20),
+        }),
+        current,
+      ]);
+      const untouched = settled(current);
+      const { sut, repository } = createHarness({ table, previousKey: PREVIOUS_KEK_BASE64 });
+
+      await sut.onModuleInit();
+
+      expect(repository.updateWrapping).toHaveBeenCalledTimes(2);
+      expect(table.rows.map((row) => row.kekFingerprint)).toEqual([
+        KEK_FINGERPRINT,
+        KEK_FINGERPRINT,
+        KEK_FINGERPRINT,
+      ]);
+      expect(unwrap('old-active', table.rows[0].wrappedKey)).toEqual(dataKeyA);
+      expect(unwrap('old-retired', table.rows[1].wrappedKey)).toEqual(dataKeyB);
+      expect(settled(table.rows[2])).toEqual(untouched);
+      expect(sut.keyFor('old-retired')).toEqual(dataKeyB); // readable under the new key alone
+      expect(repository.insert).not.toHaveBeenCalled();
+    });
+
+    it('fails boot, naming the fingerprint, when a row matches neither key', async () => {
+      const table = createTable([fakeRow({ kekFingerprint: 'deadbeefdeadbeefdeadbeefdeadbeef' })]);
+      const { sut, repository } = createHarness({ table, previousKey: PREVIOUS_KEK_BASE64 });
+
+      const error = await sut.onModuleInit().catch((caught: unknown) => caught);
+
+      expect(error).toBeInstanceOf(EncryptionMasterKeyMismatchError);
+      expect((error as Error).message).toContain('deadbeefdeadbeefdeadbeefdeadbeef');
+      expect(repository.insert).not.toHaveBeenCalled();
+    });
+
+    it('fails boot on a row under the previous key when no previous key is configured', async () => {
+      const table = createTable([fakeRow({ kekFingerprint: PREVIOUS_FINGERPRINT })]);
+      const { sut } = createHarness({ table });
+
+      await expect(sut.onModuleInit()).rejects.toThrow(new RegExp(PREVIOUS_FINGERPRINT));
+    });
+
+    it('fails boot when a row under the master key fingerprint cannot be unwrapped, and starts no timer', async () => {
+      const table = createTable([
+        fakeRow({
+          id: 'corrupt',
+          kekFingerprint: KEK_FINGERPRINT,
+          wrappedKey: wrap('another-id', Buffer.alloc(32, 2)),
+          deletedAt: past(1),
+        }),
+      ]);
+      jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+      const { sut, repository } = createHarness({ table });
+
+      await expect(sut.onModuleInit()).rejects.toBeInstanceOf(EncryptionKeyUnwrapFailedError);
+
+      const callsAtFailure = repository.findAll.mock.calls.length;
+      jest.advanceTimersByTime(DEFAULT_REFRESH_INTERVAL_MS * 3);
+      expect(repository.findAll.mock.calls.length).toBe(callsAtFailure);
+    });
+
+    it('still reports the master key as configured', () => {
       expect(createHarness().sut.isKeyEncryptionKeyConfigured()).toBe(true);
     });
   });
 
-  describe('generateWrappedKey', () => {
-    it('decodes the key-encryption key once rather than per wrap', () => {
-      const { sut, configService } = createHarness();
+  describe('a peer that changed the keys under a running process', () => {
+    it('keeps the cached ring and logs the fingerprint when an interval reload cannot unwrap the active key', async () => {
+      const warnSpy = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+      const errorSpy = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+      const { sut, table } = createHarness();
+      await sut.onModuleInit();
+      const [bootKey] = table.rows;
 
-      sut.generateWrappedKey();
-      sut.generateWrappedKey();
-
-      // Each decode runs the base64 validation again and leaves another copy of the raw KEK on
-      // the heap; `reload()` wraps or unwraps once per stored key, so this is per key per refresh.
-      const kekReads = (configService.get as jest.Mock).mock.calls.filter(
-        ([key]) => key === 'ENCRYPTION_KEY',
+      // A peer rotated the master key and minted the next data key under it.
+      table.rows.forEach((row) => (row.deletedAt = past(1)));
+      table.rows.push(
+        fakeRow({
+          id: 'peer-key',
+          kekFingerprint: 'peer-fingerprint',
+          wrappedKey: wrap('peer-key', Buffer.alloc(32, 4), PREVIOUS_KEK),
+          deletedAt: null,
+        }),
       );
-      expect(kekReads).toHaveLength(1);
-    });
 
-    it('returns a fresh id and a key that unwraps to 32 bytes under that id', () => {
+      jest.advanceTimersByTime(DEFAULT_REFRESH_INTERVAL_MS);
+      await flushMicrotasks();
+
+      expect(errorSpy).toHaveBeenCalledTimes(1); // logged, never thrown
+      expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('peer-fingerprint'));
+      expect(sut.keyFor(bootKey.id)).toEqual(unwrap(bootKey.id, bootKey.wrappedKey));
+      expect(sut.activeKeyId()).toBe(bootKey.id);
+
+      jest.advanceTimersByTime(DEFAULT_REFRESH_INTERVAL_MS);
+      await flushMicrotasks(); // the timer survived
+      expect(errorSpy).toHaveBeenCalledTimes(2);
+      await sut.onModuleDestroy();
+    });
+  });
+
+  describe('generateWrappedKey', () => {
+    it('returns a fresh id and a key that unwraps to 32 bytes under that id', async () => {
       const { sut } = createHarness();
 
-      const first = sut.generateWrappedKey();
-      const second = sut.generateWrappedKey();
+      const first = await sut.generateWrappedKey();
+      const second = await sut.generateWrappedKey();
 
       expect(first.id).not.toEqual(second.id);
       expect(unwrap(first.id, first.wrappedKey)).toHaveLength(32);
     });
 
-    it('produces material that fails to unwrap under a different id', () => {
+    it('records the fingerprint of the master key that wrapped it', async () => {
       const { sut } = createHarness();
 
-      const { id, wrappedKey } = sut.generateWrappedKey();
+      const { kekFingerprint } = await sut.generateWrappedKey();
+
+      expect(kekFingerprint).toBe(KEK_FINGERPRINT);
+    });
+
+    it('produces material that fails to unwrap under a different id', async () => {
+      const { sut } = createHarness();
+
+      const { id, wrappedKey } = await sut.generateWrappedKey();
 
       expect(() => unwrap(`${id}-other`, wrappedKey)).toThrow();
     });
 
-    it('never touches the table or the ring', () => {
+    it('never touches the table or the ring', async () => {
       const { sut, repository } = createHarness();
 
-      sut.generateWrappedKey();
+      await sut.generateWrappedKey();
 
       expect(repository.insert).not.toHaveBeenCalled();
       expect(repository.findAll).not.toHaveBeenCalled();

@@ -15,12 +15,12 @@ import {
   resolveNextRotationAt,
   type EncryptionKeyRotationInterval,
 } from './encryption-key-rotation';
-import { EncryptionKeyRingService } from './encryption-key-ring.service';
 import {
-  EncryptionKeysRepository,
-  isActiveKeyConflict,
-  type NewEncryptionKey,
-} from './encryption-keys.repository';
+  ENGINE_ACTOR_ID,
+  EncryptionKeyRingService,
+  type NewFirstKey,
+} from './encryption-key-ring.service';
+import { EncryptionKeysRepository, isActiveKeyConflict } from './encryption-keys.repository';
 import type { EncryptionKeyEntity } from './entity/encryption-key.entity';
 import { EncryptionDisabledException } from './errors/encryption-disabled.exception';
 import { EncryptionKeyNotConfiguredException } from './errors/encryption-key-not-configured.exception';
@@ -87,7 +87,7 @@ export type EncryptionStateView = Readonly<{
 type RotationActor = Readonly<{ actorType: EncryptionAuditActorType; actorId: string }>;
 
 /** What `EncryptionKeyRotationService`'s own rotations are filed under. */
-const SCHEDULED_ROTATION_ACTOR: RotationActor = { actorType: 'system', actorId: 'engine' };
+const SCHEDULED_ROTATION_ACTOR: RotationActor = { actorType: 'system', actorId: ENGINE_ACTOR_ID };
 
 /**
  * How long one progress count is reused across concurrent reads of `GET /v1/admin/encryption`.
@@ -341,10 +341,7 @@ export class EncryptionAdminService {
   private async enable(actorId: string): Promise<void> {
     this.assertKeyConfigured();
 
-    const { id, wrappedKey } = this.ring.generateWrappedKey();
-    const inserted = await this.insertFirstKey({
-      id,
-      wrappedKey,
+    const id = await this.insertFirstKey({
       createdBy: actorId,
       activatedAt: this.graceThreshold(),
       // Turning encryption on starts rotating it too: a deployment that never opens this page
@@ -353,7 +350,7 @@ export class EncryptionAdminService {
       rotationInterval: DEFAULT_ENCRYPTION_KEY_ROTATION_INTERVAL,
     });
 
-    if (!inserted) {
+    if (id === null) {
       return;
     }
 
@@ -397,28 +394,19 @@ export class EncryptionAdminService {
   }
 
   /**
-   * Stores `key` as the one `deleted_at IS NULL` row, or does nothing when one already exists
-   * (encryption is already on, or about to be). Returns whether it inserted. Two operators
-   * turning encryption on at the same instant both see no active row; the loser's insert collides
-   * with `uq_encryption_keys_active`, which is the same outcome as finding the winner's row first —
-   * encryption is on, exactly as asked — so it is reported as "already on", not as a conflict.
+   * Stores a first key through the ring, or does nothing when a `deleted_at IS NULL` row already
+   * exists (encryption is already on, or about to be). Returns the new key's id, or `null` when it
+   * inserted nothing. Two operators turning encryption on at the same instant both see no active
+   * row; the loser's insert collides with `uq_encryption_keys_active`, which is the same outcome
+   * as finding the winner's row first — encryption is on, exactly as asked — so it is reported as
+   * "already on", not as a conflict.
    */
-  private async insertFirstKey(key: NewEncryptionKey): Promise<boolean> {
+  private async insertFirstKey(key: NewFirstKey): Promise<string | null> {
     try {
-      return await this.dataSource.transaction(async (manager) => {
-        const active = await this.repository.findActive(manager);
-
-        if (active !== null) {
-          return false;
-        }
-
-        await this.repository.insert(manager, key);
-
-        return true;
-      });
+      return await this.dataSource.transaction((manager) => this.ring.insertFirstKey(manager, key));
     } catch (error) {
       if (isActiveKeyConflict(error)) {
-        return false;
+        return null;
       }
 
       throw error;
@@ -522,11 +510,12 @@ export class EncryptionAdminService {
           return null;
         }
 
-        const { id, wrappedKey } = this.ring.generateWrappedKey();
+        const { id, wrappedKey, kekFingerprint } = await this.ring.generateWrappedKey();
 
         await this.repository.insert(manager, {
           id,
           wrappedKey,
+          kekFingerprint,
           createdBy: actor.actorId,
           activatedAt,
           rotationInterval: active.rotationInterval,

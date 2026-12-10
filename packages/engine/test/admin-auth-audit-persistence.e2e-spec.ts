@@ -4,7 +4,8 @@ import { NestExpressApplication } from '@nestjs/platform-express';
 import { Test } from '@nestjs/testing';
 import request from 'supertest';
 import type { Pool } from 'pg';
-import { DataSource } from 'typeorm';
+import { DataSource, type FindOptionsWhere, In, MoreThanOrEqual } from 'typeorm';
+import { AuditLogEntity } from '../src/audit/entity/audit-log.entity';
 import { BETTER_AUTH_POOL } from '../src/auth/better-auth/better-auth.tokens';
 import { SuperadminMembershipService } from '../src/auth/superadmin-membership.service';
 import { startE2eServer } from './e2e-server';
@@ -102,17 +103,32 @@ describe('Admin access audit persistence (e2e)', () => {
    * The guard records without awaiting, so the row lands shortly after the response. Polling for
    * it is the honest way to assert on a deliberately fire-and-forget write.
    */
+  /** Reads through the entity: `metadata` is encrypted at rest, so SQL cannot see its contents. */
+  async function readAuditRows(where: FindOptionsWhere<AuditLogEntity>): Promise<AuditRow[]> {
+    const rows = await dataSource.getRepository(AuditLogEntity).find({
+      where,
+      order: { occurredAt: 'ASC', id: 'ASC' },
+    });
+
+    return rows.map((row) => ({
+      action: row.action,
+      actor_type: row.actorType,
+      actor_id: row.actorId,
+      resource_type: row.resourceType,
+      resource_id: row.resourceId,
+      metadata: row.metadata,
+      occurred_at: row.occurredAt,
+    }));
+  }
+
   async function waitForRows(expectedCount: number, timeoutMs = 5000): Promise<AuditRow[]> {
     const deadline = Date.now() + timeoutMs;
 
     for (;;) {
-      const rows: AuditRow[] = await dataSource.query(
-        `SELECT action, actor_type, actor_id, resource_type, resource_id, metadata, occurred_at
-           FROM audit_log
-          WHERE resource_type = 'admin_endpoint' AND occurred_at >= $1
-          ORDER BY occurred_at ASC, id ASC`,
-        [startedAt],
-      );
+      const rows = await readAuditRows({
+        resourceType: 'admin_endpoint',
+        occurredAt: MoreThanOrEqual(startedAt),
+      });
 
       if (rows.length >= expectedCount || Date.now() > deadline) {
         return rows;
@@ -130,13 +146,10 @@ describe('Admin access audit persistence (e2e)', () => {
     const deadline = Date.now() + timeoutMs;
 
     for (;;) {
-      const rows: AuditRow[] = await dataSource.query(
-        `SELECT action, actor_type, actor_id, resource_type, resource_id, metadata, occurred_at
-           FROM audit_log
-          WHERE action = ANY($1) AND occurred_at >= $2
-          ORDER BY occurred_at ASC, id ASC`,
-        [ASSERTED_AUTH_CHANGE_ACTIONS, startedAt],
-      );
+      const rows = await readAuditRows({
+        action: In([...ASSERTED_AUTH_CHANGE_ACTIONS]),
+        occurredAt: MoreThanOrEqual(startedAt),
+      });
 
       if (rows.length >= expectedCount || Date.now() > deadline) {
         return rows;
