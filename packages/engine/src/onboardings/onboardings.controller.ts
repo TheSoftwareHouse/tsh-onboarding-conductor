@@ -42,6 +42,9 @@ import { API_TAGS } from '../openapi/openapi.constants';
 import { WebhookDeliveryFailedException } from '../webhook/errors/webhook-delivery-failed.exception';
 import { WorkflowNotFoundException } from '../workflows/errors/workflow-not-found.exception';
 import { WorkflowRetiredException } from '../workflows/errors/workflow-retired.exception';
+import { BusinessExternalIdNotAcceptedException } from './errors/business-external-id-not-accepted.exception';
+import { BusinessExternalIdTakenException } from './errors/business-external-id-taken.exception';
+import { BusinessIdNotAcceptedException } from './errors/business-id-not-accepted.exception';
 import { CustomerExternalIdNotAcceptedException } from './errors/customer-external-id-not-accepted.exception';
 import { CustomerExternalIdTakenException } from './errors/customer-external-id-taken.exception';
 import { CustomerIdNotAcceptedException } from './errors/customer-id-not-accepted.exception';
@@ -165,6 +168,9 @@ export class OnboardingsController {
     CustomerNotFoundException,
     CustomerExternalIdNotAcceptedException,
     CustomerExternalIdTakenException,
+    BusinessIdNotAcceptedException,
+    BusinessExternalIdNotAcceptedException,
+    BusinessExternalIdTakenException,
   )
   start(@Body() dto: CreateOnboardingDto): Promise<CreateOnboardingResponseDto> {
     return this.onboardingsService.start(dto);
@@ -209,6 +215,7 @@ export class OnboardingsController {
     AgreementNotPublishedException,
     CustomerExternalIdTakenException,
     CustomerDataDeliveryFailedException,
+    BusinessExternalIdTakenException,
     WebhookDeliveryFailedException,
   )
   submit(
@@ -319,6 +326,7 @@ export class OnboardingsController {
     ManualTransitionNotAvailableException,
     UnknownWorkflowEvaluationException,
     CustomerExternalIdTakenException,
+    BusinessExternalIdTakenException,
     WebhookDeliveryFailedException,
   )
   review(

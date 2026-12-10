@@ -104,6 +104,7 @@ describe('AdminSessionController', () => {
         'customer:read',
         'customer:write',
         'settings:read',
+        'business:read',
       ],
     });
   });

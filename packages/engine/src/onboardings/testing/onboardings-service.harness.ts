@@ -15,6 +15,7 @@ import { WorkflowEntity } from '../../workflows/entity/workflow.entity';
 import { WorkflowVersionEntity } from '../../workflows/entity/workflow-version.entity';
 import { WorkflowRegistryService } from '../../workflows/workflow-registry.service';
 import { CustomerDataDeliveriesRepository } from '../../customers/customer-data-deliveries.repository';
+import { BusinessesRepository } from '../../businesses/businesses.repository';
 import { CustomersRepository } from '../../customers/customers.repository';
 import { OrganizationSettingsService } from '../../organization-settings/organization-settings.service';
 import type { LocalRecord } from '../../organization-settings/domain/local-record';
@@ -35,6 +36,7 @@ export const manager = {} as EntityManager;
 export const DEFAULT_WORKFLOW_VERSION_ID = '01912345-6789-7abc-8def-00000000f001';
 export const DEFAULT_ORGANIZATION_ID = 'org_default';
 export const CREATED_CUSTOMER_ID = '01912345-6789-7abc-8def-0123456789cc';
+export const CREATED_BUSINESS_ID = '01912345-6789-7abc-8def-0123456789dd';
 const DEFAULT_WORKFLOW_ID = '01912345-6789-7abc-8def-00000000f000';
 
 /** The `workflowVersion` relation `createOnboarding` loads, as a joined read would. */
@@ -66,6 +68,8 @@ export const createOnboarding = (overrides: Partial<OnboardingEntity> = {}): Onb
     pendingConnector: null,
     customerId: null,
     customerExternalId: null,
+    businessId: null,
+    businessExternalId: null,
     ...overrides,
   });
 
@@ -194,6 +198,7 @@ export const createHarness = (options: HarnessOptions = {}) => {
     getRootNotifyWebhook: jest.fn().mockReturnValue({ path: 'state-changed' }),
     getDeclaredAgreementKeys: jest.fn().mockReturnValue([]),
     findCustomerDeclaration: jest.fn().mockReturnValue(undefined),
+    findBusinessDeclaration: jest.fn().mockReturnValue(undefined),
     findStepAgreements: jest.fn().mockReturnValue([]),
     findStep: jest.fn().mockReturnValue(undefined),
     findStepLocalRecord: jest.fn().mockReturnValue(null),
@@ -318,6 +323,15 @@ export const createHarness = (options: HarnessOptions = {}) => {
   const customerDataDeliveriesRepository = {
     create: jest.fn().mockResolvedValue(undefined),
   } as unknown as jest.Mocked<CustomerDataDeliveriesRepository>;
+  const businessesRepository = {
+    create: jest
+      .fn()
+      .mockImplementation((_manager, input) =>
+        Promise.resolve({ id: CREATED_BUSINESS_ID, ...input }),
+      ),
+    isExternalIdClaimed: jest.fn().mockResolvedValue(false),
+    lockExternalId: jest.fn().mockResolvedValue(undefined),
+  } as unknown as jest.Mocked<BusinessesRepository>;
 
   const organizationSettingsService = {
     getLocalRecord: jest.fn().mockResolvedValue(organizationLocalRecord),
@@ -350,6 +364,7 @@ export const createHarness = (options: HarnessOptions = {}) => {
       customerDataDeliveriesRepository,
       organizationSettingsService,
       localRecordDropService,
+      businessesRepository,
     ),
     dataSource,
     transaction,
@@ -366,5 +381,6 @@ export const createHarness = (options: HarnessOptions = {}) => {
     customerDataDeliveriesRepository,
     organizationSettingsService,
     localRecordDropService,
+    businessesRepository,
   };
 };

@@ -71,7 +71,12 @@ export const WorkflowSettings = memo(function WorkflowSettings({
   const requiresExisting = doc.customer?.mode === CUSTOMER_MODE.requiresExisting;
   // A step plus a root `requires-existing` is a document the compiler refuses; keeping the select
   // live lets the operator clear the root here instead of in the JSON tab.
-  const customerLocked = creator !== undefined && !requiresExisting;
+  // A workflow creates a business or a customer, never both, so a create-business step locks the
+  // select outright (ADR 0067).
+  const businessCreator = steps.find(({ step }) => step.type === STEP_TYPE.createBusiness)?.step
+    .name;
+  const customerLocked =
+    businessCreator !== undefined || (creator !== undefined && !requiresExisting);
 
   function handleCustomer(mode: string): void {
     onChange(
@@ -136,7 +141,14 @@ export const WorkflowSettings = memo(function WorkflowSettings({
             onValueChange={handleCustomer}
           />
         </div>
-        {customerLocked && <Typography variant="meta">Set by the step "{creator}".</Typography>}
+        {businessCreator !== undefined && (
+          <Typography variant="meta">
+            A business is created by the step "{businessCreator}".
+          </Typography>
+        )}
+        {businessCreator === undefined && customerLocked && (
+          <Typography variant="meta">Set by the step "{creator}".</Typography>
+        )}
         {creator !== undefined && requiresExisting && (
           <Typography variant="meta">
             The step "{creator}" creates the customer, so this workflow cannot also require an

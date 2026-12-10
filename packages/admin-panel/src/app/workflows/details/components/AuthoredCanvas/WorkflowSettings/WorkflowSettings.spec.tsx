@@ -111,6 +111,18 @@ describe('WorkflowSettings', () => {
       expect(screen.getByText('Set by the step "make-customer".')).toBeInTheDocument();
     });
 
+    it('is disabled, naming the step, while a create-business step exists', () => {
+      renderSettings({
+        ...DOC,
+        steps: [{ name: 'make-business', type: 'create-business', config: {} }, ...DOC.steps],
+      });
+
+      expect(screen.getByRole('combobox', { name: 'Customer' })).toBeDisabled();
+      expect(
+        screen.getByText('A business is created by the step "make-business".'),
+      ).toBeInTheDocument();
+    });
+
     it('stays live to clear a requires-existing root that conflicts with a create-customer step', async () => {
       const user = userEvent.setup();
       const { onChange } = renderSettings({

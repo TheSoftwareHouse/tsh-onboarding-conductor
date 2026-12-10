@@ -25,6 +25,7 @@ export const ENGINE_PERMISSIONS = [
   'customer:write',
   'settings:read',
   'settings:write',
+  'business:read',
 ] as const;
 
 /** The better-auth organization statements the engine lists beside its own. */
