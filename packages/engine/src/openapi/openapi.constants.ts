@@ -78,6 +78,12 @@ export const API_TAGS = {
       "clear that ID. Changing it also rewrites the copy on the customer's unfinished " +
       'onboardings. Requires an operator session.',
   },
+  adminOrganizationSettings: {
+    name: 'Admin: organization settings',
+    description:
+      "The organization's settings: read them, and change what a send-customer-data step keeps " +
+      'by default. Requires an operator session.',
+  },
   adminWorkflows: {
     name: 'Admin: workflows',
     description:

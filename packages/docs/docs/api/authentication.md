@@ -84,11 +84,11 @@ Send the code to `POST /v1/auth/two-factor/verify-totp` with that challenge cook
 
 Authorization is by organization. An operator belongs to organizations as an `admin` or a `manager`, and the session has one active organization (the oldest one they belong to, until they switch). Each route names the permission it needs, and the operator's role in the active organization must hold it. A platform `superadmin` holds every permission and is also an `admin` member of every organization, kept so by the engine; their membership follows the platform role, so changing or removing it from the organization is refused with `403` `SUPERADMIN_MEMBERSHIP`. There is no `owner` and no `member` role: a request that sends `role: "owner"` or `role: "member"` is refused with `400` `Role not found: <role>`.
 
-| Role                   | Holds                                                                                                                                                                                                                                             |
-| ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Organization `admin`   | Every permission below                                                                                                                                                                                                                            |
-| Organization `manager` | `onboarding:read`, `onboarding:review`, `onboarding:export`, `workflow:read`, `workflow:write`, `workflow:publish`, `agreement:read`, `agreement:write`, `customer:read` and `customer:write`; no `connector`, `encryption` or `audit` permission |
-| Platform `superadmin`  | Every permission below, in any organization or none; an `admin` member of every organization                                                                                                                                                      |
+| Role                   | Holds                                                                                                                                                                                                                                                              |
+| ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Organization `admin`   | Every permission below                                                                                                                                                                                                                                             |
+| Organization `manager` | `onboarding:read`, `onboarding:review`, `onboarding:export`, `workflow:read`, `workflow:write`, `workflow:publish`, `agreement:read`, `agreement:write`, `customer:read`, `customer:write` and `settings:read`; no `connector`, `encryption` or `audit` permission |
+| Platform `superadmin`  | Every permission below, in any organization or none; an `admin` member of every organization                                                                                                                                                                       |
 
 | Permission          | Routes                                                                                                           |
 | ------------------- | ---------------------------------------------------------------------------------------------------------------- |
@@ -107,6 +107,8 @@ Authorization is by organization. An operator belongs to organizations as an `ad
 | `agreement:write`   | Publishing an agreement version, and linking one to an onboarding                                                |
 | `customer:read`     | `GET /v1/admin/customers` and `GET /v1/admin/customers/{id}`                                                     |
 | `customer:write`    | `PATCH /v1/admin/customers/{id}`                                                                                 |
+| `settings:read`     | `GET /v1/admin/organization/settings`                                                                            |
+| `settings:write`    | `PATCH /v1/admin/organization/settings`                                                                          |
 
 ### Refusals
 
@@ -155,7 +157,8 @@ $ curl -s -b cookies.txt http://localhost:3000/v1/admin/session
     "agreement:read",
     "agreement:write",
     "customer:read",
-    "customer:write"
+    "customer:write",
+    "settings:read"
   ]
 }
 ```
@@ -174,7 +177,7 @@ The same manager calling `GET /v1/admin/connectors` gets `403`. The workflow edi
 :::
 
 :::note Examples
-The `NO_ORGANIZATION_ACCESS` body was captured on 2026-11-30 from `admin-auth.e2e-spec.ts`. The sign-in requests and responses were captured from a local stack run on 2026-11-16 with `ADMIN_AUTH_ENABLED=true`. The `GET /v1/admin/session` and `GET /v1/admin/connectors` bodies were captured on 2026-11-27 from the engine's end-to-end spec `admin-auth.e2e-spec.ts` (a throwaway manager in a throwaway organization, formatted here). Secrets are replaced by placeholders in angle brackets.
+The `NO_ORGANIZATION_ACCESS` body was captured on 2026-11-30 from `admin-auth.e2e-spec.ts`. The sign-in requests and responses were captured from a local stack run on 2026-11-16 with `ADMIN_AUTH_ENABLED=true`. The `GET /v1/admin/session` and `GET /v1/admin/connectors` bodies were captured on 2026-11-27 from the engine's end-to-end spec `admin-auth.e2e-spec.ts` (a throwaway manager in a throwaway organization, formatted here); its permission list, `settings:read` included, was confirmed on 2026-12-09 by the same spec, which asserts the manager's exact list. Secrets are replaced by placeholders in angle brackets.
 :::
 
 ## Provider callbacks are signed

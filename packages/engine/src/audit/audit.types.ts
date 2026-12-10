@@ -127,6 +127,11 @@ export const CONNECTOR_SETTINGS_ACTIONS = [
 
 export type ConnectorSettingsAuditAction = (typeof CONNECTOR_SETTINGS_ACTIONS)[number];
 
+/** An operator changing an organisation-wide setting on `/v1/admin/organization/settings`. */
+export const ORGANIZATION_SETTINGS_ACTIONS = ['organization.settings_changed'] as const;
+
+export type OrganizationSettingsAuditAction = (typeof ORGANIZATION_SETTINGS_ACTIONS)[number];
+
 /** An operator binding a workflow step's connector slot to another adapter, or reverting it. */
 export const WORKFLOW_ACTIONS = [
   'workflow.connector_selected',
@@ -306,6 +311,7 @@ export type AuditAction =
   | WebhookAction
   | AdminAccessAction
   | ConnectorSettingsAuditAction
+  | OrganizationSettingsAuditAction
   | WorkflowAuditAction
   | OnboardingsExportAuditAction
   | ConnectorFailureAuditAction
@@ -382,6 +388,7 @@ export const AUDIT_ACTION_ENTRY_TYPES: Record<AuditAction, AuditEntryType> = {
   // Connector credential changes.
   'connector_settings.updated': 'success',
   'connector_settings.deleted': 'success',
+  'organization.settings_changed': 'success',
 
   // Workflow connector bindings.
   'workflow.connector_selected': 'success',
@@ -634,6 +641,26 @@ export type ConnectorSettingsAuditInput = {
   actorId: string;
   resourceId: string;
   metadata: ConnectorSettingsAuditMetadata;
+};
+
+export const ORGANIZATION_SETTINGS_RESOURCE_TYPE = 'organization_settings';
+
+/** The organisation settings an audit row can name; today only the customer-data default. */
+export const ORGANIZATION_SETTINGS_AUDIT_SETTINGS = ['localRecord'] as const;
+
+/** `from` and `to` are the setting's old and new values; `resourceId` is the organization's id. */
+export type OrganizationSettingsAuditMetadata = {
+  setting: (typeof ORGANIZATION_SETTINGS_AUDIT_SETTINGS)[number];
+  from: string;
+  to: string;
+};
+
+export type OrganizationSettingsAuditInput = {
+  action: OrganizationSettingsAuditAction;
+  /** The operator who made the change, or the unknown-actor constant. */
+  actorId: string;
+  resourceId: string;
+  metadata: OrganizationSettingsAuditMetadata;
 };
 
 export const WORKFLOW_RESOURCE_TYPE = 'workflow';
