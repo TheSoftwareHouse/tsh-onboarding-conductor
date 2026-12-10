@@ -64,8 +64,8 @@ resolves `step override ?? organization default` and leaves open when the value 
    form of `{}`.
 9. **Read side.** `CustomerOnboardingDataResponseDto` gains `localRecordDroppedAt`, and the
    customer detail shows a note that the data was sent on instead of "No data collected."
-10. **Schema.** Migration `0011_local_record_drop` adds the three columns and a `NOT VALID` CHECK
-    on `local_record`, with `lock_timeout`. Migration `0012_validate_local_record_check`
+10. **Schema.** Migration `0012_local_record_drop` adds the three columns and a `NOT VALID` CHECK
+    on `local_record`, with `lock_timeout`. Migration `0013_validate_local_record_check`
     validates it.
 
 ## Context

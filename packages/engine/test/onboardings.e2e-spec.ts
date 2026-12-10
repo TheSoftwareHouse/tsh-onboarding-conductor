@@ -3865,8 +3865,8 @@ describe('OnboardingsController (e2e)', () => {
       { name: '0007_drop_agreements_workflow_id_2056406400000' },
       { name: '0009_customer_data_deliveries_2056579200000' },
       { name: '0010_organization_settings_2056665600000' },
-      { name: '0011_local_record_drop_2056752000000' },
-      { name: '0012_validate_local_record_check_2056838400000' },
+      { name: '0012_local_record_drop_2056838400000' },
+      { name: '0013_validate_local_record_check_2056924800000' },
     ]);
 
     const tables = await dataSource.query(

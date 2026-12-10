@@ -1,4 +1,4 @@
-import { LocalRecordDrop0011 } from './migrations/0011_local_record_drop';
+import { LocalRecordDrop0012 } from './migrations/0012_local_record_drop';
 
 // Sits beside the migrations directory rather than in it: the migrations glob loads every file
 // there as a migration, and a spec is not one.
@@ -8,15 +8,15 @@ const normalize = (sql: string): string => sql.replace(/\s+/g, ' ').trim();
 const runMigration = async (direction: 'up' | 'down'): Promise<string[]> => {
   const query = jest.fn<Promise<unknown>, [string]>(async () => undefined);
 
-  await new LocalRecordDrop0011()[direction]({ query } as never);
+  await new LocalRecordDrop0012()[direction]({ query } as never);
 
   return query.mock.calls.map(([sql]) => normalize(sql));
 };
 
-describe('0011_local_record_drop', () => {
+describe('0012_local_record_drop', () => {
   it('is named for TypeORM to run it in sequence', () => {
-    expect(LocalRecordDrop0011.name).toBe('LocalRecordDrop0011');
-    expect(new LocalRecordDrop0011().name).toBe('0011_local_record_drop_2056752000000');
+    expect(LocalRecordDrop0012.name).toBe('LocalRecordDrop0012');
+    expect(new LocalRecordDrop0012().name).toBe('0012_local_record_drop_2056838400000');
   });
 
   it('sets lock_timeout before anything else', async () => {
