@@ -1,3 +1,4 @@
+import { LOCAL_RECORD_VALUES } from '../customers/local-record';
 import type { JsonSchemaFragment, WorkflowFieldLevel } from '../fields/field-type.port';
 import {
   getFieldTypeRegistry,
@@ -352,6 +353,15 @@ export const buildSharedDefinitions = (): Record<string, JsonSchemaFragment> => 
       },
     ],
   },
+  localRecordDeclaration: {
+    type: 'object',
+    additionalProperties: false,
+    required: ['step', 'localRecord'],
+    properties: {
+      step: { type: 'string', minLength: 1 },
+      localRecord: { enum: [...LOCAL_RECORD_VALUES] },
+    },
+  },
   agreementDeclaration: {
     type: 'object',
     additionalProperties: false,
@@ -449,6 +459,11 @@ export const buildCompiledWorkflowJsonSchema = (
         items: { $ref: '#/definitions/agreementDeclaration' },
       },
       customer: { $ref: '#/definitions/customerDeclaration' },
+      localRecords: {
+        type: 'array',
+        minItems: 1,
+        items: { $ref: '#/definitions/localRecordDeclaration' },
+      },
       steps: {
         type: 'array',
         minItems: 1,
