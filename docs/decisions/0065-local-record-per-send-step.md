@@ -56,11 +56,11 @@ resolves `step override ?? organization default` and leaves open when the value 
      the next document is still erased. An erase failure never fails the request.
    - There is no retry. Rows with `erased_at IS NULL` on a dropped onboarding are the backlog for
      a retry built with the engine's first scheduler.
-8. **The encryption sweep re-reads under lock.** `EncryptionSweepService` reads `context` and
-   later writes it back. A drop committing between the two would be undone. The sweep now
-   re-reads each row under `FOR NO KEY UPDATE`, the lock `lockAndRefreshPreflight` takes, and
-   transforms the value it holds at that moment. A dropped row is not skipped: it converges to the
-   target key state as the encrypted form of `{}`.
+8. **The encryption sweep needs no change.** `EncryptionSweepService` claims its batch with
+   `SELECT … FOR UPDATE SKIP LOCKED` and loads and writes each row in that same transaction, so
+   a drop and a sweep write already serialize on the row lock. A drop committed before the claim
+   is what the sweep loads, and a dropped row converges to the target key state as the encrypted
+   form of `{}`.
 9. **Read side.** `CustomerOnboardingDataResponseDto` gains `localRecordDroppedAt`, and the
    customer detail shows a note that the data was sent on instead of "No data collected."
 10. **Schema.** Migration `0011_local_record_drop` adds the three columns and a `NOT VALID` CHECK
@@ -98,7 +98,6 @@ The developer took D1 to D4 on 2026-12-10.
 | Drop on the `essentials` send itself                     | Later steps, retries and a fallback adapter would lose the data (AC2)                                        |
 | Drop only on `approved`                                  | A rejected or invalid onboarding would keep data the client asked not to hold                                |
 | Delete the objects inside the transaction                | A rollback after the delete would keep the record and lose the files                                         |
-| Skip dropped rows in the encryption sweep                | The batch query would select them on every pass and the sweep would stall                                    |
 | Erase the whole customer                                 | Belongs to the erasure stories; it would remove the customer's other onboardings                             |
 
 ## Consequences
@@ -112,8 +111,8 @@ The developer took D1 to D4 on 2026-12-10.
   so an operator must treat that row as an open task.
 - The `submittedData` copies in audit metadata remain after a drop (see Context). Epic 4 removes
   them.
-- The sweep takes a row lock for each row it writes. It uses the same lock as
-  `lockAndRefreshPreflight`, so a drop and a sweep write serialize.
+- A future change to the encryption sweep must keep loading `context` after the claim's row lock,
+  in the same transaction, or a drop could be written back.
 - The new `localRecords` root key changes the compiled and normalized workflow definitions and
   their JSON schema. Existing definitions have none and read as an empty list.
 - The `customer_data.delivered` metadata and the customer-data response change, so

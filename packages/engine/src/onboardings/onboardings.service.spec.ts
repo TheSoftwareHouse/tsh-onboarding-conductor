@@ -2895,6 +2895,7 @@ describe('OnboardingsService', () => {
           connectorId: 'http_customer_data',
           connectorName: 'crm',
           deliveredAt,
+          localRecord: 'full',
         });
         expect(harness.auditService.logCustomerDataDelivered).toHaveBeenCalledTimes(1);
         expect(harness.auditService.logCustomerDataDelivered).toHaveBeenCalledWith(manager, {
@@ -2903,7 +2904,79 @@ describe('OnboardingsService', () => {
             stepName: 'send_customer_data',
             connectorId: 'http_customer_data',
             connectorName: 'crm',
+            localRecord: 'full',
           },
+        });
+      });
+
+      describe('the local record choice frozen at send', () => {
+        const run = async (
+          stepChoice: 'full' | 'essentials' | null,
+          org: 'full' | 'essentials',
+        ) => {
+          const onboarding = createOnboarding({
+            customerId: 'customer-1',
+            currentStep: 'send_customer_data',
+          });
+          const harness = createHarness({
+            onboarding,
+            organizationLocalRecord: org,
+            workflowOverrides: {
+              findStepLocalRecord: jest.fn().mockReturnValue(stepChoice),
+              evaluate: jest
+                .fn()
+                .mockResolvedValue(
+                  WorkflowEvaluationResult.accepted(
+                    {},
+                    'send_customer_data',
+                    nextState,
+                    undefined,
+                    [delivery],
+                  ),
+                ),
+            },
+          });
+
+          await harness.service.submit('onboarding-id', {});
+
+          return harness;
+        };
+
+        it('stores essentials when the step says essentials and the organization says full', async () => {
+          const harness = await run('essentials', 'full');
+
+          expect(harness.customerDataDeliveriesRepository.create).toHaveBeenCalledWith(
+            manager,
+            expect.objectContaining({ localRecord: 'essentials' }),
+          );
+          expect(harness.auditService.logCustomerDataDelivered).toHaveBeenCalledWith(
+            manager,
+            expect.objectContaining({
+              metadata: expect.objectContaining({ localRecord: 'essentials' }),
+            }),
+          );
+        });
+
+        it('stores essentials when the step is unset and the organization says essentials', async () => {
+          const harness = await run(null, 'essentials');
+
+          expect(harness.customerDataDeliveriesRepository.create).toHaveBeenCalledWith(
+            manager,
+            expect.objectContaining({ localRecord: 'essentials' }),
+          );
+        });
+
+        it('stores full when the step is unset and the organization has no settings row', async () => {
+          const harness = await run(null, 'full');
+
+          expect(harness.organizationSettingsService.getLocalRecord).toHaveBeenCalledWith(
+            manager,
+            'org_default',
+          );
+          expect(harness.customerDataDeliveriesRepository.create).toHaveBeenCalledWith(
+            manager,
+            expect.objectContaining({ localRecord: 'full' }),
+          );
         });
       });
 

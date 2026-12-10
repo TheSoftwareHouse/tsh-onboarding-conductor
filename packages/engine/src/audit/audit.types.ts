@@ -1,4 +1,4 @@
-import type { ConnectorRejectionReason } from '@tsh/ddl-schema';
+import type { ConnectorRejectionReason, LocalRecord } from '@tsh/ddl-schema';
 import type { AgreementType } from '../agreements/agreement.types';
 import type { EncryptionKeyRotationInterval } from '../encryption/encryption-key-rotation';
 import type { ConnectorSelectionScope } from '../workflows/domain/connector-selection';
@@ -750,6 +750,8 @@ export type CustomerDataDeliveredAuditMetadata = {
   stepName: string;
   connectorId: string;
   connectorName: string;
+  /** What the local record kept for this send, frozen when it was made. */
+  localRecord: LocalRecord;
 };
 
 export type CustomerDataDeliveredAuditInput = {

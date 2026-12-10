@@ -11901,6 +11901,14 @@
             ],
             "additionalProperties": true,
             "description": "Collected keys the workflow definition does not declare. The whole collected data when the definition is no longer available. `null` when there are none."
+          },
+          "localRecordDroppedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When the collected data and documents were dropped after being sent on. `null` when they are kept."
           }
         },
         "required": [
@@ -11909,7 +11917,8 @@
           "workflowVersion",
           "createdAt",
           "fields",
-          "otherData"
+          "otherData",
+          "localRecordDroppedAt"
         ]
       },
       "CustomerDataResponseDto": {

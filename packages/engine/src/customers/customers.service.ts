@@ -171,6 +171,7 @@ export class CustomersService {
         .filter((key) => key in context)
         .map((key) => ({ key, label: humanizeKey(key), value: context[key] })),
       otherData: other.length === 0 ? null : Object.fromEntries(other),
+      localRecordDroppedAt: onboarding.localRecordDroppedAt?.toISOString() ?? null,
     };
   }
 

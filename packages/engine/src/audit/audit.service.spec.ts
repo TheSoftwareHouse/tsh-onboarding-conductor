@@ -2425,6 +2425,7 @@ describe('AuditService', () => {
           stepName: 'send',
           connectorId: 'http_customer_data',
           connectorName: 'crm',
+          localRecord: 'essentials',
           url: 'https://secret.example',
         } as never,
       });
@@ -2436,7 +2437,12 @@ describe('AuditService', () => {
         entryType: 'success',
         resourceType: 'onboarding',
         resourceId: ONBOARDING_ID,
-        metadata: { stepName: 'send', connectorId: 'http_customer_data', connectorName: 'crm' },
+        metadata: {
+          stepName: 'send',
+          connectorId: 'http_customer_data',
+          connectorName: 'crm',
+          localRecord: 'essentials',
+        },
         before: null,
         after: null,
         hashPrev: null,
