@@ -39,6 +39,19 @@ const workflow = {
             fieldMapping: {},
           },
         ],
+        transitions: [{ status: 'success', target: 'verify_identity' }],
+      },
+    },
+    // A retry verdict blocks only while its onboarding can still reach a KYC step.
+    {
+      name: 'verify_identity',
+      type: 'custom',
+      config: {
+        status: 'awaiting_user',
+        data: {},
+        connectors: [
+          { name: 'mock_kyc_1', id: 'mock_kyc_1', type: 'kyc', order: 1, fieldMapping: {} },
+        ],
         transitions: [{ status: 'success', target: 'done' }],
       },
     },
