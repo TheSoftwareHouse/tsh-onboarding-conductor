@@ -33,6 +33,10 @@ export const ORGANIZATION_PERMISSIONS = [
   'member:delete',
   'invitation:create',
   'invitation:cancel',
+  'apiKey:create',
+  'apiKey:read',
+  'apiKey:update',
+  'apiKey:delete',
 ] as const;
 
 export type EnginePermission = (typeof ENGINE_PERMISSIONS)[number];

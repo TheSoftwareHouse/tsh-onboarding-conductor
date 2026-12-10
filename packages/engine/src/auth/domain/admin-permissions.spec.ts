@@ -84,6 +84,21 @@ describe('admin permissions', () => {
     expect(listPermissions(roles.manager)).toContain('workflow:publish');
   });
 
+  it('lists the API key permissions for admin and none for manager', () => {
+    const library = {
+      defaultStatements: {},
+      adminAc: { statements: {} },
+      memberAc: { statements: {} },
+    };
+
+    const { roles } = buildOrganizationStatements(library);
+
+    expect(listPermissions(roles.admin)).toEqual(
+      expect.arrayContaining(['apiKey:create', 'apiKey:read', 'apiKey:delete']),
+    );
+    expect(listPermissions(roles.manager).filter((p) => p.startsWith('apiKey:'))).toEqual([]);
+  });
+
   it('keeps impersonation out of the superadmin grants', () => {
     expect(SUPERADMIN_PERMISSIONS.user).not.toContain('impersonate');
   });

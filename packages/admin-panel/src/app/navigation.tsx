@@ -9,6 +9,7 @@ import {
   CorporateFare,
   Description,
   Group,
+  Key,
   Lock,
   ManageAccounts,
   Person,
@@ -19,6 +20,7 @@ import {
 import { AgreementsPage } from './agreements/AgreementsPage';
 import { AgreementDetailsPage } from './agreements/details/AgreementDetailsPage';
 import { AccountPage } from './account/AccountPage';
+import { ApiKeysPage } from './api-keys/ApiKeysPage';
 import { AuditPage } from './audit/AuditPage';
 import { ConnectorsPage } from './connectors/ConnectorsPage';
 import { CustomerDetailsPage } from './customers/details/CustomerDetailsPage';
@@ -114,6 +116,14 @@ export const ADMIN_SECTIONS: readonly AdminSection[] = [
     group: 'Admin',
     icon: Group,
     Component: OrganizationPage,
+  },
+  {
+    path: ADMIN_ROUTES.apiKeys.root,
+    label: 'API keys',
+    group: 'Admin',
+    icon: Key,
+    Component: ApiKeysPage,
+    requires: 'apiKey:read',
   },
   {
     path: ADMIN_ROUTES.platform.users,

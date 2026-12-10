@@ -19,7 +19,7 @@ Every route under `/v1/admin/` and the operator routes on onboardings (`GET /v1/
 Cookie: better-auth.session_token=<session cookie>
 ```
 
-There is no bearer token and no API key, so a service calling admin routes needs an operator account of its own. A browser front end must be served from, or be same-site with, the engine and send credentials; the engine answers cross-origin calls only for `ADMIN_PANEL_ORIGIN`.
+There is no bearer token, and an API key never signs in: organization API keys exist, and organization admins create and revoke them in the admin panel (ADR 0064), but no route checks them yet and the admin routes still need an operator session. A service calling admin routes needs an operator account of its own. A browser front end must be served from, or be same-site with, the engine and send credentials; the engine answers cross-origin calls only for `ADMIN_PANEL_ORIGIN`.
 
 ### Who may sign in
 
@@ -84,29 +84,30 @@ Send the code to `POST /v1/auth/two-factor/verify-totp` with that challenge cook
 
 Authorization is by organization. An operator belongs to organizations as an `admin` or a `manager`, and the session has one active organization (the oldest one they belong to, until they switch). Each route names the permission it needs, and the operator's role in the active organization must hold it. A platform `superadmin` holds every permission and is also an `admin` member of every organization, kept so by the engine; their membership follows the platform role, so changing or removing it from the organization is refused with `403` `SUPERADMIN_MEMBERSHIP`. There is no `owner` and no `member` role: a request that sends `role: "owner"` or `role: "member"` is refused with `400` `Role not found: <role>`.
 
-| Role                   | Holds                                                                                                                                                                                                                                             |
-| ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Organization `admin`   | Every permission below                                                                                                                                                                                                                            |
-| Organization `manager` | `onboarding:read`, `onboarding:review`, `onboarding:export`, `workflow:read`, `workflow:write`, `workflow:publish`, `agreement:read`, `agreement:write`, `customer:read` and `customer:write`; no `connector`, `encryption` or `audit` permission |
-| Platform `superadmin`  | Every permission below, in any organization or none; an `admin` member of every organization                                                                                                                                                      |
+| Role                   | Holds                                                                                                                                                                                                                                                       |
+| ---------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Organization `admin`   | Every permission below                                                                                                                                                                                                                                      |
+| Organization `manager` | `onboarding:read`, `onboarding:review`, `onboarding:export`, `workflow:read`, `workflow:write`, `workflow:publish`, `agreement:read`, `agreement:write`, `customer:read` and `customer:write`; no `connector`, `encryption`, `audit` or `apiKey` permission |
+| Platform `superadmin`  | Every permission below, in any organization or none; an `admin` member of every organization                                                                                                                                                                |
 
-| Permission          | Routes                                                                                                           |
-| ------------------- | ---------------------------------------------------------------------------------------------------------------- |
-| `onboarding:read`   | The onboarding list, one onboarding, its transitions and its agreements                                          |
-| `onboarding:export` | `GET /v1/onboardings/export`                                                                                     |
-| `onboarding:review` | The manual review decision and the pending-connector reconcile                                                   |
-| `workflow:read`     | Workflow and step-type reads, and `POST /v1/admin/workflows/compile`                                             |
-| `workflow:write`    | Creating, editing, deleting and forking drafts, and choosing a step's connector                                  |
-| `workflow:publish`  | `POST /v1/admin/workflows/{workflowId}/versions/{version}/publish`                                               |
-| `connector:read`    | The connector settings reads                                                                                     |
-| `connector:write`   | Writing and clearing a connector's settings                                                                      |
-| `encryption:read`   | `GET /v1/admin/encryption`                                                                                       |
-| `encryption:write`  | Turning encryption on or off, rotating keys, creating keys and re-encrypting                                     |
-| `audit:read`        | `GET /v1/admin/audit`                                                                                            |
-| `agreement:read`    | `GET /v1/admin/agreements` and `GET /v1/admin/agreements/:key/versions`; with `workflow:read`, `/:key/workflows` |
-| `agreement:write`   | Publishing an agreement version, and linking one to an onboarding                                                |
-| `customer:read`     | `GET /v1/admin/customers` and `GET /v1/admin/customers/{id}`                                                     |
-| `customer:write`    | `PATCH /v1/admin/customers/{id}`                                                                                 |
+| Permission                                                       | Routes                                                                                                                                        |
+| ---------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
+| `onboarding:read`                                                | The onboarding list, one onboarding, its transitions and its agreements                                                                       |
+| `onboarding:export`                                              | `GET /v1/onboardings/export`                                                                                                                  |
+| `onboarding:review`                                              | The manual review decision and the pending-connector reconcile                                                                                |
+| `workflow:read`                                                  | Workflow and step-type reads, and `POST /v1/admin/workflows/compile`                                                                          |
+| `workflow:write`                                                 | Creating, editing, deleting and forking drafts, and choosing a step's connector                                                               |
+| `workflow:publish`                                               | `POST /v1/admin/workflows/{workflowId}/versions/{version}/publish`                                                                            |
+| `connector:read`                                                 | The connector settings reads                                                                                                                  |
+| `connector:write`                                                | Writing and clearing a connector's settings                                                                                                   |
+| `encryption:read`                                                | `GET /v1/admin/encryption`                                                                                                                    |
+| `encryption:write`                                               | Turning encryption on or off, rotating keys, creating keys and re-encrypting                                                                  |
+| `audit:read`                                                     | `GET /v1/admin/audit`                                                                                                                         |
+| `agreement:read`                                                 | `GET /v1/admin/agreements` and `GET /v1/admin/agreements/:key/versions`; with `workflow:read`, `/:key/workflows`                              |
+| `agreement:write`                                                | Publishing an agreement version, and linking one to an onboarding                                                                             |
+| `customer:read`                                                  | `GET /v1/admin/customers` and `GET /v1/admin/customers/{id}`                                                                                  |
+| `apiKey:create`, `apiKey:read`, `apiKey:update`, `apiKey:delete` | Creating, listing, updating and revoking the organization's API keys, through `/v1/auth/api-key/*` (better-auth's endpoints, not `/v1/admin`) |
+| `customer:write`                                                 | `PATCH /v1/admin/customers/{id}`                                                                                                              |
 
 ### Refusals
 

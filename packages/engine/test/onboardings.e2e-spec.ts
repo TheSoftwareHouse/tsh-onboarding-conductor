@@ -3858,6 +3858,7 @@ describe('OnboardingsController (e2e)', () => {
       { name: '0006_customers_2056320000000' },
       { name: '0007_drop_agreements_workflow_id_2056406400000' },
       { name: '0008_index_onboardings_pending_connector_reference_2056492800000' },
+      { name: '0009_api_keys_2056579200000' },
     ]);
 
     const tables = await dataSource.query(

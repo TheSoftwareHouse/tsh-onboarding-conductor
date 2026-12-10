@@ -2908,6 +2908,51 @@ describe('AuditService', () => {
       },
     );
 
+    it('keeps an API key label and start, and drops a key value', async () => {
+      const { sut, repository, manager, dataSource } = createSut();
+
+      await sut.logAuthChange(dataSource, {
+        action: 'auth.api_key_created',
+        actorId: 'operator-id',
+        resourceType: 'api_key',
+        resourceId: 'key-1',
+        metadata: {
+          name: 'Billing service',
+          start: 'osk_ab',
+          organizationId: 'org-id',
+          key: 'osk_plain-secret-value',
+        } as never,
+      });
+
+      expect(repository.insertMany).toHaveBeenCalledWith(manager, [
+        expect.objectContaining({
+          action: 'auth.api_key_created',
+          entryType: 'success',
+          resourceType: 'api_key',
+          metadata: { name: 'Billing service', start: 'osk_ab', organizationId: 'org-id' },
+        }),
+      ]);
+    });
+
+    it('keeps enabled: false on an API key update', async () => {
+      const { sut, repository, manager, dataSource } = createSut();
+
+      await sut.logAuthChange(dataSource, {
+        action: 'auth.api_key_updated',
+        actorId: 'operator-id',
+        resourceType: 'api_key',
+        resourceId: 'key-1',
+        metadata: { name: 'Billing service', enabled: false },
+      });
+
+      expect(repository.insertMany).toHaveBeenCalledWith(manager, [
+        expect.objectContaining({
+          action: 'auth.api_key_updated',
+          metadata: { name: 'Billing service', enabled: false },
+        }),
+      ]);
+    });
+
     it('writes a list of changes in one insert', async () => {
       const { sut, repository, dataSource } = createSut();
       const change = (resourceId: string) => ({

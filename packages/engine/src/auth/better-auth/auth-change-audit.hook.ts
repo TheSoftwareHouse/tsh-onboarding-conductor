@@ -53,6 +53,9 @@ const asFields = (value: unknown): Fields =>
 const asString = (value: unknown): string | undefined =>
   typeof value === 'string' && value !== '' ? value : undefined;
 
+const asBoolean = (value: unknown): boolean | undefined =>
+  typeof value === 'boolean' ? value : undefined;
+
 /** Drops absent values, so a key the call did not name never reaches the metadata. */
 function metadataOf(fields: AuthChangeAuditMetadata): AuthChangeAuditMetadata {
   return Object.fromEntries(
@@ -134,6 +137,22 @@ function isTotpEnrolment({ returned, newSession }: Source): boolean {
   return answered !== undefined && issued !== undefined && answered !== issued;
 }
 
+/**
+ * An API key call. The plugin answers create and update with the stored key, so its id, label and
+ * start are read from there; delete answers only `{ success }`, so the id alone comes from the
+ * body. The plain `key` the create response also carries is never read, so it cannot reach the row.
+ */
+const apiKeyTarget = ({ returned, body }: Source): Target => ({
+  resourceId: asString(returned.id) ?? asString(body.keyId),
+  metadata: metadataOf({
+    name: asString(returned.name),
+    start: asString(returned.start),
+    organizationId: asString(returned.referenceId) ?? asString(body.organizationId),
+    // Disabling a key stops it verifying, so an update must tell that apart from a rename.
+    enabled: asBoolean(body.enabled),
+  }),
+});
+
 const MAPPINGS: Record<string, Mapping> = {
   '/organization/invite-member': {
     action: 'auth.invitation_created',
@@ -174,6 +193,23 @@ const MAPPINGS: Record<string, Mapping> = {
     action: 'auth.organization_updated',
     resourceType: 'organization',
     target: organizationTarget,
+  },
+  '/api-key/create': {
+    action: 'auth.api_key_created',
+    resourceType: 'api_key',
+    target: apiKeyTarget,
+  },
+  '/api-key/update': {
+    action: 'auth.api_key_updated',
+    resourceType: 'api_key',
+    target: apiKeyTarget,
+  },
+  // Revoke is a delete. The key's label is not read first: the id names the key, and the create row
+  // already holds its label.
+  '/api-key/delete': {
+    action: 'auth.api_key_revoked',
+    resourceType: 'api_key',
+    target: apiKeyTarget,
   },
   '/admin/create-user': {
     action: 'auth.user_created',
@@ -266,9 +302,15 @@ const MAPPINGS: Record<string, Mapping> = {
 const findMapping = (path: string): Mapping | undefined =>
   Object.prototype.hasOwnProperty.call(MAPPINGS, path) ? MAPPINGS[path] : undefined;
 
-/** Whether a path is one whose refusal is audited: every path whose success is. */
+/**
+ * Reads whose success writes no row but whose refusal does: a caller probing for the organisation's
+ * API keys without `apiKey:read` is security evidence, as a refused admin-route read is.
+ */
+const REFUSAL_ONLY_AUDITED_PATHS: ReadonlySet<string> = new Set(['/api-key/list', '/api-key/get']);
+
+/** Whether a path is one whose refusal is audited: every path whose success is, and the key reads. */
 export function isAuditedPath(path: string): boolean {
-  return findMapping(path) !== undefined;
+  return findMapping(path) !== undefined || REFUSAL_ONLY_AUDITED_PATHS.has(path);
 }
 
 /** Whether the caller's session must be read before the call, because the call may delete it. */

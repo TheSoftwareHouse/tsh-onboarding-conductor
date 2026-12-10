@@ -15,6 +15,7 @@ import ErrorIcon from '@material-symbols/svg-300/outlined/error.svg?react';
 import Group from '@material-symbols/svg-300/outlined/group.svg?react';
 import Inbox from '@material-symbols/svg-300/outlined/inbox.svg?react';
 import Info from '@material-symbols/svg-300/outlined/info.svg?react';
+import Key from '@material-symbols/svg-300/outlined/key.svg?react';
 import LeftPanelClose from '@material-symbols/svg-300/outlined/left_panel_close.svg?react';
 import LeftPanelOpen from '@material-symbols/svg-300/outlined/left_panel_open.svg?react';
 import Lock from '@material-symbols/svg-300/outlined/lock.svg?react';
@@ -63,6 +64,7 @@ export {
   Group,
   Inbox,
   Info,
+  Key,
   LeftPanelClose,
   LeftPanelOpen,
   Lock,
