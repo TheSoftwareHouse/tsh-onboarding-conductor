@@ -4022,6 +4022,13 @@ describe('OnboardingsController (e2e)', () => {
         is_nullable: 'YES',
         column_default: null,
       },
+      {
+        column_name: 'local_record_dropped_at',
+        data_type: 'timestamp with time zone',
+        udt_name: 'timestamptz',
+        is_nullable: 'YES',
+        column_default: null,
+      },
     ];
 
     expect(byColumnName(columns)).toEqual(byColumnName(expectedColumns));
