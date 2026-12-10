@@ -4357,7 +4357,10 @@ document", its body the reason followed by " Fix it in the JSON tab." instead.
   layout to every step's `meta.position`.
 - **Editing.** The palette lists every registered step type by category (click or drag to add).
   A clicked step goes under the selected one, or mid-pane, and the canvas pans only when it lands
-  out of view; a dropped step stays where it was dropped, and a drop never pans. Dragging from a port wires it, the step panel and each port's `Select` rewire it, and Backspace or
+  out of view; a dropped step stays where it was dropped, and a drop never pans. A new step or
+  section starts from its type's starter config (`authored-edits.ts`), made unique in the
+  workflow: a starter form field is named after the step, a starter consent takes the first free
+  key of `terms`, `terms2`, …. Dragging from a port wires it, the step panel and each port's `Select` rewire it, and Backspace or
   Delete removes a step or edge; a `custom` step's transitions are its ports, so the panel's Ports
   band adds, removes, reorders and edits them (status, `when`, a rejection's `reason`, `webhook`,
   target) and its settings form leaves `transitions` out (`StepPanel/CustomTransitions.tsx`); deleting a step also drops the `agreements` that name it. A
@@ -4467,8 +4470,9 @@ document", its body the reason followed by " Fix it in the JSON tab." instead.
   panel repeats the selected step's issues above its sections. Problems no step owns — an
   `initial` or an agreement naming a missing step — head the list as "Workflow settings", which
   opens that panel. The last Validate failure's
-  `steps[i]` path is resolved to a step name (`find-failed-step.ts`), an `agreements[i]` path to the
-  step that agreement names, and the node is marked. The reason is shown as a phrase
+  `steps[i]` path is resolved to a step name (`find-failed-step.ts`), an `agreements[i].acceptedWhen` path to
+  the step that agreement names, and the node is marked; any other `agreements[i]` path names no
+  step, since it is fixed under Workflow settings, and is shown raw. The reason is shown as a phrase
   (`describeInvalidReason` in `constants/draft-messages.ts`, e.g. `DUPLICATE_FIELD_NAME` → "A field
   another step already stores"), in the status box, above the tabs and in the save and publish
   toasts; a reason the panel does not know is shown as sent.

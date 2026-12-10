@@ -23,6 +23,12 @@ describe('findFailedStep', () => {
 
   it('names the step an agreement binds to, for a failure in that agreement', () => {
     expect(findFailedStep(TEXT, 'agreements[0].acceptedWhen')).toBe('verify');
-    expect(findFailedStep(TEXT, 'agreements[3].key')).toBeNull();
+    expect(findFailedStep(TEXT, 'agreements[3].acceptedWhen')).toBeNull();
+  });
+
+  it('names none for an agreement failure fixed in Workflow settings, not on the step', () => {
+    expect(findFailedStep(TEXT, 'agreements[0].key')).toBeNull();
+    expect(findFailedStep(TEXT, 'agreements[0].step')).toBeNull();
+    expect(findFailedStep(TEXT, 'agreements[0]')).toBeNull();
   });
 });

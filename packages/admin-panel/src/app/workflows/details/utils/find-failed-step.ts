@@ -2,8 +2,12 @@ import { parseWorkflowDocument } from './parse-workflow-document';
 
 /** A failure path's authored step, e.g. `steps[3].edges.success`. */
 const STEP_PATH = /^steps\[(\d+)\]/;
-/** A failure path's agreement, e.g. `agreements[1].acceptedWhen`, which binds to a step by name. */
-const AGREEMENT_PATH = /^agreements\[(\d+)\]/;
+/**
+ * An agreement's `acceptedWhen`, the one member that belongs to the step it binds to by name. Every
+ * other agreement failure (its key, the agreement as a whole) is fixed in Workflow settings, so it
+ * resolves to no step and the raw path is shown.
+ */
+const AGREEMENT_PATH = /^agreements\[(\d+)\]\.acceptedWhen$/;
 
 function readName(entry: unknown, member: 'name' | 'step'): string | null {
   const value = (entry as Record<string, unknown> | undefined)?.[member];
