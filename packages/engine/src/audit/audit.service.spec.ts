@@ -2235,6 +2235,46 @@ describe('AuditService', () => {
       );
     });
 
+    it('files a data read against the customer with the onboarding ids only, on the caller manager', async () => {
+      const { sut, repository, manager } = createSut();
+
+      await sut.logCustomerDataRead(manager, {
+        actorId: 'operator-oid',
+        customerId: CUSTOMER_ID,
+        onboardingIds: ['ob-1', 'ob-2'],
+        context: { email: 'a@b.c' },
+      } as never);
+
+      expect(repository.insert).toHaveBeenCalledWith(manager, {
+        actorType: 'operator',
+        actorId: 'operator-oid',
+        action: 'customer.data_read',
+        entryType: 'success',
+        resourceType: 'customer',
+        resourceId: CUSTOMER_ID,
+        metadata: { onboardingIds: ['ob-1', 'ob-2'] },
+        before: null,
+        after: null,
+        hashPrev: null,
+        hashSelf: null,
+      });
+    });
+
+    it('files a data read with no onboardings, naming an actor rather than a blank one', async () => {
+      const { sut, repository, manager } = createSut();
+
+      await sut.logCustomerDataRead(manager, {
+        actorId: '',
+        customerId: CUSTOMER_ID,
+        onboardingIds: [],
+      });
+
+      expect(repository.insert).toHaveBeenCalledWith(
+        manager,
+        expect.objectContaining({ actorId: 'unknown', metadata: { onboardingIds: [] } }),
+      );
+    });
+
     it('rejects an action outside the customer allowlist', async () => {
       const { sut, repository, manager } = createSut();
 

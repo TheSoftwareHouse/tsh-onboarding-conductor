@@ -1,6 +1,7 @@
 import type { ReactElement } from 'react';
 import { Typography } from '@/components/ui/Typography/Typography';
 import type { ProjectedStep } from '../../utils/authored-projection';
+import { describeInvalidReason } from '../../../constants/draft-messages';
 import { pluralize } from '../../utils/pluralize';
 
 /** The last Validate failure: why, where in the document, and the step it named. */
@@ -69,7 +70,7 @@ export function CanvasStatus({
       )}
       {failure !== null && (
         <Typography variant="meta" className="text-tsh-red">
-          Last Validate: {failure.reason}
+          Last Validate: {describeInvalidReason(failure.reason)}
           {failedStep !== undefined ? (
             <>
               {' at '}

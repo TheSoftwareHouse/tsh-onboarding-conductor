@@ -1140,8 +1140,8 @@
         ]
       },
       "get": {
-        "description": "One page of published versions across every family, or one family when `key` narrows it, ordered by key and then newest version first.",
-        "operationId": "listAgreements",
+        "description": "One page of agreement families ordered by key, each with its current version, how many versions it has, how many workflows declare it and when it was last published.",
+        "operationId": "listAgreementFamilies",
         "parameters": [
           {
             "name": "page",
@@ -1167,14 +1167,12 @@
             }
           },
           {
-            "name": "key",
+            "name": "search",
             "required": false,
             "in": "query",
-            "description": "Only versions of this family.",
+            "description": "Case-insensitive substring match against the agreement key.",
             "schema": {
               "maxLength": 100,
-              "pattern": "^[a-z0-9][a-z0-9-]*$",
-              "example": "eu-b2c-terms",
               "type": "string"
             }
           },
@@ -1190,11 +1188,11 @@
         ],
         "responses": {
           "200": {
-            "description": "One page of published versions.",
+            "description": "One page of families.",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ListAgreementsResponseDto"
+                  "$ref": "#/components/schemas/ListAgreementFamiliesResponseDto"
                 }
               }
             }
@@ -1291,7 +1289,357 @@
             "adminSession": []
           }
         ],
-        "summary": "List published agreement versions",
+        "summary": "List agreement families",
+        "tags": [
+          "Admin: agreements"
+        ]
+      }
+    },
+    "/v1/admin/agreements/{key}/versions": {
+      "get": {
+        "description": "One page of the family's published versions, newest first; the current one is marked.",
+        "operationId": "listAgreementVersions",
+        "parameters": [
+          {
+            "name": "key",
+            "required": true,
+            "in": "path",
+            "description": "The agreement family key.",
+            "schema": {
+              "maxLength": 100,
+              "pattern": "^[a-z0-9][a-z0-9-]*$",
+              "example": "eu-b2c-terms",
+              "type": "string"
+            }
+          },
+          {
+            "name": "page",
+            "required": false,
+            "in": "query",
+            "description": "The page to read, counted from 1.",
+            "schema": {
+              "minimum": 1,
+              "default": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "name": "limit",
+            "required": false,
+            "in": "query",
+            "description": "Rows per page.",
+            "schema": {
+              "minimum": 1,
+              "maximum": 100,
+              "default": 20,
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "One page of versions.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ListAgreementVersionsResponseDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The body or query violates its declared shape; `message` names each violated rule.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NestHttpError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`ADMIN_SESSION_REQUIRED`: There is no valid admin session; sign in again.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ApiError"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "ADMIN_SESSION_REQUIRED"
+                          ]
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`ADMIN_ORIGIN_REFUSED`: A write sent from a page on another origin. The session cookie travels with any same-site request, so the origin is what tells the panel's own write from a forged one.\n\n`ADMIN_PERMISSION_MISSING`: The session is valid but neither the platform role nor the active organization grants the permission this route needs; signing in again cannot fix this.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ApiError"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "ADMIN_ORIGIN_REFUSED",
+                            "ADMIN_PERMISSION_MISSING"
+                          ]
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`AGREEMENT_FAMILY_NOT_FOUND`: No agreement family has this key.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ApiError"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "AGREEMENT_FAMILY_NOT_FOUND"
+                          ]
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`AUTH_UNAVAILABLE`: The auth store could not be reached, so the session was never judged. Retry.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ApiError"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "AUTH_UNAVAILABLE"
+                          ]
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "adminSession": []
+          }
+        ],
+        "summary": "List an agreement family's versions",
+        "tags": [
+          "Admin: agreements"
+        ]
+      }
+    },
+    "/v1/admin/agreements/{key}/workflows": {
+      "get": {
+        "description": "One page of the workflows, ordered by id, with a non-retired revision (drafts included) whose `agreements` declares the key, and which revisions and steps do. Needs `workflow:read` as well as `agreement:read`, because it returns workflow data.",
+        "operationId": "listAgreementWorkflows",
+        "parameters": [
+          {
+            "name": "key",
+            "required": true,
+            "in": "path",
+            "description": "The agreement family key.",
+            "schema": {
+              "maxLength": 100,
+              "pattern": "^[a-z0-9][a-z0-9-]*$",
+              "example": "eu-b2c-terms",
+              "type": "string"
+            }
+          },
+          {
+            "name": "page",
+            "required": false,
+            "in": "query",
+            "description": "The page to read, counted from 1.",
+            "schema": {
+              "minimum": 1,
+              "default": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "name": "limit",
+            "required": false,
+            "in": "query",
+            "description": "Rows per page.",
+            "schema": {
+              "minimum": 1,
+              "maximum": 100,
+              "default": 20,
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "One page of workflows.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ListAgreementWorkflowsResponseDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The body or query violates its declared shape; `message` names each violated rule.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NestHttpError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`ADMIN_SESSION_REQUIRED`: There is no valid admin session; sign in again.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ApiError"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "ADMIN_SESSION_REQUIRED"
+                          ]
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`ADMIN_ORIGIN_REFUSED`: A write sent from a page on another origin. The session cookie travels with any same-site request, so the origin is what tells the panel's own write from a forged one.\n\n`ADMIN_PERMISSION_MISSING`: The session is valid but neither the platform role nor the active organization grants the permission this route needs; signing in again cannot fix this.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ApiError"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "ADMIN_ORIGIN_REFUSED",
+                            "ADMIN_PERMISSION_MISSING"
+                          ]
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`AGREEMENT_FAMILY_NOT_FOUND`: No agreement family has this key.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ApiError"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "AGREEMENT_FAMILY_NOT_FOUND"
+                          ]
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`AUTH_UNAVAILABLE`: The auth store could not be reached, so the session was never judged. Retry.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ApiError"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "AUTH_UNAVAILABLE"
+                          ]
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "adminSession": []
+          }
+        ],
+        "summary": "List the workflows that declare an agreement",
         "tags": [
           "Admin: agreements"
         ]
@@ -7140,7 +7488,7 @@
     },
     "/v1/admin/customers": {
       "get": {
-        "description": "One page of the organization's customers, newest first. With `externalId`, the page holds the customer holding that external ID, or nothing.",
+        "description": "One page of the organization's customers, newest first. Each item carries `latestOnboarding`, the newest onboarding of the customer whatever its status, or `null`. With `externalId`, the page holds the customer holding that external ID, or nothing. With `search`, it holds the customer whose id is exactly that text and the customers whose external ID contains it, ignoring case.",
         "operationId": "listCustomers",
         "parameters": [
           {
@@ -7175,6 +7523,18 @@
               "minLength": 1,
               "maxLength": 255,
               "example": "crm-4711",
+              "type": "string"
+            }
+          },
+          {
+            "name": "search",
+            "required": false,
+            "in": "query",
+            "description": "Matches the customer whose id is exactly this text (when it is a UUID), or customers whose external ID contains it, ignoring case. Combines with `externalId` by AND.",
+            "schema": {
+              "minLength": 1,
+              "maxLength": 255,
+              "example": "crm-47",
               "type": "string"
             }
           }
@@ -7616,6 +7976,466 @@
           }
         ],
         "summary": "Set, change or clear a customer's external ID",
+        "tags": [
+          "Admin: customers"
+        ]
+      }
+    },
+    "/v1/admin/customers/{id}/onboardings": {
+      "get": {
+        "description": "Every onboarding run for the customer, newest first, with its workflow, version and status. Not paginated. An unknown id and another organization's id answer the same `404`.",
+        "operationId": "listCustomerOnboardings",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "description": "The customer id.",
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The customer's onboardings.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ListCustomerOnboardingsResponseDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The body or query violates its declared shape; `message` names each violated rule.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NestHttpError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`ADMIN_SESSION_REQUIRED`: There is no valid admin session; sign in again.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ApiError"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "ADMIN_SESSION_REQUIRED"
+                          ]
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`ADMIN_ORIGIN_REFUSED`: A write sent from a page on another origin. The session cookie travels with any same-site request, so the origin is what tells the panel's own write from a forged one.\n\n`ADMIN_PERMISSION_MISSING`: The session is valid but neither the platform role nor the active organization grants the permission this route needs; signing in again cannot fix this.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ApiError"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "ADMIN_ORIGIN_REFUSED",
+                            "ADMIN_PERMISSION_MISSING"
+                          ]
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`CUSTOMER_NOT_FOUND`: No customer with the given id exists in the organization, whether it is a `customerId` in an onboarding's start body or the id of a customer route.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ApiError"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "CUSTOMER_NOT_FOUND"
+                          ]
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`AUTH_UNAVAILABLE`: The auth store could not be reached, so the session was never judged. Retry.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ApiError"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "AUTH_UNAVAILABLE"
+                          ]
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "adminSession": []
+          }
+        ],
+        "summary": "List a customer's onboardings",
+        "tags": [
+          "Admin: customers"
+        ]
+      }
+    },
+    "/v1/admin/customers/{id}/agreements": {
+      "get": {
+        "description": "One row per agreement version the customer accepted, newest acceptance first, each with its own acceptance date and the onboarding it was accepted in. Links that are still pending are not returned. An unknown id and another organization's id answer the same `404`.",
+        "operationId": "listCustomerAgreements",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "description": "The customer id.",
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The accepted agreement versions.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ListCustomerAgreementsResponseDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The body or query violates its declared shape; `message` names each violated rule.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NestHttpError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`ADMIN_SESSION_REQUIRED`: There is no valid admin session; sign in again.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ApiError"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "ADMIN_SESSION_REQUIRED"
+                          ]
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`ADMIN_ORIGIN_REFUSED`: A write sent from a page on another origin. The session cookie travels with any same-site request, so the origin is what tells the panel's own write from a forged one.\n\n`ADMIN_PERMISSION_MISSING`: The session is valid but neither the platform role nor the active organization grants the permission this route needs; signing in again cannot fix this.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ApiError"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "ADMIN_ORIGIN_REFUSED",
+                            "ADMIN_PERMISSION_MISSING"
+                          ]
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`CUSTOMER_NOT_FOUND`: No customer with the given id exists in the organization, whether it is a `customerId` in an onboarding's start body or the id of a customer route.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ApiError"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "CUSTOMER_NOT_FOUND"
+                          ]
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`AUTH_UNAVAILABLE`: The auth store could not be reached, so the session was never judged. Retry.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ApiError"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "AUTH_UNAVAILABLE"
+                          ]
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "adminSession": []
+          }
+        ],
+        "summary": "List the agreements a customer accepted",
+        "tags": [
+          "Admin: customers"
+        ]
+      }
+    },
+    "/v1/admin/customers/{id}/data": {
+      "get": {
+        "description": "The data each of the customer's onboardings collected, newest onboarding first: the fields the workflow declares, in step order, and `otherData` for keys it does not. The values are personal data. Every call is audited as `customer.data_read`, with the operator, the customer and the onboarding ids but no values, and the audit row is written before any data is returned: when it cannot be written, the call fails. A customer without onboardings is audited too. An unknown id and another organization's id answer the same `404`.",
+        "operationId": "getCustomerData",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "description": "The customer id.",
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The collected data.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CustomerDataResponseDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The body or query violates its declared shape; `message` names each violated rule.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NestHttpError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`ADMIN_SESSION_REQUIRED`: There is no valid admin session; sign in again.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ApiError"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "ADMIN_SESSION_REQUIRED"
+                          ]
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`ADMIN_ORIGIN_REFUSED`: A write sent from a page on another origin. The session cookie travels with any same-site request, so the origin is what tells the panel's own write from a forged one.\n\n`ADMIN_PERMISSION_MISSING`: The session is valid but neither the platform role nor the active organization grants the permission this route needs; signing in again cannot fix this.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ApiError"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "ADMIN_ORIGIN_REFUSED",
+                            "ADMIN_PERMISSION_MISSING"
+                          ]
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`CUSTOMER_NOT_FOUND`: No customer with the given id exists in the organization, whether it is a `customerId` in an onboarding's start body or the id of a customer route.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ApiError"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "CUSTOMER_NOT_FOUND"
+                          ]
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The stored data could not be decrypted, or the workflow definition failed to resolve. Framework envelope, no `code`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NestHttpError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`AUTH_UNAVAILABLE`: The auth store could not be reached, so the session was never judged. Retry.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ApiError"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "AUTH_UNAVAILABLE"
+                          ]
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "adminSession": []
+          }
+        ],
+        "summary": "Read the data collected about a customer",
         "tags": [
           "Admin: customers"
         ]
@@ -8165,7 +8985,77 @@
           "linkedOnboardings"
         ]
       },
-      "AgreementResponseDto": {
+      "AgreementFamilyResponseDto": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string",
+            "maxLength": 100,
+            "description": "The family key.",
+            "example": "eu-b2c-terms"
+          },
+          "type": {
+            "description": "What an agreement family is: terms, or a privacy notice. A property of the family rather than of one version, so every version published under one `key` classifies the same way.",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/AgreementType"
+              }
+            ]
+          },
+          "currentVersion": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "description": "The highest published version, or `null` when none is published."
+          },
+          "versionCount": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Published versions of the family."
+          },
+          "usedByCount": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Workflows with a non-retired revision, drafts included, that declares the key."
+          },
+          "lastPublishedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When the latest version was published, or `null` when none is."
+          }
+        },
+        "required": [
+          "key",
+          "type",
+          "currentVersion",
+          "versionCount",
+          "usedByCount",
+          "lastPublishedAt"
+        ]
+      },
+      "ListAgreementFamiliesResponseDto": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AgreementFamilyResponseDto"
+            }
+          },
+          "meta": {
+            "$ref": "#/components/schemas/PaginatedMetaResponseDto"
+          }
+        },
+        "required": [
+          "items",
+          "meta"
+        ]
+      },
+      "AgreementVersionResponseDto": {
         "type": "object",
         "properties": {
           "id": {
@@ -8195,6 +9085,10 @@
           "publishedAt": {
             "type": "string",
             "format": "date-time"
+          },
+          "current": {
+            "type": "boolean",
+            "description": "Whether this is the family's current (highest) version."
           }
         },
         "required": [
@@ -8202,16 +9096,94 @@
           "key",
           "type",
           "version",
-          "publishedAt"
+          "publishedAt",
+          "current"
         ]
       },
-      "ListAgreementsResponseDto": {
+      "ListAgreementVersionsResponseDto": {
         "type": "object",
         "properties": {
           "items": {
             "type": "array",
             "items": {
-              "$ref": "#/components/schemas/AgreementResponseDto"
+              "$ref": "#/components/schemas/AgreementVersionResponseDto"
+            }
+          },
+          "meta": {
+            "$ref": "#/components/schemas/PaginatedMetaResponseDto"
+          }
+        },
+        "required": [
+          "items",
+          "meta"
+        ]
+      },
+      "AgreementWorkflowRevisionResponseDto": {
+        "type": "object",
+        "properties": {
+          "version": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "The revision number."
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "draft",
+              "published"
+            ],
+            "description": "Retired revisions are not listed."
+          },
+          "step": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The step that collects the acceptance, or `null` when the declaration names none."
+          }
+        },
+        "required": [
+          "version",
+          "status",
+          "step"
+        ]
+      },
+      "AgreementWorkflowResponseDto": {
+        "type": "object",
+        "properties": {
+          "workflowId": {
+            "type": "string",
+            "description": "The workflow id.",
+            "example": "eu-b2c-individual-kyc-eea"
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The workflow name, when it has one."
+          },
+          "revisions": {
+            "description": "The revisions declaring the agreement, oldest first.",
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AgreementWorkflowRevisionResponseDto"
+            }
+          }
+        },
+        "required": [
+          "workflowId",
+          "name",
+          "revisions"
+        ]
+      },
+      "ListAgreementWorkflowsResponseDto": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AgreementWorkflowResponseDto"
             }
           },
           "meta": {
@@ -10372,6 +11344,97 @@
           "onboarding"
         ]
       },
+      "CustomerLatestOnboardingResponseDto": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The onboarding's id."
+          },
+          "status": {
+            "description": "Where an onboarding stands. `awaiting_user` and `awaiting_manual_review` are live; `approved`, `rejected` and `invalid` are terminal.",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/WorkflowStatus"
+              }
+            ]
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When the onboarding started."
+          }
+        },
+        "required": [
+          "id",
+          "status",
+          "createdAt"
+        ]
+      },
+      "CustomerListItemResponseDto": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The customer's own id."
+          },
+          "externalId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 255,
+            "description": "The consumer's own identifier for this customer, unique within the organization. `null` when the customer has none.",
+            "example": "crm-4711"
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "latestOnboarding": {
+            "description": "The customer's newest onboarding. `null` when the customer has none.",
+            "oneOf": [
+              {
+                "type": "object",
+                "allOf": [
+                  {
+                    "$ref": "#/components/schemas/CustomerLatestOnboardingResponseDto"
+                  }
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "externalId",
+          "createdAt",
+          "latestOnboarding"
+        ]
+      },
+      "ListCustomersResponseDto": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CustomerListItemResponseDto"
+            }
+          },
+          "meta": {
+            "$ref": "#/components/schemas/PaginatedMetaResponseDto"
+          }
+        },
+        "required": [
+          "items",
+          "meta"
+        ]
+      },
       "CustomerResponseDto": {
         "type": "object",
         "properties": {
@@ -10400,22 +11463,217 @@
           "createdAt"
         ]
       },
-      "ListCustomersResponseDto": {
+      "CustomerOnboardingResponseDto": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The onboarding's id."
+          },
+          "workflowKey": {
+            "type": "string",
+            "description": "The key of the workflow the onboarding ran.",
+            "example": "kyc"
+          },
+          "workflowVersion": {
+            "type": "number",
+            "description": "The version of that workflow the onboarding ran.",
+            "example": 1
+          },
+          "status": {
+            "description": "Where the onboarding stands: its outcome.",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/WorkflowStatus"
+              }
+            ]
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When the onboarding started."
+          },
+          "completedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When the onboarding finished. `null` while it is open."
+          }
+        },
+        "required": [
+          "id",
+          "workflowKey",
+          "workflowVersion",
+          "status",
+          "createdAt",
+          "completedAt"
+        ]
+      },
+      "ListCustomerOnboardingsResponseDto": {
         "type": "object",
         "properties": {
           "items": {
             "type": "array",
             "items": {
-              "$ref": "#/components/schemas/CustomerResponseDto"
+              "$ref": "#/components/schemas/CustomerOnboardingResponseDto"
             }
-          },
-          "meta": {
-            "$ref": "#/components/schemas/PaginatedMetaResponseDto"
           }
         },
         "required": [
-          "items",
-          "meta"
+          "items"
+        ]
+      },
+      "CustomerAgreementResponseDto": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string",
+            "description": "The agreement's key.",
+            "example": "terms"
+          },
+          "type": {
+            "description": "What an agreement family is: terms, or a privacy notice. A property of the family rather than of one version, so every version published under one `key` classifies the same way.",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/AgreementType"
+              }
+            ]
+          },
+          "version": {
+            "type": "number",
+            "description": "The version that was accepted.",
+            "example": 2
+          },
+          "acceptedAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When this version was accepted."
+          },
+          "onboardingId": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The onboarding in which it was accepted."
+          }
+        },
+        "required": [
+          "key",
+          "type",
+          "version",
+          "acceptedAt",
+          "onboardingId"
+        ]
+      },
+      "ListCustomerAgreementsResponseDto": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CustomerAgreementResponseDto"
+            }
+          }
+        },
+        "required": [
+          "items"
+        ]
+      },
+      "CustomerDataFieldResponseDto": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string",
+            "description": "The field key the workflow collects it under.",
+            "example": "email"
+          },
+          "label": {
+            "type": "string",
+            "description": "The key as a readable label.",
+            "example": "Email"
+          },
+          "value": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "description": "The collected value, as stored. Any JSON value: a string, a number, a boolean, an object, an array or `null`.",
+            "example": "jane@example.com"
+          }
+        },
+        "required": [
+          "key",
+          "label",
+          "value"
+        ]
+      },
+      "CustomerOnboardingDataResponseDto": {
+        "type": "object",
+        "properties": {
+          "onboardingId": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The onboarding's id."
+          },
+          "workflowKey": {
+            "type": "string",
+            "description": "The key of the workflow the onboarding ran.",
+            "example": "kyc"
+          },
+          "workflowVersion": {
+            "type": "number",
+            "description": "The version of that workflow the onboarding ran.",
+            "example": 1
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When the onboarding started."
+          },
+          "fields": {
+            "description": "The fields the workflow declares and keeps, in step order, that the onboarding collected.",
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CustomerDataFieldResponseDto"
+            }
+          },
+          "otherData": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "additionalProperties": true,
+            "description": "Collected keys the workflow definition does not declare. The whole collected data when the definition is no longer available. `null` when there are none."
+          }
+        },
+        "required": [
+          "onboardingId",
+          "workflowKey",
+          "workflowVersion",
+          "createdAt",
+          "fields",
+          "otherData"
+        ]
+      },
+      "CustomerDataResponseDto": {
+        "type": "object",
+        "properties": {
+          "customerId": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The customer id."
+          },
+          "onboardings": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CustomerOnboardingDataResponseDto"
+            }
+          }
+        },
+        "required": [
+          "customerId",
+          "onboardings"
         ]
       },
       "UpdateCustomerRequestDto": {

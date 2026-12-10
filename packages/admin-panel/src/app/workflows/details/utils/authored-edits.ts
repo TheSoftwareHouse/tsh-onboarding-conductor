@@ -30,7 +30,12 @@ import {
   type CanvasPosition,
 } from './authored-document';
 import { HTTP_REQUEST_METHOD } from './http-request-schema';
-import { listIncludableTypes, projectDocument, type ProjectedStep } from './authored-projection';
+import {
+  listIncludableTypes,
+  listSections,
+  projectDocument,
+  type ProjectedStep,
+} from './authored-projection';
 import { isPlainObject } from './is-plain-object';
 
 type StepConfig = Record<string, unknown>;
@@ -598,14 +603,75 @@ const STARTER_CONFIGS: Partial<Record<StepTypeName, StepConfig>> = {
   [STEP_TYPE.terminal]: { outcome: WORKFLOW_STATUS.approved },
 };
 
-/** A type's starter config; field names are unique across the workflow, so a starter field is named after `owner`. */
-function buildStarterConfig(type: string, owner: string): StepConfig | undefined {
+/**
+ * Every consent key the document declares, plus every field name it already stores — a custom
+ * step's hand-written `termsAccepted` included — so a starter consent can avoid both.
+ */
+function listTakenConsentNames(doc: AuthoredDocument): Set<string> {
+  const taken = new Set<string>();
+  const collect = (config: StepConfig | undefined): void => {
+    const consents = config?.consents;
+    if (!Array.isArray(consents)) return;
+    for (const consent of consents as unknown[]) {
+      const key = (consent as { key?: unknown } | null)?.key;
+      if (typeof key === 'string') taken.add(key);
+    }
+  };
+  for (const step of doc.steps) {
+    collect(step.config);
+    for (const section of step.include ?? []) collect(section.config);
+    for (const section of listSections(step)) {
+      if (Array.isArray(section.fields)) for (const field of section.fields) taken.add(field.name);
+    }
+  }
+  return taken;
+}
+
+/** The field a consent stores its acknowledgement in, as the `consents` type names it: `terms` + `accepted` → `termsAccepted`. */
+function buildConsentFieldName(key: string, acknowledgement: string): string {
+  return `${key}${acknowledgement.charAt(0).toUpperCase()}${acknowledgement.slice(1)}`;
+}
+
+/** `base`, or `base2`, `base3`… — the first one `isFree` accepts; digits keep it a valid agreement key and field-name prefix. */
+function pickFreeKey(base: string, isFree: (key: string) => boolean): string {
+  if (isFree(base)) return base;
+  let counter = 2;
+  while (!isFree(`${base}${counter}`)) counter += 1;
+  return `${base}${counter}`;
+}
+
+/**
+ * A type's starter config. Field names are unique across the workflow, so a starter field is named
+ * after `owner` and a starter consent takes a key no other consent in `doc` declares and whose
+ * acknowledgement field no step already stores.
+ */
+function buildStarterConfig(
+  doc: AuthoredDocument,
+  type: string,
+  owner: string,
+): StepConfig | undefined {
   const starter = STARTER_CONFIGS[type as StepTypeName];
   if (starter === undefined) return undefined;
   const config = structuredClone(starter);
   const fields = config.fields;
   if (typeof fields === 'object' && fields !== null && Object.keys(fields).length === 0) {
     config.fields = { [`${owner}_value`]: { type: FIELD_TYPE.text, required: true } };
+  }
+  if (type === STEP_TYPE.consents && Array.isArray(config.consents)) {
+    const taken = listTakenConsentNames(doc);
+    config.consents = (config.consents as { key: string; acknowledgement: string }[]).map(
+      (consent) => {
+        const key = pickFreeKey(
+          consent.key,
+          (candidate) =>
+            !taken.has(candidate) &&
+            !taken.has(buildConsentFieldName(candidate, consent.acknowledgement)),
+        );
+        taken.add(key);
+        taken.add(buildConsentFieldName(key, consent.acknowledgement));
+        return { ...consent, key };
+      },
+    );
   }
   return config;
 }
@@ -620,7 +686,7 @@ export function addStep(
   let counter = 1;
   while (taken.has(`${base}_${counter}`)) counter += 1;
   const name = `${base}_${counter}`;
-  const config = buildStarterConfig(type, name);
+  const config = buildStarterConfig(doc, type, name);
   // The engine lets one workflow id own a source key, so a new KYC step takes it from the id.
   if (type === STEP_TYPE.kycIdentityVerification && config && typeof doc.id === 'string') {
     config.sourceKey = buildSourceKey(doc.id);
@@ -638,7 +704,7 @@ export function addStep(
 export function addInclude(doc: AuthoredDocument, name: string, type: string): AuthoredDocument {
   return mapSteps(doc, (step) => {
     if (step.name !== name || !listIncludableTypes(step).includes(type)) return step;
-    const config = buildStarterConfig(type, `${name}_${type.replaceAll('-', '_')}`);
+    const config = buildStarterConfig(doc, type, `${name}_${type.replaceAll('-', '_')}`);
     return { ...step, include: [...(step.include ?? []), { type, ...(config ? { config } : {}) }] };
   });
 }

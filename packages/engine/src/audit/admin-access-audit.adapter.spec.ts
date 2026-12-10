@@ -70,7 +70,7 @@ describe('toAdminAccessAuditInput', () => {
         outcome: 'permission_missing',
         endpoint: ENDPOINT,
         operator: OPERATOR,
-        requiredPermission: { resource: 'workflow', action: 'write' },
+        requiredPermission: [{ resource: 'workflow', action: 'write' }],
       }),
     ).toEqual({
       action: 'auth.permission_missing',
@@ -79,6 +79,20 @@ describe('toAdminAccessAuditInput', () => {
       resourceId: '/v1/onboardings',
       metadata: { ...OPERATOR_METADATA, requiredPermission: 'workflow:write' },
     });
+  });
+
+  it('records every permission of a route that requires several, comma-separated', () => {
+    expect(
+      toAdminAccessAuditInput({
+        outcome: 'permission_missing',
+        endpoint: ENDPOINT,
+        operator: OPERATOR,
+        requiredPermission: [
+          { resource: 'agreement', action: 'read' },
+          { resource: 'workflow', action: 'read' },
+        ],
+      }).metadata,
+    ).toMatchObject({ requiredPermission: 'agreement:read,workflow:read' });
   });
 
   it('records an unreachable key set as an engine fault, with no operator attached', () => {

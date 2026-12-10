@@ -14,9 +14,9 @@ import { WorkflowRegistryService } from '../workflows/workflow-registry.service'
 import { AgreementKeyCatalog } from './agreement-key-catalog';
 import { AgreementsRepository } from './agreements.repository';
 import { AgreementsService } from './agreements.service';
-import { ListAgreementsQueryDto } from './dto/list-agreements.query.dto';
 import { AgreementEntity } from './entity/agreement.entity';
 import { AgreementVersionEntity } from './entity/agreement-version.entity';
+import { AgreementFamilyNotFoundException } from './errors/agreement-family-not-found.exception';
 import { AgreementNotFoundException } from './errors/agreement-not-found.exception';
 import { AgreementTypeMismatchException } from './errors/agreement-type-mismatch.exception';
 import { AgreementVersionConflictException } from './errors/agreement-version-conflict.exception';
@@ -82,7 +82,9 @@ function createSut() {
     createNextVersion: jest.fn(),
     findLatestForKeys: jest.fn(),
     findById: jest.fn(),
-    findForAdmin: jest.fn(),
+    findFamilyByKey: jest.fn(),
+    listFamilies: jest.fn(),
+    listVersions: jest.fn(),
   } as unknown as jest.Mocked<AgreementsRepository>;
 
   const onboardingAgreementsRepository = {
@@ -96,6 +98,7 @@ function createSut() {
   const workflow = { id: 'eu-b2c-individual-kyc-eea' } as unknown as Workflow;
   const workflowRegistryService = {
     getByVersionId: jest.fn().mockResolvedValue(workflow),
+    listAgreementReferences: jest.fn().mockResolvedValue(new Map()),
   } as unknown as jest.Mocked<WorkflowRegistryService>;
 
   const webhookService = {
@@ -490,23 +493,118 @@ describe('AgreementsService', () => {
     });
   });
 
-  describe('list', () => {
-    it('reads the published versions through the caller-free default manager', async () => {
+  describe('listFamilies', () => {
+    it('fills usedByCount with the number of workflows declaring each key', async () => {
       const context = createSut();
-      const page = {
-        items: [createAgreement(1)],
-        total: 1,
+      const family = {
+        key: KEY,
+        type: 'terms_and_conditions' as const,
+        currentVersion: 2,
+        versionCount: 2,
+        lastPublishedAt: new Date('2026-02-01T00:00:00.000Z'),
+      };
+      context.agreementsRepository.listFamilies.mockResolvedValue({
+        items: [family, { ...family, key: 'other' }],
+        total: 2,
         page: 1,
         limit: 20,
         totalPages: 1,
-      };
-      context.agreementsRepository.findForAdmin.mockResolvedValue(page);
-      const query = Object.assign(new ListAgreementsQueryDto(), { key: KEY });
+      });
+      context.workflowRegistryService.listAgreementReferences.mockResolvedValue(
+        new Map([
+          [
+            KEY,
+            [
+              { workflowId: 'a', name: null, revisions: [] },
+              { workflowId: 'b', name: null, revisions: [] },
+            ],
+          ],
+        ]),
+      );
 
-      await expect(context.sut.list(query)).resolves.toBe(page);
-      expect(context.agreementsRepository.findForAdmin).toHaveBeenCalledWith(
+      const result = await context.sut.listFamilies({ search: 'eu' });
+
+      expect(context.agreementsRepository.listFamilies).toHaveBeenCalledWith(context.manager, {
+        search: 'eu',
+      });
+      expect(result.items.map((item) => item.usedByCount)).toEqual([2, 0]);
+      expect(result.total).toBe(2);
+    });
+  });
+
+  describe('listVersions', () => {
+    it('marks the version the family points at as current', async () => {
+      const context = createSut();
+      const [v2, v1] = [createAgreement(2), createAgreement(1)];
+      context.agreementsRepository.findFamilyByKey.mockResolvedValue(
+        Object.assign(new AgreementEntity(), {
+          id: 'family-1',
+          currentVersionId: v2.agreementVersionId,
+        }),
+      );
+      context.agreementsRepository.listVersions.mockResolvedValue({
+        items: [v2, v1],
+        total: 2,
+        page: 1,
+        limit: 20,
+        totalPages: 1,
+      });
+
+      const result = await context.sut.listVersions(KEY, { page: 1, limit: 20 });
+
+      expect(context.agreementsRepository.listVersions).toHaveBeenCalledWith(
         context.manager,
-        query,
+        'family-1',
+        { page: 1, limit: 20 },
+      );
+      expect(result.items.map((item) => item.current)).toEqual([true, false]);
+    });
+
+    it('refuses a key that names no family', async () => {
+      const context = createSut();
+      context.agreementsRepository.findFamilyByKey.mockResolvedValue(undefined);
+
+      await expect(context.sut.listVersions('missing', {})).rejects.toThrow(
+        AgreementFamilyNotFoundException,
+      );
+    });
+  });
+
+  describe('listWorkflows', () => {
+    const references = ['a', 'b', 'c'].map((workflowId) => ({
+      workflowId,
+      name: null,
+      revisions: [],
+    }));
+
+    it('paginates the key references in memory', async () => {
+      const context = createSut();
+      context.agreementsRepository.findFamilyByKey.mockResolvedValue(new AgreementEntity());
+      context.workflowRegistryService.listAgreementReferences.mockResolvedValue(
+        new Map([[KEY, references]]),
+      );
+
+      const result = await context.sut.listWorkflows(KEY, { page: 2, limit: 2 });
+
+      expect(result.items.map((item) => item.workflowId)).toEqual(['c']);
+      expect(result).toMatchObject({ total: 3, page: 2, limit: 2, totalPages: 2 });
+    });
+
+    it('lists nothing for a family no workflow declares', async () => {
+      const context = createSut();
+      context.agreementsRepository.findFamilyByKey.mockResolvedValue(new AgreementEntity());
+
+      const result = await context.sut.listWorkflows(KEY, {});
+
+      expect(result).toMatchObject({ items: [], total: 0, totalPages: 0 });
+    });
+
+    it('refuses a key that names no family', async () => {
+      const context = createSut();
+      context.agreementsRepository.findFamilyByKey.mockResolvedValue(undefined);
+
+      await expect(context.sut.listWorkflows('missing', {})).rejects.toThrow(
+        AgreementFamilyNotFoundException,
       );
     });
   });

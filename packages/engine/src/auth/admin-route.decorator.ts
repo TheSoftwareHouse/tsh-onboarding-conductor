@@ -15,14 +15,16 @@ import { AuthUnavailableException } from './errors/auth-unavailable.exception';
 
 /**
  * Marks a handler as part of the admin surface: guards it with `AdminSessionGuard`, records the
- * permission the guard checks, and documents the guard's contract in the same decorator, so the
+ * permissions the guard checks (all of them are required), and documents the guard's contract in the same decorator, so the
  * OpenAPI document can neither claim a route is protected when it is not nor stay silent about one
  * that is. Applied per route rather than per controller because `OnboardingsController` mixes the
  * public flow with admin reads.
  */
-export function AdminRoute(permission: AdminPermission): MethodDecorator {
+export function AdminRoute(
+  ...permissions: [AdminPermission, ...AdminPermission[]]
+): MethodDecorator {
   return applyDecorators(
-    SetMetadata(ADMIN_PERMISSION_METADATA, permission),
+    SetMetadata(ADMIN_PERMISSION_METADATA, permissions),
     UseGuards(AdminSessionGuard),
     ApiCookieAuth(ADMIN_SESSION_AUTH),
     ApiErrorResponses(

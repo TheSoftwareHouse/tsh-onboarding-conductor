@@ -61,6 +61,8 @@ import {
   type ConnectorSettingsAuditMetadata,
   type CustomerAuditAction,
   type CustomerAuditInput,
+  type CustomerDataReadAuditInput,
+  type CustomerDataReadAuditMetadata,
   type CustomerExternalIdChangedAuditMetadata,
   type WorkflowAuditAction,
   type WorkflowAuditInput,
@@ -608,6 +610,29 @@ export class AuditService {
   }
 
   /**
+   * Records an operator reading a customer's collected data, on the caller's manager so the read
+   * returns nothing when the row cannot be written. Metadata is the onboarding ids only.
+   */
+  async logCustomerDataRead(
+    manager: EntityManager,
+    input: CustomerDataReadAuditInput,
+  ): Promise<unknown> {
+    return this.repository.insert(manager, {
+      actorType: 'operator',
+      actorId: input.actorId === '' ? ADMIN_ACCESS_UNKNOWN_ACTOR : input.actorId,
+      action: 'customer.data_read',
+      entryType: getAuditEntryType('customer.data_read'),
+      resourceType: CUSTOMER_AUDIT_RESOURCE_TYPE,
+      resourceId: input.customerId,
+      metadata: this.filterCustomerDataReadMetadata({ onboardingIds: input.onboardingIds }),
+      before: null,
+      after: null,
+      hashPrev: null,
+      hashSelf: null,
+    });
+  }
+
+  /**
    * Records one workflow draft write: created, updated, deleted or published.
    *
    * Writes on the caller's manager, so the row stands or falls with the draft write it describes.
@@ -788,7 +813,9 @@ export class AuditService {
     }
 
     if (action !== undefined && this.isCustomerAction(action)) {
-      return this.filterCustomerMetadata(metadata as CustomerExternalIdChangedAuditMetadata);
+      return action === 'customer.data_read'
+        ? this.filterCustomerDataReadMetadata(metadata as CustomerDataReadAuditMetadata)
+        : this.filterCustomerMetadata(metadata as CustomerExternalIdChangedAuditMetadata);
     }
 
     if (action !== undefined && this.isWorkflowDraftAction(action)) {
@@ -1045,6 +1072,13 @@ export class AuditService {
       externalId: metadata.externalId,
       onboardingsUpdated: metadata.onboardingsUpdated,
     };
+  }
+
+  /** Allowlists a data read's metadata to the onboarding ids. */
+  private filterCustomerDataReadMetadata(
+    metadata: CustomerDataReadAuditMetadata,
+  ): CustomerDataReadAuditMetadata {
+    return { onboardingIds: [...metadata.onboardingIds] };
   }
 
   /** Allowlists draft metadata to the identifiers; the rename pair is dropped when absent. */

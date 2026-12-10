@@ -589,6 +589,46 @@ onboardings keep the value they ran with), and writes the `customer.external_id_
 `404 CUSTOMER_NOT_FOUND` for another organization's id exactly as for an unknown one. Decision
 record [0061](decisions/0061-customer-api-external-id.md) has the reasoning.
 
+**Searching the list.** `GET /v1/admin/customers?search=` matches the customer ID exactly, only when
+the text is a UUID (`isUUID`; any other text would make Postgres fail with `invalid input syntax for
+type uuid`), or the external ID partially with `ILIKE '%…%'`, the two joined by OR because an
+external ID can itself look like a UUID. `%`, `_` and `\` in the text are escaped by
+`escapeLikeValue` (`src/database/escape-like-value.ts`, shared with the workflows search) and bound
+as a parameter. There is no trigram index, so the `ILIKE` scans the organization's customers. Each
+item of the page also carries `latestOnboarding`, the newest onboarding by `created_at` whatever its
+status: `CustomersService.list` reads the page, then `findLatestOnboardings` fetches those customers'
+newest onboardings in one `DISTINCT ON (customer_id)` query scoped to the organization, and skips the
+query for an empty page.
+
+**Detail reads.** Three more routes serve the customer details page, all `customer:read`, and each
+resolves the customer in the organization first, so an unknown and a foreign id answer the same
+`404 CUSTOMER_NOT_FOUND`:
+
+- `GET /v1/admin/customers/:id/onboardings` returns every onboarding with that `customer_id`, newest
+  first and unpaginated (`CustomersRepository.findOnboardings`).
+- `GET /v1/admin/customers/:id/agreements` returns one row per `onboarding_agreements` row with
+  `status = 'accepted'` over the customer's onboardings, newest `accepted_at` first
+  (`findAcceptedAgreements`). It joins `agreement_versions` and `agreements`, never
+  `agreements.workflow_id`, and each row carries its own `accepted_at`, unlike `findSummaries`, which
+  pairs the latest date with the latest version.
+- `GET /v1/admin/customers/:id/data` returns the collected data per onboarding, newest first. It is
+  audited (§8). `CustomersService.readData` runs in one transaction: it resolves the customer, loads
+  the onboardings with their `context` through `manager.getRepository(OnboardingEntity)` (hydration
+  decrypts), writes `customer.data_read`, and only then projects, so a failed audit write returns no
+  data. Each onboarding's definition comes from `WorkflowRegistryService.getDefinitionForAdmin`;
+  `fields` holds the declared persisted fields present in the context, in step order, with a
+  `humanizeKey` label, and `otherData` holds the context keys the definition does not declare, or is
+  `null`. An onboarding whose definition is outside the active scopes puts its whole context in
+  `otherData`, as the CSV export does. A decryption failure fails the request with the generic 500.
+
+The projection is shared with the CSV export (§8, Export): `listPersistedDataFields` (steps in order,
+`persist !== false`, deduplicated) and `humanizeKey` live in
+`src/onboardings/domain/collected-data-fields.ts`, and `onboardings-csv.ts` imports them. The page
+and the export therefore show the same fields. `CustomersModule` imports `WorkflowsModule` and must
+never import `OnboardingsModule`, which imports it; the onboarding and agreement entities are reached
+through the transaction's `manager`. No document expiry is stored, so the page shows "Not known"
+until Story 3.4. Decision record [0062](decisions/0062-customer-detail-reads.md) has the reasoning.
+
 ### Two registries instead of a checked-in schema
 
 `ddl-schema` derives the workflow JSON Schema **in memory** from a field-type registry and a text-
@@ -719,7 +759,8 @@ compiled schema reports afterwards (`steps[k]…`, indexing compiled steps) can 
 type's `compile` and is restated as `steps[i]`, the authored step whose type produced compiled step
 `k`. A semantic invariant checked inside one step — its connectors' field mappings, field
 conditions, scoring and transitions — is located at that step (`steps[i]`); one spanning steps
-carries a reason and no path.
+carries a reason and no path, except a field name declared twice, which is located at the step that
+declares it the second time.
 
 **`compileWorkflowReport`** returns the compiled form _and_ each step's resolved shape — type,
 category, the compiled steps it owns (`compiledStepNames`), and per port the arms it leads along, in
@@ -864,12 +905,13 @@ Failures are reported as `WorkflowInvalidError` with one of nine fixed reasons (
 `UNKNOWN_PROPERTY`, `INVALID_VALUE`, `DUPLICATE_STEP_NAME`, `DUPLICATE_FIELD_NAME`,
 `DUPLICATE_TRANSITION`, `INVALID_TRANSITIONS`, `UNKNOWN_TARGET`, `INVALID_TERMINAL_STEP`). That
 list is treated as a public contract; new field types fail with `INVALID_VALUE` rather than adding
-reasons.
+reasons. A field name declared twice across the document is reported at `steps[i]`, the authored
+step that declares it the second time.
 
 The same validator runs outside the engine: `pnpm workflow:validate`
 (`scripts/validate-workflows.cjs`) loads `@tsh/ddl-schema`'s built `validateAndNormalizeWorkflow`,
 runs it over each scope directory or the paths it is given, and reports the reason a failed startup
-would report — plus the loader's own duplicate `(id, version)` check. A bare run resolves the user
+would report, followed by `at <path>` when the failure carries one — plus the loader's own duplicate `(id, version)` check. A bare run resolves the user
 scope from `WORKFLOWS_USERS_DIR` exactly as the loader does, and paths that match no file exit `1`
 rather than reading as a pass. It carries none of the engine-level checks, which need a running
 engine. A reason names at most the offending step, never the declaration
@@ -2580,6 +2622,14 @@ is the `customer`, and metadata is `previousExternalId`, `externalId` (either ma
 `onboardingsUpdated`, the number of unfinished onboardings whose copy was rewritten. A change to the
 value the customer already holds writes no row.
 
+`customer.data_read` records an operator opening a customer's collected data, written by
+`AuditService.logCustomerDataRead` on the caller's manager, inside the transaction of
+`GET /v1/admin/customers/:id/data` and before the response is built (§2, Customers). The actor is the
+operator (`actorType: 'operator'`), the resource is the `customer`, and metadata is `onboardingIds`
+and nothing else: field values never reach the log. One call writes one row, also for a customer
+without onboardings. `GET /v1/admin/customers/:id`, `…/onboardings`, `…/agreements` and the list write
+none.
+
 Workflow drafts add `workflow_draft.created`, `workflow_draft.updated`, `workflow_draft.deleted` and
 `workflow_draft.published`, written through `AuditService.logWorkflowDraft` in the same transaction as the write. The resource is
 the `workflow_version` row's id. Metadata is limited to `workflowId` and `version`, plus
@@ -2997,9 +3047,14 @@ values; it renders them into the panel's `/config.js` (§12).
 | POST   | `/v1/onboardings/:id/agreements` — body `{ agreementId }`, links one published version; `200`, not `201`, because it is idempotent                                                                                                                                                                                                                                                                                                                                                        |
 | POST   | `/v1/onboardings/:id/agreements/:agreementId/accept` — `200`; the end user accepts a link the onboarding already holds, and the only unguarded agreement route                                                                                                                                                                                                                                                                                                                            |
 | POST   | `/v1/admin/agreements` — body `{ key, type }`, publishes the next version of a family; `201`                                                                                                                                                                                                                                                                                                                                                                                              |
-| GET    | `/v1/admin/agreements` — every published version, filters `key`, `type`, paginated                                                                                                                                                                                                                                                                                                                                                                                                        |
-| GET    | `/v1/admin/customers` — filter `externalId` (1 to 255 characters; the page holds that customer or nothing), `page`, `limit`; `{ items, meta }`, newest first                                                                                                                                                                                                                                                                                                                              |
+| GET    | `/v1/admin/agreements` — one page of agreement families ordered by `key`, filters `search` (case-insensitive substring of the key), `type`; breaking: it used to list every published version                                                                                                                                                                                                                                                                                             |
+| GET    | `/v1/admin/agreements/:key/versions` — the family's published versions, newest first, paginated; `404 AGREEMENT_FAMILY_NOT_FOUND` for a key nobody has published                                                                                                                                                                                                                                                                                                                          |
+| GET    | `/v1/admin/agreements/:key/workflows` — the workflows with a non-retired revision (drafts included) that declares the key, ordered by `workflowId`, paginated; `404 AGREEMENT_FAMILY_NOT_FOUND`                                                                                                                                                                                                                                                                                           |
+| GET    | `/v1/admin/customers` — filters `externalId` (1 to 255 characters; the page holds that customer or nothing) and `search` (1 to 255 characters; the customer whose ID equals it when it is a UUID, or any whose external ID contains it, case-insensitively), combined by AND, plus `page`, `limit`; `{ items, meta }`, newest first; each item adds `latestOnboarding` `{ id, status, createdAt }` or `null`                                                                              |
 | GET    | `/v1/admin/customers/:id` — one customer `{ id, externalId, createdAt }`; a non-UUID `id` is `400 VALIDATION_ERROR`                                                                                                                                                                                                                                                                                                                                                                       |
+| GET    | `/v1/admin/customers/:id/onboardings` — `{ items }`: every onboarding of the customer, newest first, unpaginated; each `{ id, workflowKey, workflowVersion, status, createdAt, completedAt }`; `404 CUSTOMER_NOT_FOUND` for an unknown or foreign customer                                                                                                                                                                                                                                |
+| GET    | `/v1/admin/customers/:id/agreements` — `{ items }`: one row per accepted agreement version, newest `acceptedAt` first; each `{ key, type, version, acceptedAt, onboardingId }` (see "Customers")                                                                                                                                                                                                                                                                                          |
+| GET    | `/v1/admin/customers/:id/data` — `{ customerId, onboardings }`, newest onboarding first; each `{ onboardingId, workflowKey, workflowVersion, createdAt, fields: [{ key, label, value }], otherData }`. Writes one `customer.data_read` audit row before answering (see "Customers" and §8)                                                                                                                                                                                                |
 | PATCH  | `/v1/admin/customers/:id` — body `{ externalId }`, required: a string of 1 to 255 characters sets it, `null` clears it; rewrites unfinished onboardings' copies (see "Customers")                                                                                                                                                                                                                                                                                                         |
 | GET    | `/v1/admin/audit`                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
 | GET    | `/v1/admin/workflows` — every family the active scopes contain; filters `search`, `scope`, `hasDraft`, paginated, ordered by `key`                                                                                                                                                                                                                                                                                                                                                        |
@@ -3037,8 +3092,12 @@ an unknown field is exactly the error the step validator, or the DDL, must repor
 
 The agreement responses, as the DTOs write them:
 `POST /v1/admin/agreements` returns `{ id, key, type, version, publishedAt, linkedOnboardings }`,
-and `GET /v1/admin/agreements` returns the same object without `linkedOnboardings`, in the standard
-`{ items, meta }` envelope. `GET /v1/onboardings/:id/agreements` returns
+`GET /v1/admin/agreements` returns `{ items: [{ key, type, currentVersion, versionCount, usedByCount, lastPublishedAt }], meta }`,
+one item per family, where `usedByCount` is the number of workflows with a non-retired revision that declares the key, drafts included
+([0060](decisions/0060-agreement-family-routes.md)). `GET /v1/admin/agreements/:key/versions` returns the publish object without
+`linkedOnboardings` plus `current`, true on the highest version, in the same envelope. `GET /v1/admin/agreements/:key/workflows`
+returns `{ items: [{ workflowId, name, revisions: [{ version, status, step }] }], meta }`, revisions oldest first, `status` `draft` or
+`published`, `step` `null` when the declaration names none. `GET /v1/onboardings/:id/agreements` returns
 `{ onboardingId, items: [{ key, type, latestAgreementId, latestVersion, acceptedVersion, acceptedAt, status }] }`
 ordered by `key` — an onboarding holding no links reads as `items: []`, not a 404.
 `POST /v1/onboardings/:id/agreements` returns `{ onboardingId, agreementId, key, version, created }`,
@@ -3143,7 +3202,7 @@ enum:
 
 | Code                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       | Status    |
 | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------- |
-| `ONBOARDING_NOT_FOUND`, `WORKFLOW_NOT_FOUND`, `WORKFLOW_STEP_NOT_FOUND` (carries `stepName`), `DOCUMENT_UPLOAD_NOT_FOUND`, `CLIENT_WEBHOOK_OUTBOX_NOT_FOUND`, `CONNECTOR_NOT_FOUND`, `AGREEMENT_NOT_FOUND`, `CUSTOMER_NOT_FOUND` (a start `customerId`, or a `/v1/admin/customers/:id`, that no customer of the organization has)                                                                                                                                                                                                                                                                                          | 404       |
+| `ONBOARDING_NOT_FOUND`, `WORKFLOW_NOT_FOUND`, `WORKFLOW_STEP_NOT_FOUND` (carries `stepName`), `DOCUMENT_UPLOAD_NOT_FOUND`, `CLIENT_WEBHOOK_OUTBOX_NOT_FOUND`, `CONNECTOR_NOT_FOUND`, `AGREEMENT_NOT_FOUND`, `CUSTOMER_NOT_FOUND` (a start `customerId`, or a `/v1/admin/customers/:id` or one of its three detail reads, that no customer of the organization has)                                                                                                                                                                                                                                                         | 404       |
 | `INVALID_STEP_DATA` (carries the field-error map), `INVALID_DOCUMENT_UPLOAD`, `CONNECTOR_SETTINGS_INVALID` (carries every offending key), `AGREEMENT_TYPE_MISMATCH` (publishing under an existing `key` with a different `type`), `CUSTOMER_ID_NOT_ACCEPTED` (a start body with a `customerId` for a workflow that is not `either` or `requires-existing`), `CUSTOMER_ID_REQUIRED` (a `requires-existing` workflow started without a `customerId`), `CUSTOMER_EXTERNAL_ID_NOT_ACCEPTED` (a `customerExternalId` on a workflow that is not `creates` or `either`, or beside a `customerId`)                                 | 400       |
 | `WORKFLOW_INVALID` (carries `reason` and, when known, `path`), `WORKFLOW_CONNECTOR_DECLARATION_INVALID` (carries `stepName` and the adapter's `detail`), `WORKFLOW_CONNECTOR_SELECTION_INVALID` (carries `reason` — the table in §2 — `stepName`, `connectorId`, the refusing `workflowVersion` and, when there is one, `detail`)                                                                                                                                                                                                                                                                                          | 400       |
 | `WORKFLOW_SOURCE_KEY_CONFLICT` (carries `sourceKey` and `conflictingWorkflowId`), `WORKFLOW_VERSION_EXISTS` (carries `workflowId` and `version`), `WORKFLOW_DRAFT_EXISTS` (carries `workflowId` and `draftVersion`), `WORKFLOW_SCOPE_CONFLICT` (carries `workflowId` and `scope`), `WORKFLOW_DRAFT_IN_USE` (carries `workflowId` and `version`), `WORKFLOW_VERSION_NOT_DRAFT` (carries `workflowId`, `version` and `status`), `WORKFLOW_VERSION_NOT_LATEST` (carries `workflowId`, `version` and `latestPublishedVersion`), `WORKFLOW_VERSION_NOT_PUBLISHED` (carries `workflowId` and `version`; reached by no route yet) | 409       |
@@ -3224,8 +3283,8 @@ shutdown. `better-auth migrate` is never run, and `advanced.database.validateSch
 library never diffs or touches the schema at runtime. Agreements, workflows and
 onboardings each belong to an organization (§9); nothing in a query filters by it yet.
 
-**Guard.** `@AdminRoute(permission)` (`src/auth/admin-route.decorator.ts`) applies
-`AdminSessionGuard` (`src/auth/admin-session.guard.ts`), stores the permission as metadata and writes
+**Guard.** `@AdminRoute(...permissions)` (`src/auth/admin-route.decorator.ts`) applies
+`AdminSessionGuard` (`src/auth/admin-session.guard.ts`), stores the permissions as metadata and writes
 the cookie security scheme and the three refusals into the OpenAPI document in one step, so the two
 cannot disagree. The guard decides in this order:
 
@@ -3233,8 +3292,10 @@ cannot disagree. The guard decides in this order:
 2. No valid session: `401 ADMIN_SESSION_REQUIRED`.
 3. A route marked `@AnyRoleAdminRoute()` (only `GET /v1/admin/session`): any valid session is granted.
    Otherwise platform role `superadmin`: granted. Otherwise the member's role in the session's active
-   organization must hold the route's permission; no active organization, or a role without the
-   permission, is `403 ADMIN_PERMISSION_MISSING`.
+   organization must hold every permission the route names, checked in one better-auth
+   `hasPermission` call; no active organization, or a role missing any of them, is
+   `403 ADMIN_PERMISSION_MISSING`, and the `auth.permission_missing` row lists them comma-separated
+   (`agreement:read,workflow:read`).
 4. The `auth` schema unreachable at any step: `503 AUTH_UNAVAILABLE`, so an engine-side fault never
    sends operators off to sign in again.
 
@@ -3300,12 +3361,12 @@ state it:
 | `encryption:read`   | `GET /v1/admin/encryption`                                                                                                                                                             |
 | `encryption:write`  | `PATCH /v1/admin/encryption`, `PATCH …/rotation`, `POST …/keys`, `POST …/reencryption`                                                                                                 |
 | `audit:read`        | `GET /v1/admin/audit`                                                                                                                                                                  |
-| `agreement:read`    | `GET /v1/admin/agreements`                                                                                                                                                             |
+| `agreement:read`    | `GET /v1/admin/agreements`, `GET /v1/admin/agreements/:key/versions`; with `workflow:read`, `/:key/workflows`, which returns workflow data                                             |
 | `agreement:write`   | `POST /v1/admin/agreements`, `POST /v1/onboardings/:id/agreements`                                                                                                                     |
-| `customer:read`     | `GET /v1/admin/customers`, `GET /v1/admin/customers/:id`                                                                                                                               |
+| `customer:read`     | `GET /v1/admin/customers`, `GET /v1/admin/customers/:id`, `…/:id/onboardings`, `…/:id/agreements`, `…/:id/data`                                                                        |
 | `customer:write`    | `PATCH /v1/admin/customers/:id`                                                                                                                                                        |
 
-That is 39 `@AdminRoute(` call sites. The agreement routes follow the same split:
+That is 44 `@AdminRoute(` call sites. The agreement routes follow the same split:
 `POST /v1/onboardings/:id/agreements/:agreementId/accept` carries no `@AdminRoute`, because it serves
 the end user's own onboarding flow. It is also not gated on the onboarding's lifecycle status — an
 approved customer still has to be able to accept a new version of the terms. It is gated on the
@@ -3615,13 +3676,14 @@ rendering is the only one, and the drift test compares the parsed documents.
 `packages/admin-panel` — React 19, Vite, TanStack Query, Axios, Zod, nuqs. Sections built from
 `ADMIN_SECTIONS` in `src/app/navigation.tsx`: **Onboardings**, a filterable, read-only list
 served from `GET /v1/onboardings` with a details page per onboarding and an Export CSV download; **Logs**, a
-filterable, read-only view of the audit trail (§8); and **Connectors**, which writes connector
-settings. **Workflows** also writes, but only drafts (Workflows, below). An **Admin** group adds
+filterable, read-only view of the audit trail (§8); **Customers**, a searchable, read-only list; and **Connectors**, which writes connector
+settings. **Workflows** also writes, but only drafts (Workflows, below); **Agreements** is a read-only
+list of agreement families with a details page per family. An **Admin** group adds
 **Organization** for everyone and, for a superadmin only, **Users** and **Organizations**, and an **Account** group holds the signed-in operator's
 two-factor setting (see Authentication, §11).
 
 Each section carries `requires` in `ADMIN_SECTIONS`, a permission or `'superadmin'`: Onboardings
-`onboarding:read`, Logs `audit:read`, Workflows `workflow:read`, Connectors `connector:read`,
+`onboarding:read`, Customers `customer:read`, Logs `audit:read`, Workflows `workflow:read`, Agreements `agreement:read`, Connectors `connector:read`,
 Encryption `encryption:read`, Users and Organizations `'superadmin'`, Organization and Account
 nothing. The sidebar lists only the sections the operator meets and drops a group left empty; the
 router wraps every section and detail route in `PermissionGate fallback="denied"`, so a forbidden
@@ -3632,7 +3694,7 @@ page's Activity section, `connector:write` and `encryption:write` on their pages
 `invitation:create`, `invitation:cancel`, `member:update` and `member:delete` on the Organization
 page. A gated area's queries live inside the gate's children. The sidebar footer shows the operator's
 name (email when there is none) with the role label under it: Super admin, Admin or Manager (`src/lib/role-labels.ts`, also used by the role pickers).
-`agreement:write` gates nothing yet, because the panel has no control that links an agreement, and `customer:read` and `customer:write` gate nothing yet either, because the panel has no customer page.
+`agreement:write` gates nothing yet, because the panel has no control that publishes or links an agreement, and `customer:write` gates nothing yet, because the panel cannot change a customer.
 
 Every engine read and write fails with one class, `ApiError` (`src/services/api/api-error.ts`),
 registered as TanStack Query's `defaultError`
@@ -3877,7 +3939,7 @@ the endpoint beside its fetch function in `src/api/audit/audit-events.ts`, and t
 value formatter in `src/lib/audit-metadata.ts`, which the Logs table's `AuditMetadata` renders
 from too. The status
 chip is shared the same way rather than by a second tone map: `OnboardingStatusChip` moved out of
-the list's table row into `app/onboardings/components/`, and the details header renders it at
+the list's table row into `src/components/ui/OnboardingStatusChip/` (the Customers list shares it too), and the details header renders it at
 `size="status"`. The header band has no status line: the breadcrumb, the id and Reload stay on screen,
 and the body shows a block `Loader` ("Loading onboarding…"), a `LoadFailure` page with Retry, or
 an `ErrorState` `notFound` ("Onboarding not found") with a **Back to onboardings** link when the id
@@ -3890,6 +3952,33 @@ A review decision's outcome is a toast (Toasts, below). There is no Collected-da
 tab: `GET /v1/onboardings/{id}` returns the record without its collected data, so the design's PII
 sections have nothing to read from. The page draws no workflow graph; `WorkflowGraph` now lives in
 `src/app/workflows/details/` and renders on the workflow details page (Workflows, below).
+
+The Customers section (`/customers`, group Monitor, after Onboardings, `Person` icon) lists the
+organization's customers from `GET /v1/admin/customers`, 20 to a page, newest first. The columns are
+Customer ID (monospace), External ID ("Not set" when none), Created and Latest onboarding (an
+`OnboardingStatusChip`, or "No onboarding"). One search box, "Customer ID or external ID", applies
+the engine's `search` rule (§2, Customers) and is kept in the URL as `?search=` beside `page`
+through nuqs, and a new search returns to page 1. The page shows the kit's loading, error, empty
+("No customers yet") and no-match states. Each row links to the customer details page (below), carrying
+the list's search string so Back restores the filtered list. The route lives in `src/app/customers/`, and its client in `src/api/customers/`
+validates each item with Zod, accepting any non-empty latest-onboarding status, as the onboardings client does, so a status the panel does not know yet shows as its raw label.
+`OnboardingStatusChip` is shared by this list and the onboardings route, so it lives in
+`src/components/ui/OnboardingStatusChip/` and the label and tone helpers `describeAdminOnboardingStatus`
+and `describeAdminOnboardingStatusTone` in `src/lib/admin-onboarding-status.ts`.
+
+The customer details page (`/customers/:customerId`, `ADMIN_ROUTES.customers.details(id)`, registered in
+`ADMIN_DETAIL_ROUTES`) lives in `src/app/customers/details/`. Its header shows the customer ID, a
+breadcrumb back to the list, the external ID ("Not set" when none), the creation date and "Document
+expiry: Not known", a fixed value until Story 3.4 stores one. Three sections load independently,
+each with the kit's loading, error and empty states; a `404` from `GET /v1/admin/customers/:id` renders
+the `LoadFailure` not-found state. Onboardings is a table (workflow key, version, status chip, started,
+completed) whose rows link to the onboarding details page by URL, with no import from
+`app/onboardings/`. Agreements is a table (key, type, version, accepted at, link to the onboarding).
+Collected data lists, per onboarding, a label and value per declared field, scalars as text and objects
+and arrays as compact JSON, then "Other data" when present. Its heading says that viewing the data is
+recorded in the audit log, and its query (`customerQueries.data`) sets `gcTime: 0` and `staleTime: 0`,
+so the data is fetched once per visit and is not kept in the query cache. The client is
+`src/api/customers/admin-customer-details.ts`, Zod-projected, with `status` any non-empty string.
 
 The Logs section is the panel's existing `/audit` route relabelled **Logs** to match the design —
 the path, the query parameter names and `useAuditEvents`' contract are all unchanged; the React
@@ -4268,7 +4357,11 @@ document", its body the reason followed by " Fix it in the JSON tab." instead.
   layout to every step's `meta.position`.
 - **Editing.** The palette lists every registered step type by category (click or drag to add).
   A clicked step goes under the selected one, or mid-pane, and the canvas pans only when it lands
-  out of view; a dropped step stays where it was dropped, and a drop never pans. Dragging from a port wires it, the step panel and each port's `Select` rewire it, and Backspace or
+  out of view; a dropped step stays where it was dropped, and a drop never pans. A new step or
+  section starts from its type's starter config (`authored-edits.ts`), made unique in the
+  workflow: a starter form field is named after the step, a starter consent takes the first
+  key of `terms`, `terms2`, … that no consent declares and whose field (`termsAccepted`) no step
+  already stores, a custom step's hand-written `data` included. Dragging from a port wires it, the step panel and each port's `Select` rewire it, and Backspace or
   Delete removes a step or edge; a `custom` step's transitions are its ports, so the panel's Ports
   band adds, removes, reorders and edits them (status, `when`, a rejection's `reason`, `webhook`,
   target) and its settings form leaves `transitions` out (`StepPanel/CustomTransitions.tsx`); deleting a step also drops the `agreements` that name it. A
@@ -4378,7 +4471,12 @@ document", its body the reason followed by " Fix it in the JSON tab." instead.
   panel repeats the selected step's issues above its sections. Problems no step owns — an
   `initial` or an agreement naming a missing step — head the list as "Workflow settings", which
   opens that panel. The last Validate failure's
-  `steps[i]` path is resolved to a step name (`find-failed-step.ts`) and the node is marked.
+  `steps[i]` path is resolved to a step name (`find-failed-step.ts`), an `agreements[i].acceptedWhen` path to
+  the step that agreement names, and the node is marked; any other `agreements[i]` path names no
+  step, since it is fixed under Workflow settings, and is shown raw. The reason is shown as a phrase
+  (`describeInvalidReason` in `constants/draft-messages.ts`, e.g. `DUPLICATE_FIELD_NAME` → "A field
+  another step already stores"), in the status box, above the tabs and in the save and publish
+  toasts; a reason the panel does not know is shown as sent.
 
 The panel imports three ddl-schema subpaths — `workflow-contract`, `step-types`, `workflow-schema` —
 and nothing else from ddl-schema or `@tsh/engine`; an ESLint `no-restricted-imports` rule in
@@ -4412,6 +4510,19 @@ delete remove the version only once the editor unmounts (`useRemoveVersionOnUnmo
 the editor per version): `navigate()` commits after the mutation's own re-render, and removing
 earlier lets the still-mounted editor's document observer rebuild the removed query and fetch it
 into a 404. Their shared steps live in `details/utils/draft-cache.ts`.
+
+The Agreements section (`/agreements`, `src/app/agreements/`, under Build) is read-only: it lists agreement families and shows one
+family's versions and the workflows that declare it ([0060](decisions/0060-agreement-family-routes.md)). The list reads
+`GET /v1/admin/agreements` at a fixed page size of 20 and filters by **Search** (the key) and **Type** (Terms and conditions,
+Privacy notice); `search`, `type` and `page` live in the URL. Its columns are Agreement, Type, Current, Versions, Used by ("Not used"
+at zero), Last published, and a row opens `/agreements/:key`. The details page
+(`src/app/agreements/details/AgreementDetailsPage.tsx`, registered in `ADMIN_DETAIL_ROUTES`) shows the type and last-publish date,
+then a **Versions** | **Workflows** tab pair selected by `?view=`, each with its own pager (`?versionsPage=`, `?workflowsPage=`,
+20 rows). Versions lists Version, Status (Current or Superseded), Published and Version ID from `/:key/versions`; Workflows lists each workflow
+with the revisions that declare the key and the step that accepts it, from `/:key/workflows`, and links to the workflow's details.
+`/:key/workflows` is fetched only while the Workflows tab is open, because it scans every stored revision, so that tab's count
+appears once the tab has been opened. An operator without `workflow:read` does not see the tab, and `?view=workflows` falls back to Versions.
+The first versions page also feeds the header; a 404 on it shows "Agreement not found" with a link back to the filtered list, and a key the engine rejects (`400`) shows the load-failure state.
 
 The Connectors section is a 280px connector-type nav beside a single scrolling column of cards for
 the selected type, both built from `GET /v1/admin/connectors` — no filters, no pager.

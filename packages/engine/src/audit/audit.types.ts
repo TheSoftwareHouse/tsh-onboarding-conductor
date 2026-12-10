@@ -190,8 +190,14 @@ export const AGREEMENT_AUDIT_ACTIONS = [
 
 export type AgreementAuditAction = (typeof AGREEMENT_AUDIT_ACTIONS)[number];
 
-/** An operator setting, changing or clearing a customer's external ID through the admin API (ADR 0061). */
-export const CUSTOMER_AUDIT_ACTIONS = ['customer.external_id_changed'] as const;
+/**
+ * An operator setting, changing or clearing a customer's external ID through the admin API
+ * (ADR 0061), or reading the customer's collected data (ADR 0062).
+ */
+export const CUSTOMER_AUDIT_ACTIONS = [
+  'customer.external_id_changed',
+  'customer.data_read',
+] as const;
 
 export type CustomerAuditAction = (typeof CUSTOMER_AUDIT_ACTIONS)[number];
 
@@ -393,6 +399,8 @@ export const AUDIT_ACTION_ENTRY_TYPES: Record<AuditAction, AuditEntryType> = {
 
   // Customers: an external ID change went through.
   'customer.external_id_changed': 'success',
+  // An operator read the customer's collected data: a read that went through.
+  'customer.data_read': 'success',
 
   // Workflow drafts: each write went through.
   'workflow_draft.created': 'success',
@@ -821,12 +829,25 @@ export type CustomerExternalIdChangedAuditMetadata = {
 };
 
 export type CustomerAuditInput = {
-  action: CustomerAuditAction;
+  action: 'customer.external_id_changed';
   /** The operator who made the change, or the unknown-actor constant. */
   actorId: string;
   /** The customer's id. */
   resourceId: string;
   metadata: CustomerExternalIdChangedAuditMetadata;
+};
+
+/** Which onboardings' data was read - ids only, never a field value. */
+export type CustomerDataReadAuditMetadata = {
+  onboardingIds: string[];
+};
+
+export type CustomerDataReadAuditInput = {
+  /** The operator who read, or the unknown-actor constant. */
+  actorId: string;
+  /** The customer's id. */
+  customerId: string;
+  onboardingIds: string[];
 };
 
 /** The draft's `workflow_versions` row is the resource every draft row is filed against. */

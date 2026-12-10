@@ -1,19 +1,32 @@
-import { Body, Controller, Get, Param, Patch, Query, Req } from '@nestjs/common';
+import { Body, Controller, Get, HttpStatus, Param, Patch, Query, Req } from '@nestjs/common';
 import { ApiOkResponse, ApiOperation, ApiParam, ApiTags } from '@nestjs/swagger';
 import { AdminRoute } from '../auth/admin-route.decorator';
 import { resolveOperatorId, type AdminAuthenticatedRequest } from '../auth/admin-session.guard';
 import { CustomerExternalIdTakenException } from '../onboardings/errors/customer-external-id-taken.exception';
 import { CustomerNotFoundException } from '../onboardings/errors/customer-not-found.exception';
-import { ApiErrorResponses, VALIDATION_ERROR } from '../openapi/api-error-responses.decorator';
+import {
+  ApiErrorResponses,
+  VALIDATION_ERROR,
+  frameworkError,
+} from '../openapi/api-error-responses.decorator';
 import { API_TAGS } from '../openapi/openapi.constants';
 import { toPaginatedMeta } from '../pagination';
 import { CustomersService } from './customers.service';
 import { CustomerIdParamsDto } from './dto/customer-id.params.dto';
 import {
-  CustomerResponseDto,
+  ListCustomerAgreementsResponseDto,
+  toCustomerAgreementResponse,
+} from './dto/customer-agreement.response.dto';
+import { CustomerDataResponseDto } from './dto/customer-data.response.dto';
+import {
+  ListCustomerOnboardingsResponseDto,
+  toCustomerOnboardingResponse,
+} from './dto/customer-onboarding.response.dto';
+import {
   ListCustomersResponseDto,
-  toCustomerResponse,
-} from './dto/customer.response.dto';
+  toCustomerListItemResponse,
+} from './dto/customer-list-item.response.dto';
+import { CustomerResponseDto, toCustomerResponse } from './dto/customer.response.dto';
 import { ListCustomersQueryDto } from './dto/list-customers.query.dto';
 import { UpdateCustomerRequestDto } from './dto/update-customer.request.dto';
 
@@ -33,8 +46,11 @@ export class CustomersController {
     operationId: 'listCustomers',
     summary: 'List customers',
     description:
-      "One page of the organization's customers, newest first. With `externalId`, the page holds " +
-      'the customer holding that external ID, or nothing.',
+      "One page of the organization's customers, newest first. Each item carries " +
+      '`latestOnboarding`, the newest onboarding of the customer whatever its status, or `null`. ' +
+      'With `externalId`, the page holds the customer holding that external ID, or nothing. With ' +
+      '`search`, it holds the customer whose id is exactly that text and the customers whose ' +
+      'external ID contains it, ignoring case.',
   })
   @ApiOkResponse({ type: ListCustomersResponseDto, description: 'One page of customers.' })
   @ApiErrorResponses(VALIDATION_ERROR)
@@ -42,7 +58,9 @@ export class CustomersController {
     const result = await this.customersService.list(query);
 
     return {
-      items: result.items.map(toCustomerResponse),
+      items: result.items.map(({ customer, latestOnboarding }) =>
+        toCustomerListItemResponse(customer, latestOnboarding),
+      ),
       meta: toPaginatedMeta(result),
     };
   }
@@ -61,6 +79,86 @@ export class CustomersController {
   @ApiErrorResponses(VALIDATION_ERROR, CustomerNotFoundException)
   async get(@Param() { id }: CustomerIdParamsDto): Promise<CustomerResponseDto> {
     return toCustomerResponse(await this.customersService.get(id));
+  }
+
+  @Get(':id/onboardings')
+  @AdminRoute({ resource: 'customer', action: 'read' })
+  @ApiOperation({
+    operationId: 'listCustomerOnboardings',
+    summary: "List a customer's onboardings",
+    description:
+      'Every onboarding run for the customer, newest first, with its workflow, version and ' +
+      "status. Not paginated. An unknown id and another organization's id answer the same `404`.",
+  })
+  @ApiParam({ name: 'id', format: 'uuid', description: 'The customer id.' })
+  @ApiOkResponse({
+    type: ListCustomerOnboardingsResponseDto,
+    description: "The customer's onboardings.",
+  })
+  @ApiErrorResponses(VALIDATION_ERROR, CustomerNotFoundException)
+  async listOnboardings(
+    @Param() { id }: CustomerIdParamsDto,
+  ): Promise<ListCustomerOnboardingsResponseDto> {
+    const rows = await this.customersService.listOnboardings(id);
+
+    return { items: rows.map(toCustomerOnboardingResponse) };
+  }
+
+  @Get(':id/agreements')
+  @AdminRoute({ resource: 'customer', action: 'read' })
+  @ApiOperation({
+    operationId: 'listCustomerAgreements',
+    summary: 'List the agreements a customer accepted',
+    description:
+      'One row per agreement version the customer accepted, newest acceptance first, each with ' +
+      'its own acceptance date and the onboarding it was accepted in. Links that are still ' +
+      "pending are not returned. An unknown id and another organization's id answer the same " +
+      '`404`.',
+  })
+  @ApiParam({ name: 'id', format: 'uuid', description: 'The customer id.' })
+  @ApiOkResponse({
+    type: ListCustomerAgreementsResponseDto,
+    description: 'The accepted agreement versions.',
+  })
+  @ApiErrorResponses(VALIDATION_ERROR, CustomerNotFoundException)
+  async listAgreements(
+    @Param() { id }: CustomerIdParamsDto,
+  ): Promise<ListCustomerAgreementsResponseDto> {
+    const rows = await this.customersService.listAgreements(id);
+
+    return { items: rows.map(toCustomerAgreementResponse) };
+  }
+
+  @Get(':id/data')
+  @AdminRoute({ resource: 'customer', action: 'read' })
+  @ApiOperation({
+    operationId: 'getCustomerData',
+    summary: 'Read the data collected about a customer',
+    description:
+      "The data each of the customer's onboardings collected, newest onboarding first: the " +
+      'fields the workflow declares, in step order, and `otherData` for keys it does not. The ' +
+      'values are personal data. Every call is audited as `customer.data_read`, with the ' +
+      'operator, the customer and the onboarding ids but no values, and the audit row is ' +
+      'written before any data is returned: when it cannot be written, the call fails. A ' +
+      "customer without onboardings is audited too. An unknown id and another organization's id " +
+      'answer the same `404`.',
+  })
+  @ApiParam({ name: 'id', format: 'uuid', description: 'The customer id.' })
+  @ApiOkResponse({ type: CustomerDataResponseDto, description: 'The collected data.' })
+  @ApiErrorResponses(
+    VALIDATION_ERROR,
+    CustomerNotFoundException,
+    frameworkError(
+      HttpStatus.INTERNAL_SERVER_ERROR,
+      'The stored data could not be decrypted, or the workflow definition failed to resolve. ' +
+        'Framework envelope, no `code`.',
+    ),
+  )
+  async readData(
+    @Param() { id }: CustomerIdParamsDto,
+    @Req() request: AdminAuthenticatedRequest,
+  ): Promise<CustomerDataResponseDto> {
+    return this.customersService.readData(id, resolveOperatorId(request.adminSession));
   }
 
   @Patch(':id')

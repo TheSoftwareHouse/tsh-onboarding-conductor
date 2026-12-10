@@ -1,6 +1,10 @@
+import { isUUID } from 'class-validator';
 import { EntityManager, In, IsNull, Not } from 'typeorm';
-import { TERMINAL_WORKFLOW_STATUSES } from '@tsh/ddl-schema';
+import { TERMINAL_WORKFLOW_STATUSES, type WorkflowStatus } from '@tsh/ddl-schema';
+import { escapeLikeValue } from '../database/escape-like-value';
 import { isUniqueViolation } from '../database/unique-violation';
+import { type AgreementLinkStatus, type AgreementType } from '../agreements/agreement.types';
+import { OnboardingAgreementEntity } from '../onboardings/entity/onboarding-agreement.entity';
 import { OnboardingEntity } from '../onboardings/entity/onboarding.entity';
 import { paginateQueryBuilder, resolvePaginationWindow, type PaginatedResult } from '../pagination';
 import { generateUuidV7 } from '../utils/uuid.util';
@@ -18,9 +22,35 @@ export type CreateCustomerInput = {
 
 export type ListCustomersFilters = {
   externalId?: string;
+  search?: string;
   page?: number;
   limit?: number;
 };
+
+export type LatestOnboarding = {
+  id: string;
+  status: WorkflowStatus;
+  createdAt: Date;
+};
+
+export type CustomerOnboardingRow = {
+  id: string;
+  workflowKey: string;
+  workflowVersion: number;
+  status: WorkflowStatus;
+  createdAt: Date;
+  completedAt: Date | null;
+};
+
+export type CustomerAcceptedAgreementRow = {
+  key: string;
+  type: AgreementType;
+  version: number;
+  acceptedAt: Date;
+  onboardingId: string;
+};
+
+const ACCEPTED_LINK_STATUS: AgreementLinkStatus = 'accepted';
 
 export class CustomersRepository {
   /**
@@ -174,6 +204,114 @@ export class CustomersRepository {
       });
     }
 
+    if (filters.search !== undefined) {
+      const matchesId = isUUID(filters.search);
+
+      queryBuilder.andWhere(
+        `(customer.externalId ILIKE :pattern ESCAPE '\\'${matchesId ? ' OR customer.id = :search' : ''})`,
+        {
+          pattern: `%${escapeLikeValue(filters.search)}%`,
+          ...(matchesId && { search: filters.search }),
+        },
+      );
+    }
+
     return paginateQueryBuilder(queryBuilder, resolvePaginationWindow(filters));
+  }
+
+  /** The newest onboarding of each given customer, whatever its status. */
+  async findLatestOnboardings(
+    manager: EntityManager,
+    organizationId: string,
+    customerIds: string[],
+  ): Promise<Map<string, LatestOnboarding>> {
+    if (customerIds.length === 0) {
+      return new Map();
+    }
+
+    const rows = await manager
+      .getRepository(OnboardingEntity)
+      .createQueryBuilder('onboarding')
+      .select('onboarding.customerId', 'customerId')
+      .addSelect('onboarding.id', 'id')
+      .addSelect('onboarding.status', 'status')
+      .addSelect('onboarding.createdAt', 'createdAt')
+      .distinctOn(['onboarding.customerId'])
+      .where('onboarding.organizationId = :organizationId', { organizationId })
+      .andWhere('onboarding.customerId IN (:...customerIds)', { customerIds })
+      .orderBy('onboarding.customerId')
+      .addOrderBy('onboarding.createdAt', 'DESC')
+      .addOrderBy('onboarding.id', 'DESC')
+      .getRawMany<{ customerId: string } & LatestOnboarding>();
+
+    return new Map(
+      rows.map(({ customerId, ...latest }) => [customerId, latest] as [string, LatestOnboarding]),
+    );
+  }
+
+  /** Every onboarding of the customer, newest first. */
+  async findOnboardings(
+    manager: EntityManager,
+    organizationId: string,
+    customerId: string,
+  ): Promise<CustomerOnboardingRow[]> {
+    return manager
+      .getRepository(OnboardingEntity)
+      .createQueryBuilder('onboarding')
+      .innerJoin('onboarding.workflowVersion', 'version')
+      .innerJoin('version.workflow', 'workflow')
+      .select('onboarding.id', 'id')
+      .addSelect('workflow.key', 'workflowKey')
+      .addSelect('version.version', 'workflowVersion')
+      .addSelect('onboarding.status', 'status')
+      .addSelect('onboarding.createdAt', 'createdAt')
+      .addSelect('onboarding.completedAt', 'completedAt')
+      .where('onboarding.organizationId = :organizationId', { organizationId })
+      .andWhere('onboarding.customerId = :customerId', { customerId })
+      .orderBy('onboarding.createdAt', 'DESC')
+      .addOrderBy('onboarding.id', 'DESC')
+      .getRawMany<CustomerOnboardingRow>();
+  }
+
+  /**
+   * One row per accepted link of the customer's onboardings, each with the version it was accepted
+   * at and its own `accepted_at`, newest first.
+   */
+  async findAcceptedAgreements(
+    manager: EntityManager,
+    organizationId: string,
+    customerId: string,
+  ): Promise<CustomerAcceptedAgreementRow[]> {
+    return manager
+      .getRepository(OnboardingAgreementEntity)
+      .createQueryBuilder('link')
+      .innerJoin('link.onboarding', 'onboarding')
+      .innerJoin('link.agreementVersion', 'version')
+      .innerJoin('version.agreement', 'agreement')
+      .select('agreement.key', 'key')
+      .addSelect('agreement.type', 'type')
+      .addSelect('version.version', 'version')
+      .addSelect('link.acceptedAt', 'acceptedAt')
+      .addSelect('link.onboardingId', 'onboardingId')
+      .where('onboarding.organizationId = :organizationId', { organizationId })
+      .andWhere('onboarding.customerId = :customerId', { customerId })
+      .andWhere('link.status = :status', { status: ACCEPTED_LINK_STATUS })
+      .orderBy('link.acceptedAt', 'DESC')
+      .addOrderBy('link.onboardingId', 'DESC')
+      .addOrderBy('version.version', 'DESC')
+      .getRawMany<CustomerAcceptedAgreementRow>();
+  }
+
+  /** The customer's onboardings with `context` hydrated (and decrypted) and the workflow loaded. */
+  async findOnboardingsWithContext(
+    manager: EntityManager,
+    organizationId: string,
+    customerId: string,
+  ): Promise<OnboardingEntity[]> {
+    return manager.getRepository(OnboardingEntity).find({
+      where: { organizationId, customerId },
+      relations: { workflowVersion: { workflow: true } },
+      order: { createdAt: 'DESC', id: 'DESC' },
+    });
   }
 }

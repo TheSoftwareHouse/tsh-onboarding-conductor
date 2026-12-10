@@ -10,6 +10,10 @@ const PATH = '/v1/onboardings';
 const WORKFLOWS_PATH = '/v1/admin/workflows';
 const WORKFLOW_VERSIONS_PATTERN = /^\/v1\/admin\/workflows\/([^/]+)\/versions$/;
 const WORKFLOW_LIST_KEYS = new Set(['page', 'limit', 'search', 'scope', 'hasDraft']);
+const CUSTOMERS_PATH = '/v1/admin/customers';
+const CUSTOMER_DETAIL_PATTERN =
+  /^\/v1\/admin\/customers\/([^/]+)(?:\/(onboardings|agreements|data))?$/;
+const CUSTOMER_LIST_KEYS = new Set(['page', 'limit', 'search']);
 const AUTH_PREFIX = '/v1/auth/';
 const ADMIN_SESSION_PATH = '/v1/admin/session';
 const PANEL_ORIGIN = process.env.PANEL_ORIGIN || process.env.BASE_URL || 'http://localhost:5174';
@@ -62,6 +66,13 @@ const ACCOUNTS = {
   'operator@example.com': { id: 'user-operator', twoFactorEnabled: true, hasPermission: true },
   'enrolling@example.com': { id: 'user-enrolling', twoFactorEnabled: false, hasPermission: true },
   'viewer@example.com': { id: 'user-viewer', twoFactorEnabled: true, hasPermission: false },
+  // May do everything but read customers, so the panel hides the Customers section from them.
+  'nocustomers@example.com': {
+    id: 'user-nocustomers',
+    twoFactorEnabled: true,
+    hasPermission: true,
+    withoutPermissions: ['customer:read'],
+  },
   // Belongs to two organizations, so the panel offers its organization switcher.
   'switcher@example.com': {
     id: 'user-switcher',
@@ -577,6 +588,8 @@ function isKnownPath(pathname) {
   return (
     pathname === PATH ||
     pathname === WORKFLOWS_PATH ||
+    pathname === CUSTOMERS_PATH ||
+    CUSTOMER_DETAIL_PATTERN.test(pathname) ||
     pathname === ADMIN_SESSION_PATH ||
     WORKFLOW_VERSIONS_PATTERN.test(pathname)
   );
@@ -619,6 +632,144 @@ function respondToWorkflowsList(requestUrl, response) {
   sendJson(response, 200, paginate(matching, params));
 }
 
+const CUSTOMER_UUID_PATTERN =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+const SHARED_EXTERNAL_ID_FRAGMENT = 'acme';
+
+/** Newest first, as the engine orders the list: the latest onboarding states are approved, awaiting the user, and none. */
+const CUSTOMERS = [
+  {
+    id: '018f1e2a-c001-7000-8000-000000000001',
+    externalId: 'acme-alpha-001',
+    createdAt: '2026-03-04T10:00:00.000Z',
+    latestOnboarding: {
+      id: '018f1e2a-d001-7000-8000-000000000001',
+      status: 'approved',
+      createdAt: '2026-03-04T10:05:00.000Z',
+    },
+  },
+  {
+    id: '018f1e2a-c002-7000-8000-000000000002',
+    externalId: 'acme-beta-002',
+    createdAt: '2026-03-03T10:00:00.000Z',
+    latestOnboarding: {
+      id: '018f1e2a-d002-7000-8000-000000000002',
+      status: 'awaiting_user',
+      createdAt: '2026-03-03T10:05:00.000Z',
+    },
+  },
+  {
+    id: '018f1e2a-c003-7000-8000-000000000003',
+    externalId: null,
+    createdAt: '2026-03-02T10:00:00.000Z',
+    latestOnboarding: null,
+  },
+  {
+    id: '018f1e2a-c004-7000-8000-000000000004',
+    externalId: `legacy-${SHARED_EXTERNAL_ID_FRAGMENT.toUpperCase()}-004`,
+    createdAt: '2026-03-01T10:00:00.000Z',
+    latestOnboarding: null,
+  },
+];
+
+/** The engine's search rule: the exact customer id when the term is a UUID, or a case-insensitive part of the external id. */
+function respondToCustomersList(requestUrl, response) {
+  const params = requestUrl.searchParams;
+
+  for (const key of params.keys()) {
+    if (!CUSTOMER_LIST_KEYS.has(key)) {
+      throw new Error(`Fixture received an unsupported query string: ${requestUrl.search}`);
+    }
+  }
+
+  const search = params.get('search');
+  const needle = (search ?? '').toLowerCase();
+  const matching = CUSTOMERS.filter(
+    (customer) =>
+      search === null ||
+      (CUSTOMER_UUID_PATTERN.test(search) && customer.id === needle) ||
+      (customer.externalId ?? '').toLowerCase().includes(needle),
+  );
+
+  sendCorsHeaders(response);
+  sendJson(response, 200, paginate(matching, params));
+}
+
+/** What each customer's detail routes report; a customer absent here has no onboardings, agreements or data. */
+const CUSTOMER_DETAILS = {
+  '018f1e2a-c001-7000-8000-000000000001': {
+    onboardings: [
+      {
+        id: '018f1e2a-d001-7000-8000-000000000001',
+        workflowKey: 'kyc-standard',
+        workflowVersion: 2,
+        status: 'approved',
+        createdAt: '2026-03-04T10:05:00.000Z',
+        completedAt: '2026-03-04T10:30:00.000Z',
+      },
+      {
+        id: '018f1e2a-d003-7000-8000-000000000003',
+        workflowKey: 'kyc-basic',
+        workflowVersion: 1,
+        status: 'rejected',
+        createdAt: '2026-03-04T09:00:00.000Z',
+        completedAt: null,
+      },
+    ],
+    agreements: [
+      {
+        key: 'terms-of-service',
+        type: 'terms',
+        version: 3,
+        acceptedAt: '2026-03-04T10:10:00.000Z',
+        onboardingId: '018f1e2a-d001-7000-8000-000000000001',
+      },
+    ],
+    data: [
+      {
+        onboardingId: '018f1e2a-d001-7000-8000-000000000001',
+        workflowKey: 'kyc-standard',
+        workflowVersion: 2,
+        createdAt: '2026-03-04T10:05:00.000Z',
+        fields: [
+          { key: 'first_name', label: 'First name', value: 'Ada' },
+          { key: 'consent', label: 'Consent', value: true },
+        ],
+        otherData: { legacy_flag: 'kept' },
+      },
+    ],
+  },
+};
+
+function respondToCustomerDetail(customerId, section, response) {
+  const customer = CUSTOMERS.find((candidate) => candidate.id === customerId);
+
+  sendCorsHeaders(response);
+
+  if (customer === undefined) {
+    sendJson(response, 404, {
+      statusCode: 404,
+      code: 'CUSTOMER_NOT_FOUND',
+      message: 'Customer not found.',
+    });
+    return;
+  }
+
+  const details = CUSTOMER_DETAILS[customer.id] ?? { onboardings: [], agreements: [], data: [] };
+
+  if (section === undefined) {
+    sendJson(response, 200, {
+      id: customer.id,
+      externalId: customer.externalId,
+      createdAt: customer.createdAt,
+    });
+  } else if (section === 'data') {
+    sendJson(response, 200, { customerId: customer.id, onboardings: details.data });
+  } else {
+    sendJson(response, 200, { items: details[section] });
+  }
+}
+
 function respondToWorkflowVersions(workflowId, response) {
   sendCorsHeaders(response);
   sendJson(response, 200, { items: versionsFor(workflowId) });
@@ -627,6 +778,7 @@ function respondToWorkflowVersions(workflowId, response) {
 /** Every permission the engine grants an admin; the refusals the specs cover come from the guarded routes. */
 const ADMIN_PERMISSIONS = [
   'onboarding:read',
+  'customer:read',
   'onboarding:review',
   'onboarding:export',
   'workflow:read',
@@ -667,13 +819,27 @@ function respondToAdminSession(request, response) {
     platformRole: null,
     organizationId: session.activeOrganizationId,
     organizationRole: 'admin',
-    permissions: ADMIN_PERMISSIONS,
+    permissions: ADMIN_PERMISSIONS.filter(
+      (permission) => !(ACCOUNTS[session.email].withoutPermissions ?? []).includes(permission),
+    ),
   });
 }
 
 async function respondToGet(request, response) {
   const requestUrl = new URL(request.url || '/', `http://${HOST}`);
   const versionsMatch = WORKFLOW_VERSIONS_PATTERN.exec(requestUrl.pathname);
+
+  if (requestUrl.pathname === CUSTOMERS_PATH) {
+    respondToCustomersList(requestUrl, response);
+    return;
+  }
+
+  const customerMatch = CUSTOMER_DETAIL_PATTERN.exec(requestUrl.pathname);
+
+  if (customerMatch !== null) {
+    respondToCustomerDetail(decodeURIComponent(customerMatch[1]), customerMatch[2], response);
+    return;
+  }
 
   if (versionsMatch !== null) {
     respondToWorkflowVersions(decodeURIComponent(versionsMatch[1]), response);

@@ -11,12 +11,24 @@ One product version covers the whole monorepo. Every pull request adds its line 
 
 ### Added
 
+- Admin panel — A customer opens from the **Customers** list to a details page (`/customers/:customerId`) with its external ID, creation date, every onboarding run (workflow, version, outcome; each links to the onboarding), every agreement version it accepted with its date, the document expiry ("Not known" until it is stored) and the data collected about it. Opening the collected data is written to the audit log.
+- Admin API — `GET /v1/admin/customers/:id/onboardings`, `…/agreements` and `…/data` (`customer:read`) return a customer's onboardings, one row per accepted agreement version with its own `acceptedAt`, and the collected data per onboarding. Each `…/data` call writes one `customer.data_read` audit row before answering, naming the operator, the customer and the onboarding ids and no field value, and fails without returning data when that row cannot be written. Another organization's customer is `404 CUSTOMER_NOT_FOUND`.
+- Admin panel — A **Customers** page under Monitor, for operators with `customer:read`, lists the organization's customers 20 to a page, newest first: customer ID, external ID, creation date and the status of the latest onboarding. One search box finds a customer by its ID or part of its external ID, and the search stays in the URL.
+- Admin API — `GET /v1/admin/customers` accepts `search`, which matches the customer ID exactly (when it is a UUID) or the external ID partially, case-insensitively, and each item reports `latestOnboarding` (`{ id, status, createdAt }`, or `null` for a customer without an onboarding).
 - Documentation — A guide, "Announcing a new customer", shows how an `http-call` step placed after
   `create-customer` sends the consumer's endpoint the customer ID, the onboarding ID and the
   external ID (`null` when none was set). An e2e spec checks the sent body against the stored
   customer.
 - Admin API — `GET /v1/admin/customers` (filter `externalId`, paginated as `{ items, meta }`), `GET /v1/admin/customers/:id` and `PATCH /v1/admin/customers/:id` read a customer and set, change or clear its external ID. A change rewrites the copy on the customer's unfinished onboardings, writes `customer.external_id_changed` to the audit log, and answers `409 CUSTOMER_EXTERNAL_ID_TAKEN` when a customer, or an unfinished onboarding without a customer, already holds the value, the rule starting an onboarding applies. Another organization's customer is `404 CUSTOMER_NOT_FOUND`.
 - Admin API — A `customer` permission (`read`, `write`) gates those routes; `admin` and `manager` hold both, and `GET /v1/admin/session` lists them.
+- Admin API and panel — `GET /v1/admin/agreements/:key/workflows` lists the workflows whose non-retired
+  revisions, drafts included, declare an agreement key. The admin panel gains an Agreements page under
+  Build (`agreement:read`): a list of families with Search and Type filters, and a details page per
+  family with Versions and Workflows tabs
+  ([ADR 0060](docs/decisions/0060-agreement-family-routes.md)). `/:key/workflows` also requires
+  `workflow:read`, and the Workflows tab is hidden without it.
+- Admin API — `@AdminRoute` accepts several permissions and grants a route only when the operator's
+  role holds all of them; an `auth.permission_missing` row lists them comma-separated.
 - Organization ownership — Agreements, workflows and onboardings belong to an organization
   (`organization_id`, a foreign key to better-auth's `auth."organization"` with `ON DELETE RESTRICT`).
   Migration `0004` creates a `Default organisation` when none exists, or adopts the oldest, and
@@ -77,6 +89,10 @@ One product version covers the whole monorepo. Every pull request adds its line 
 
 ### Changed
 
+- **Breaking:** Admin API — `GET /v1/admin/agreements` now lists agreement families (`key`, `type`,
+  `currentVersion`, `versionCount`, `usedByCount`, `lastPublishedAt`; filters `search` and `type`) instead of
+  every published version. Read versions from `GET /v1/admin/agreements/:key/versions`, which answers
+  `404 AGREEMENT_FAMILY_NOT_FOUND` for a key nobody has published; the `key` filter is gone.
 - Contributor tooling — The shared Claude Code settings enable the `tsh-product-management` plugin.
   The Husky pre-commit hook drops the two lines Husky 9 deprecates.
 - **Breaking:** Admin API — Publishing a workflow draft that declares an agreement `key` with no
@@ -146,6 +162,7 @@ One product version covers the whole monorepo. Every pull request adds its line 
 
 ### Fixed
 
+- Workflow validation — A field two steps both store (for example a consent collected in two `consents` steps) is reported at the authored step that stores it the second time (`path: "steps[i]"`) instead of with no location. The admin panel shows each validation reason in words — "A field another step already stores at step …" — and points an `agreements[i].acceptedWhen` failure at the step that agreement names, while any other agreement failure keeps its raw path; `pnpm workflow:validate` prints the location after the reason. A `consents` step or section added from the panel starts with a consent key no other consent in the workflow uses and whose field no step already stores (`terms`, then `terms2`, …), so adding a second one no longer fails as a duplicate field (Story 7.1).
 - **Security:** Admin authentication — An email sign-up must send the id of the invitation mailed
   to its address (`invitationId`); knowing an invitee's address is no longer enough to register it
   first and accept the invitation as them. The panel's invitation page sends it, and the account

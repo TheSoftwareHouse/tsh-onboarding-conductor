@@ -41,6 +41,7 @@ import {
   DRAFT_WORKFLOW_STATUS,
   PUBLISHED_WORKFLOW_STATUS,
   RETIRED_WORKFLOW_STATUS,
+  type WorkflowStatus,
 } from './workflow-status';
 import { WorkflowsRepository } from './workflows.repository';
 
@@ -52,6 +53,18 @@ type SourceKeyDeclaration = { readonly workflowId: string; readonly sourceKey: s
  * store so it can find its way back to this exact revision with `getByVersionId`.
  */
 export type ResolvedWorkflow = { readonly workflow: Workflow; readonly versionId: string };
+
+type AgreementReferenceStatus = 'draft' | 'published';
+
+export interface AgreementReference {
+  workflowId: string;
+  name: string | null;
+  revisions: { version: number; status: AgreementReferenceStatus; step: string | null }[];
+}
+
+function isReferenceStatus(status: WorkflowStatus): status is AgreementReferenceStatus {
+  return status === DRAFT_WORKFLOW_STATUS || status === PUBLISHED_WORKFLOW_STATUS;
+}
 
 @Injectable()
 export class WorkflowRegistryService implements OnModuleInit {
@@ -149,6 +162,49 @@ export class WorkflowRegistryService implements OnModuleInit {
     }
 
     return declaredKeys;
+  }
+
+  /** Every draft and published revision in the active scopes declaring an agreement key, read raw so drafts count, grouped by key then workflow in workflow key order. */
+  async listAgreementReferences(): Promise<ReadonlyMap<string, readonly AgreementReference[]>> {
+    const storedWorkflows = await this.workflowsRepository.findDraftAndPublished(
+      this.dataSource.manager,
+      this.getActiveScopes(),
+    );
+    const references = new Map<string, Map<string, AgreementReference>>();
+
+    for (const { workflow, version, status, definition } of storedWorkflows) {
+      if (!isReferenceStatus(status)) {
+        continue;
+      }
+
+      const declared = Array.isArray(definition.agreements) ? definition.agreements : [];
+
+      for (const entry of declared) {
+        if (typeof entry?.key !== 'string') {
+          continue;
+        }
+
+        const family = references.get(entry.key) ?? new Map<string, AgreementReference>();
+        const reference = family.get(workflow.key) ?? {
+          workflowId: workflow.key,
+          name: workflow.name,
+          revisions: [],
+        };
+
+        family.set(workflow.key, reference);
+        references.set(entry.key, family);
+
+        if (!reference.revisions.some((revision) => revision.version === version)) {
+          reference.revisions.push({
+            version,
+            status,
+            step: typeof entry.step === 'string' ? entry.step : null,
+          });
+        }
+      }
+    }
+
+    return new Map([...references].map(([key, family]) => [key, [...family.values()]]));
   }
 
   /**

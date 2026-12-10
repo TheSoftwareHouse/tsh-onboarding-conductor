@@ -13,6 +13,8 @@
 
 const ONBOARDINGS_ROOT = '/onboardings';
 const WORKFLOWS_ROOT = '/workflows';
+const CUSTOMERS_ROOT = '/customers';
+const AGREEMENTS_ROOT = '/agreements';
 const PLATFORM_ROOT = '/platform';
 
 export const ADMIN_ROUTES = {
@@ -30,6 +32,21 @@ export const ADMIN_ROUTES = {
     detailsPattern: `${WORKFLOWS_ROOT}/:workflowId`,
     /** The placeholder details page a list row's id and arrow cells link to. */
     details: (workflowId: string): string => `${WORKFLOWS_ROOT}/${encodeURIComponent(workflowId)}`,
+  },
+  customers: {
+    root: CUSTOMERS_ROOT,
+    /** Pattern the router matches on. Not a path — `:customerId` is a placeholder. */
+    detailsPattern: `${CUSTOMERS_ROOT}/:customerId`,
+    /** One customer's details page, which a list row links to. */
+    details: (customerId: string): string => `${CUSTOMERS_ROOT}/${encodeURIComponent(customerId)}`,
+  },
+  agreements: {
+    root: AGREEMENTS_ROOT,
+    /** Pattern the router matches on. Not a path — `:agreementKey` is a placeholder. */
+    detailsPattern: `${AGREEMENTS_ROOT}/:agreementKey`,
+    /** One agreement family's details page, which is what a list row links to. */
+    details: (agreementKey: string): string =>
+      `${AGREEMENTS_ROOT}/${encodeURIComponent(agreementKey)}`,
   },
   audit: {
     root: '/audit',

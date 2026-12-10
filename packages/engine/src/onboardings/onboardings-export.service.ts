@@ -2,8 +2,7 @@ import { Injectable } from '@nestjs/common';
 import { DataSource } from 'typeorm';
 import type { NormalizedWorkflowDefinition } from '@tsh/ddl-schema';
 import { AuditService } from '../audit/audit.service';
-import { WorkflowNotFoundException } from '../workflows/errors/workflow-not-found.exception';
-import { WorkflowRevisionNotFoundError } from '../workflows/errors/workflow-revision-not-found.error';
+import { isWorkflowDefinitionUnavailable } from '../workflows/errors/is-workflow-definition-unavailable';
 import { WorkflowRegistryService } from '../workflows/workflow-registry.service';
 import {
   buildOnboardingsCsvColumns,
@@ -53,10 +52,7 @@ export class OnboardingsExportService {
         );
       } catch (error: unknown) {
         // A version outside the active scopes contributes no columns; its context lands in `Other data`.
-        if (
-          !(error instanceof WorkflowNotFoundException) &&
-          !(error instanceof WorkflowRevisionNotFoundError)
-        ) {
+        if (!isWorkflowDefinitionUnavailable(error)) {
           throw error;
         }
       }

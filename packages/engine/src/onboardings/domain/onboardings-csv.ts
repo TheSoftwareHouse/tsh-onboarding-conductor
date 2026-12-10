@@ -1,4 +1,5 @@
 import type { NormalizedWorkflowDefinition } from '@tsh/ddl-schema';
+import { humanizeKey, listPersistedDataFields } from './collected-data-fields';
 
 export const CSV_BOM = '﻿';
 
@@ -58,12 +59,8 @@ export const buildOnboardingsCsvColumns = (
     for (const name of Object.keys(definition.scores)) {
       scoreNames.add(name);
     }
-    for (const step of definition.steps) {
-      for (const [field, declaration] of Object.entries(step.data)) {
-        if (declaration.persist !== false) {
-          dataFields.add(field);
-        }
-      }
+    for (const field of listPersistedDataFields(definition)) {
+      dataFields.add(field);
     }
   }
 
@@ -93,22 +90,6 @@ const encodeCell = (value: unknown): string => {
 
 const toCsvLine = (cells: readonly unknown[]): string =>
   cells.map(encodeCell).join(',') + CSV_LINE_END;
-
-const humanizeKey = (key: string): string => {
-  const words = key
-    .replace(/([a-z\d])([A-Z])/g, '$1 $2')
-    .replace(/([A-Z]+)([A-Z][a-z])/g, '$1 $2')
-    .split(/[\s_-]+/)
-    .filter(Boolean)
-    .map((word) => (/^[A-Z]{2,}$/.test(word) ? word : word.toLowerCase()));
-
-  if (words.length === 0) {
-    return key;
-  }
-
-  const label = words.join(' ');
-  return label.charAt(0).toUpperCase() + label.slice(1);
-};
 
 export const toOnboardingsCsvHeader = (columns: OnboardingsCsvColumns): string =>
   toCsvLine([

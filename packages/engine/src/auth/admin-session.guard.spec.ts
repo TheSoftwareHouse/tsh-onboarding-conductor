@@ -20,7 +20,7 @@ import { AdminPermissionMissingException } from './errors/admin-permission-missi
 import { AdminSessionRequiredException } from './errors/admin-session-required.exception';
 import { AuthUnavailableException } from './errors/auth-unavailable.exception';
 
-const PERMISSION: AdminPermission = { resource: 'workflow', action: 'write' };
+const PERMISSIONS: readonly AdminPermission[] = [{ resource: 'workflow', action: 'write' }];
 const PANEL_ORIGIN = 'https://panel.tsh.io';
 const ENGINE_ORIGIN = 'https://engine.tsh.io';
 const ENDPOINT = { method: 'POST', path: '/v1/admin/workflows' };
@@ -44,7 +44,7 @@ function createSut({
   session = MEMBER as AdminSession | null,
   permitted = true,
   resolveError,
-  permission = PERMISSION as AdminPermission | null,
+  permission = PERMISSIONS as readonly AdminPermission[] | null,
   anyRole = false,
   method = 'POST',
   origin,
@@ -53,7 +53,7 @@ function createSut({
   session?: AdminSession | null;
   permitted?: boolean;
   resolveError?: Error;
-  permission?: AdminPermission | null;
+  permission?: readonly AdminPermission[] | null;
   anyRole?: boolean;
   method?: string;
   origin?: string;
@@ -132,7 +132,7 @@ describe('AdminSessionGuard', () => {
 
     await expect(sut.canActivate(context)).resolves.toBe(true);
 
-    expect(verifier.hasPermission).toHaveBeenCalledWith(request.headers, PERMISSION);
+    expect(verifier.hasPermission).toHaveBeenCalledWith(request.headers, PERMISSIONS);
     expect(recorded(audit)).toEqual({
       outcome: 'granted',
       endpoint: ENDPOINT,
@@ -184,8 +184,45 @@ describe('AdminSessionGuard', () => {
       outcome: 'permission_missing',
       endpoint: ENDPOINT,
       operator: MEMBER_IDENTITY,
-      requiredPermission: PERMISSION,
+      requiredPermission: PERMISSIONS,
     });
+  });
+
+  describe('a route naming several permissions', () => {
+    const BOTH: readonly AdminPermission[] = [
+      { resource: 'agreement', action: 'read' },
+      { resource: 'workflow', action: 'read' },
+    ];
+
+    it('asks the verifier about all of them in one call and grants when it agrees', async () => {
+      const { sut, verifier, request, context } = createSut({ permission: BOTH });
+
+      await expect(sut.canActivate(context)).resolves.toBe(true);
+
+      expect(verifier.hasPermission).toHaveBeenCalledTimes(1);
+      expect(verifier.hasPermission).toHaveBeenCalledWith(request.headers, BOTH);
+    });
+
+    it('answers 403 and audits every permission when the role lacks any of them', async () => {
+      const { sut, audit, context } = createSut({ permission: BOTH, permitted: false });
+
+      await expect(sut.canActivate(context)).rejects.toBeInstanceOf(
+        AdminPermissionMissingException,
+      );
+
+      expect(recorded(audit)).toMatchObject({
+        outcome: 'permission_missing',
+        requiredPermission: BOTH,
+      });
+    });
+  });
+
+  it('denies a member on a route that declares no permission without asking the verifier', async () => {
+    const { sut, verifier, context } = createSut({ permission: [] });
+
+    await expect(sut.canActivate(context)).rejects.toBeInstanceOf(AdminPermissionMissingException);
+
+    expect(verifier.hasPermission).not.toHaveBeenCalled();
   });
 
   it('denies a non-superadmin with no active organization without asking the verifier', async () => {

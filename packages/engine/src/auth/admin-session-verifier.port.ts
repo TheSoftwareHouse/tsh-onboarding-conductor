@@ -14,8 +14,11 @@ export type AdminSession = {
 export interface AdminSessionVerifierPort {
   /** `null` means no valid session. Throws {@link AdminSessionVerifierUnavailableError} when the store is unreachable. */
   resolve(headers: IncomingHttpHeaders): Promise<AdminSession | null>;
-  /** Whether the session's member role in its active organization holds the permission. */
-  hasPermission(headers: IncomingHttpHeaders, permission: AdminPermission): Promise<boolean>;
+  /** Whether the session's member role in its active organization holds every permission named. */
+  hasPermission(
+    headers: IncomingHttpHeaders,
+    permissions: readonly AdminPermission[],
+  ): Promise<boolean>;
   /** The session's role in its active organization; `null` with no active organization or membership. */
   resolveOrganizationRole(headers: IncomingHttpHeaders): Promise<OrganizationRole | null>;
 }

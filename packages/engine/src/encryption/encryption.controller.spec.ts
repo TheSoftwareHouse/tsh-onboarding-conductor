@@ -68,10 +68,9 @@ describe('EncryptionController', () => {
     const handler = EncryptionController.prototype[method];
 
     expect(Reflect.getMetadata(GUARDS_METADATA, handler)).toEqual([AdminSessionGuard]);
-    expect(Reflect.getMetadata(ADMIN_PERMISSION_METADATA, handler)).toEqual({
-      resource: 'encryption',
-      action,
-    });
+    expect(Reflect.getMetadata(ADMIN_PERMISSION_METADATA, handler)).toEqual([
+      { resource: 'encryption', action },
+    ]);
   });
 
   describe('getState', () => {

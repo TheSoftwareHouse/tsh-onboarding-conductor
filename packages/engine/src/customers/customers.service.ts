@@ -1,13 +1,31 @@
 import { Injectable } from '@nestjs/common';
-import { DataSource } from 'typeorm';
+import { DataSource, type EntityManager } from 'typeorm';
+import type { NormalizedWorkflowDefinition } from '@tsh/ddl-schema';
 import { AuditService } from '../audit/audit.service';
 import { OrganizationsRepository } from '../organizations/organizations.repository';
 import { CustomerExternalIdTakenException } from '../onboardings/errors/customer-external-id-taken.exception';
 import { CustomerNotFoundException } from '../onboardings/errors/customer-not-found.exception';
+import { humanizeKey, listPersistedDataFields } from '../onboardings/domain/collected-data-fields';
+import type { OnboardingEntity } from '../onboardings/entity/onboarding.entity';
 import { type PaginatedResult } from '../pagination';
-import { CustomersRepository, type ListCustomersFilters } from './customers.repository';
+import { isWorkflowDefinitionUnavailable } from '../workflows/errors/is-workflow-definition-unavailable';
+import { WorkflowRegistryService } from '../workflows/workflow-registry.service';
+import {
+  type CustomerAcceptedAgreementRow,
+  type CustomerOnboardingRow,
+  CustomersRepository,
+  type LatestOnboarding,
+  type ListCustomersFilters,
+} from './customers.repository';
 import { CustomerEntity } from './entity/customer.entity';
+import type { CustomerDataResponseDto } from './dto/customer-data.response.dto';
 import { CustomerExternalIdTakenError } from './errors/customer-external-id-taken.error';
+
+/** A customer of a list page, with its newest onboarding when it has one. */
+export type CustomerListItem = {
+  customer: CustomerEntity;
+  latestOnboarding: LatestOnboarding | undefined;
+};
 
 /** Reading customers and changing their external ID, in the default organization. */
 @Injectable()
@@ -17,6 +35,7 @@ export class CustomersService {
     private readonly customersRepository: CustomersRepository,
     private readonly organizationsRepository: OrganizationsRepository,
     private readonly auditService: AuditService,
+    private readonly workflowRegistryService: WorkflowRegistryService,
   ) {}
 
   /** @throws CustomerNotFoundException for an unknown id and for another organization's. */
@@ -32,11 +51,146 @@ export class CustomersService {
     return customer;
   }
 
-  async list(filters: ListCustomersFilters): Promise<PaginatedResult<CustomerEntity>> {
+  /** @throws CustomerNotFoundException for an unknown id and for another organization's. */
+  async listOnboardings(id: string): Promise<CustomerOnboardingRow[]> {
+    const manager = this.dataSource.manager;
+    const organizationId = await this.requireCustomerOrganization(manager, id);
+
+    return this.customersRepository.findOnboardings(manager, organizationId, id);
+  }
+
+  /** @throws CustomerNotFoundException for an unknown id and for another organization's. */
+  async listAgreements(id: string): Promise<CustomerAcceptedAgreementRow[]> {
+    const manager = this.dataSource.manager;
+    const organizationId = await this.requireCustomerOrganization(manager, id);
+
+    return this.customersRepository.findAcceptedAgreements(manager, organizationId, id);
+  }
+
+  /**
+   * The data collected about a customer, per onboarding. The read is audited first, in the same
+   * transaction and before anything is projected: when the audit row cannot be written, no data is
+   * returned. The audit metadata holds the onboarding ids, never a value.
+   *
+   * @throws CustomerNotFoundException for an unknown id and for another organization's.
+   */
+  async readData(id: string, actorId: string): Promise<CustomerDataResponseDto> {
+    return this.dataSource.transaction(async (manager) => {
+      const organizationId = await this.requireCustomerOrganization(manager, id);
+      const onboardings = await this.customersRepository.findOnboardingsWithContext(
+        manager,
+        organizationId,
+        id,
+      );
+
+      await this.auditService.logCustomerDataRead(manager, {
+        actorId,
+        customerId: id,
+        onboardingIds: onboardings.map((onboarding) => onboarding.id),
+      });
+
+      const definitions = new Map<string, NormalizedWorkflowDefinition | null>();
+      const projected: CustomerDataResponseDto['onboardings'] = [];
+
+      for (const onboarding of onboardings) {
+        projected.push(
+          this.projectOnboardingData(
+            onboarding,
+            await this.resolveDefinition(onboarding, definitions),
+          ),
+        );
+      }
+
+      return { customerId: id, onboardings: projected };
+    });
+  }
+
+  /** @returns the organization id, once the customer is known to belong to it. */
+  private async requireCustomerOrganization(
+    manager: EntityManager,
+    customerId: string,
+  ): Promise<string> {
+    const organizationId = await this.organizationsRepository.getDefaultId(manager);
+    const customer = await this.customersRepository.findById(manager, organizationId, customerId);
+
+    if (customer === null) {
+      throw new CustomerNotFoundException();
+    }
+
+    return organizationId;
+  }
+
+  /** `null` when the definition is outside the active scopes, as the CSV export treats it. */
+  private async resolveDefinition(
+    onboarding: OnboardingEntity,
+    cache: Map<string, NormalizedWorkflowDefinition | null>,
+  ): Promise<NormalizedWorkflowDefinition | null> {
+    const workflowKey = onboarding.getWorkflowKey();
+    const version = onboarding.getWorkflowVersionNumber();
+    const cacheKey = `${workflowKey}@${version}`;
+
+    if (cache.has(cacheKey)) {
+      return cache.get(cacheKey) ?? null;
+    }
+
+    try {
+      const definition = await this.workflowRegistryService.getDefinitionForAdmin(
+        workflowKey,
+        version,
+      );
+
+      cache.set(cacheKey, definition);
+
+      return definition;
+    } catch (error: unknown) {
+      if (!isWorkflowDefinitionUnavailable(error)) {
+        throw error;
+      }
+
+      cache.set(cacheKey, null);
+
+      return null;
+    }
+  }
+
+  private projectOnboardingData(
+    onboarding: OnboardingEntity,
+    definition: NormalizedWorkflowDefinition | null,
+  ): CustomerDataResponseDto['onboardings'][number] {
+    const context = onboarding.context;
+    const declared = definition === null ? [] : listPersistedDataFields(definition);
+    const declaredKeys = new Set(declared);
+    const other = Object.entries(context).filter(([key]) => !declaredKeys.has(key));
+
+    return {
+      onboardingId: onboarding.id,
+      workflowKey: onboarding.getWorkflowKey(),
+      workflowVersion: onboarding.getWorkflowVersionNumber(),
+      createdAt: onboarding.createdAt.toISOString(),
+      fields: declared
+        .filter((key) => key in context)
+        .map((key) => ({ key, label: humanizeKey(key), value: context[key] })),
+      otherData: other.length === 0 ? null : Object.fromEntries(other),
+    };
+  }
+
+  async list(filters: ListCustomersFilters): Promise<PaginatedResult<CustomerListItem>> {
     const manager = this.dataSource.manager;
     const organizationId = await this.organizationsRepository.getDefaultId(manager);
+    const page = await this.customersRepository.list(manager, organizationId, filters);
+    const latestOnboardings = await this.customersRepository.findLatestOnboardings(
+      manager,
+      organizationId,
+      page.items.map((customer) => customer.id),
+    );
 
-    return this.customersRepository.list(manager, organizationId, filters);
+    return {
+      ...page,
+      items: page.items.map((customer) => ({
+        customer,
+        latestOnboarding: latestOnboardings.get(customer.id),
+      })),
+    };
   }
 
   /**
