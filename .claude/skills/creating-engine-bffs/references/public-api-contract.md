@@ -44,7 +44,7 @@ POST /v1/onboardings   { "workflowId": "base" }
 → 201 { "onboardingId": "01a0…", "status": "awaiting_user", "currentStep": "collect_email", "expiresAt": null }
 ```
 
-`CreateOnboardingDto` carries `workflowId` plus two optional customer keys:
+`CreateOnboardingDto` carries `workflowId` plus two optional customer keys and two optional business keys:
 
 - `customerExternalId` (1–255 characters) is the consumer's own id for the customer. It is accepted only
   by a workflow that creates a customer (`creates` or `either`), and is stored on the customer that
@@ -53,7 +53,11 @@ POST /v1/onboardings   { "workflowId": "base" }
   `either` or `requires-existing` workflow and refused by any other. The onboarding is linked at
   start and the step, if any, creates nothing. `customerExternalId` beside it is refused.
 
-A `requires-existing` workflow must be started with a `customerId`. A `null` for either key counts
+- `businessExternalId` (1–255 characters) is the consumer's own id for the business. It is accepted
+  only by a workflow with a `create-business` step, and is stored on the business that step creates.
+- `businessId` (a UUID) is refused by every workflow: none accepts an existing business yet.
+
+A `requires-existing` workflow must be started with a `customerId`. A `null` for any key counts
 as absent.
 
 The refusals are `400 CUSTOMER_ID_NOT_ACCEPTED` (the workflow does not take a `customerId`),
@@ -61,8 +65,15 @@ The refusals are `400 CUSTOMER_ID_NOT_ACCEPTED` (the workflow does not take a `c
 `400 CUSTOMER_EXTERNAL_ID_NOT_ACCEPTED` (the workflow creates no customer, or `customerId` is also
 sent), `404 CUSTOMER_NOT_FOUND` (no customer of the organization has that id) and
 `409 CUSTOMER_EXTERNAL_ID_TAKEN` (the id belongs to a customer of the organization, or to an
-unfinished onboarding). The same 409 can come from the submit at the `create-customer` step, or from a manual review that approves it. All of
-them end the attempt, like any other 4xx: do not retry the same body, and map them onto the BFF's
+unfinished onboarding). The same 409 can come from the submit at the `create-customer` step, or from a manual review that approves it.
+
+The business keys add `400 BUSINESS_ID_NOT_ACCEPTED` (any `businessId`),
+`400 BUSINESS_EXTERNAL_ID_NOT_ACCEPTED` (the workflow has no `create-business` step) and
+`409 BUSINESS_EXTERNAL_ID_TAKEN` (the id belongs to a business of the organization, or to an
+unfinished onboarding that has not created its business yet). The same 409 can come from the submit at
+the `create-business` step, or from a manual review that approves it.
+
+All of them end the attempt, like any other 4xx: do not retry the same body, and map them onto the BFF's
 own contract rather than relaying the engine's body.
 
 The global `ValidationPipe` whitelists every other key, so **a revision cannot be pinned at
