@@ -3,6 +3,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer, IncomingMessage, Server, ServerResponse } from 'node:http';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { HeadObjectCommand, S3Client } from '@aws-sdk/client-s3';
 import { ValidationPipe } from '@nestjs/common';
 import { NestExpressApplication } from '@nestjs/platform-express';
 import { Test } from '@nestjs/testing';
@@ -14,7 +15,17 @@ import { startE2eServer } from './e2e-server';
 const WORKFLOW_ID = 'send-customer-data-e2e';
 const CONNECTOR_ID = 'http_customer_data';
 const AUTHORIZATION = 'Bearer e2e-send-customer-data-token';
+const DROP_WORKFLOW_ID = 'send-customer-data-drop-e2e';
+const LATER_WORKFLOW_ID = 'send-customer-data-later-e2e';
+const CONTINUE_WORKFLOW_ID = 'send-customer-data-continue-e2e';
+const SETTINGS_URL = '/v1/admin/organization/settings';
 const SHORT_TIMEOUT_MS = 300;
+const WAIT_TIMEOUT_MS = 5000;
+const WAIT_POLL_INTERVAL_MS = 50;
+const PNG_BYTES = Buffer.from(
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGNgYGD4DwABBAEAwS2OUAAAAABJRU5ErkJggg==',
+  'base64',
+);
 const HANG_MS = 1500;
 
 type Behaviour = 'ok' | 'unavailable' | 'hang';
@@ -29,10 +40,15 @@ type CapturedRequest = {
 type DeliveryRow = { step_name: string; connector_id: string; customer_id: string };
 type AuditRow = { action: string; metadata: Record<string, unknown> };
 
-const sendWorkflow = (id: string, steps: Record<string, unknown>[]) => ({
+const sendWorkflow = (
+  id: string,
+  steps: Record<string, unknown>[],
+  root: Record<string, unknown> = {},
+) => ({
   id,
   version: 1,
   initial: steps[0].name,
+  ...root,
   steps,
 });
 
@@ -49,7 +65,69 @@ const sendStep = {
   config: { connector: { fieldMapping: { name: 'fullName' } } },
   edges: { success: 'approved' },
 };
+const sendStepWith = (
+  name: string,
+  success: string,
+  options: { localRecord?: 'full' | 'essentials'; errorHandler?: 'continue_on_error' } = {},
+) => ({
+  name,
+  type: 'send-customer-data',
+  config: {
+    connector: {
+      fieldMapping: { name: 'fullName' },
+      ...(options.errorHandler && { errorHandler: options.errorHandler }),
+    },
+    ...(options.localRecord && { localRecord: options.localRecord }),
+  },
+  edges: { success },
+});
 const approvedStep = { name: 'approved', type: 'terminal', config: { outcome: 'approved' } };
+
+const registerStep = (success: string) => ({ ...createStep, edges: { success } });
+
+const dropWorkflowSteps = (agreementKey: string) =>
+  sendWorkflow(
+    DROP_WORKFLOW_ID,
+    [
+      { ...formStep, edges: { success: 'register' } },
+      registerStep('accept_terms'),
+      {
+        name: 'accept_terms',
+        type: 'consents',
+        config: { consents: [{ key: 'terms', acknowledgement: 'accepted' }] },
+        edges: { success: 'upload_document' },
+      },
+      {
+        name: 'upload_document',
+        type: 'document-capture',
+        config: { document: 'PASSPORT', contentTypes: ['image/png'] },
+        edges: { success: 'send' },
+      },
+      sendStepWith('send', 'approved', { localRecord: 'essentials' }),
+      approvedStep,
+    ],
+    { agreements: [{ key: agreementKey, step: 'accept_terms', acceptedWhen: 'termsAccepted' }] },
+  );
+
+const laterWorkflow = () =>
+  sendWorkflow(LATER_WORKFLOW_ID, [
+    formStep,
+    registerStep('send'),
+    sendStepWith('send', 'send_again', { localRecord: 'essentials' }),
+    sendStepWith('send_again', 'approved'),
+    approvedStep,
+  ]);
+
+const continueWorkflow = () =>
+  sendWorkflow(CONTINUE_WORKFLOW_ID, [
+    formStep,
+    registerStep('send'),
+    sendStepWith('send', 'approved', {
+      localRecord: 'essentials',
+      errorHandler: 'continue_on_error',
+    }),
+    approvedStep,
+  ]);
 
 describe('send-customer-data (e2e)', () => {
   let app: NestExpressApplication | undefined;
@@ -57,12 +135,14 @@ describe('send-customer-data (e2e)', () => {
   let consumerUrl: string;
   let workflowsDir: string;
   let operator: Operator;
+  let orgAdmin: Operator;
 
   let behaviour: Behaviour = 'ok';
   const capturedRequests: CapturedRequest[] = [];
   const createdOnboardingIds = new Set<string>();
   const runTag = randomUUID().slice(0, 8);
   const externalIds: string[] = [];
+  const agreementKey = `e2e-send-terms-${runTag}`;
 
   const readRawRequestBody = async (incoming: IncomingMessage): Promise<string> => {
     const chunks: Buffer[] = [];
@@ -122,14 +202,14 @@ describe('send-customer-data (e2e)', () => {
   const query = <T>(sql: string, parameters: unknown[]): Promise<T[]> =>
     getApp().get(DataSource).query(sql, parameters) as Promise<T[]>;
 
-  const startOnboarding = async (): Promise<string> => {
+  const startOnboarding = async (workflowId = WORKFLOW_ID): Promise<string> => {
     const externalId = `e2e-${runTag}-${externalIds.length}`;
 
     externalIds.push(externalId);
 
     const response = await http()
       .post('/v1/onboardings')
-      .send({ workflowId: WORKFLOW_ID, customerExternalId: externalId })
+      .send({ workflowId, customerExternalId: externalId })
       .expect(201);
     const onboardingId = response.body.onboardingId as string;
 
@@ -153,8 +233,8 @@ describe('send-customer-data (e2e)', () => {
   };
 
   /** Starts an onboarding and brings it to the sending step, customer created. */
-  const startAtSendStep = async (): Promise<string> => {
-    const onboardingId = await startOnboarding();
+  const startAtSendStep = async (workflowId = WORKFLOW_ID): Promise<string> => {
+    const onboardingId = await startOnboarding(workflowId);
 
     await submitOk(onboardingId, { fullName: 'Ada Lovelace' });
     await submitOk(onboardingId, {});
@@ -198,14 +278,115 @@ describe('send-customer-data (e2e)', () => {
     }
   };
 
+  const waitUntil = async (condition: () => Promise<boolean>, what: string): Promise<void> => {
+    const deadline = Date.now() + WAIT_TIMEOUT_MS;
+
+    while (!(await condition())) {
+      if (Date.now() > deadline) {
+        throw new Error(`Timed out waiting for ${what}`);
+      }
+
+      await new Promise((resolve) => setTimeout(resolve, WAIT_POLL_INTERVAL_MS));
+    }
+  };
+
+  const readRecord = async (onboardingId: string) => {
+    const [row] = await query<{ context: Record<string, unknown>; dropped_at: Date | null }>(
+      'SELECT context, local_record_dropped_at AS dropped_at FROM onboardings WHERE id = $1',
+      [onboardingId],
+    );
+
+    return row;
+  };
+
+  const readDocuments = (onboardingId: string) =>
+    query<{ id: string; erased_at: Date | null }>(
+      'SELECT id, erased_at FROM onboarding_documents WHERE onboarding_id = $1',
+      [onboardingId],
+    );
+
+  const storageObjectExists = async (objectKey: string): Promise<boolean> => {
+    const client = new S3Client({
+      region: 'us-east-1',
+      endpoint: process.env.STORAGE_S3_ENDPOINT,
+      forcePathStyle: true,
+      credentials: {
+        accessKeyId: process.env.STORAGE_S3_ACCESS_KEY_ID ?? '',
+        secretAccessKey: process.env.STORAGE_S3_SECRET_ACCESS_KEY ?? '',
+      },
+    });
+
+    try {
+      await client.send(
+        new HeadObjectCommand({ Bucket: process.env.STORAGE_S3_BUCKET, Key: objectKey }),
+      );
+
+      return true;
+    } catch {
+      return false;
+    }
+  };
+
+  const uploadPassport = async (onboardingId: string): Promise<string> => {
+    const reservation = await http()
+      .post(`/v1/onboardings/${onboardingId}/documents`)
+      .send({ field: 'passportDocument', contentType: 'image/png', sizeBytes: PNG_BYTES.length })
+      .expect(201);
+    const { documentId, upload } = reservation.body as {
+      documentId: string;
+      upload: { url: string; fields: Record<string, string> };
+    };
+    const form = new FormData();
+
+    for (const [name, value] of Object.entries(upload.fields)) {
+      form.append(name, value);
+    }
+
+    form.append('file', new Blob([new Uint8Array(PNG_BYTES)], { type: 'image/png' }), 'p.png');
+    expect((await fetch(upload.url, { method: 'POST', body: form })).ok).toBe(true);
+    await http()
+      .post(`/v1/onboardings/${onboardingId}/documents/${documentId}/complete`)
+      .send({})
+      .expect((response) => expect([200, 201]).toContain(response.status));
+
+    return documentId;
+  };
+
+  /** Brings a drop-workflow onboarding to its send step with a document and an accepted agreement. */
+  const startDropAtSendStep = async (): Promise<{ onboardingId: string; documentId: string }> => {
+    const onboardingId = await startOnboarding(DROP_WORKFLOW_ID);
+
+    await submitOk(onboardingId, { fullName: 'Ada Lovelace' });
+    await submitOk(onboardingId, {});
+    await submitOk(onboardingId, { termsAccepted: true });
+
+    const documentId = await uploadPassport(onboardingId);
+
+    await submitOk(onboardingId, { passportDocument: documentId });
+
+    return { onboardingId, documentId };
+  };
+
+  const setOrganizationLocalRecord = (localRecord: 'full' | 'essentials') =>
+    http().patch(SETTINGS_URL).set('Cookie', orgAdmin.cookie).send({ localRecord }).expect(200);
+
   beforeAll(async () => {
     consumerUrl = await startConsumerServer();
 
     workflowsDir = mkdtempSync(path.join(tmpdir(), 'engine-send-customer-data-workflows-'));
-    writeFileSync(
-      path.join(workflowsDir, `${WORKFLOW_ID}.workflow.json`),
-      JSON.stringify(sendWorkflow(WORKFLOW_ID, [formStep, createStep, sendStep, approvedStep])),
-    );
+    const workflows = [
+      sendWorkflow(WORKFLOW_ID, [formStep, createStep, sendStep, approvedStep]),
+      dropWorkflowSteps(agreementKey),
+      laterWorkflow(),
+      continueWorkflow(),
+    ];
+
+    for (const workflow of workflows) {
+      writeFileSync(
+        path.join(workflowsDir, `${workflow.id}.workflow.json`),
+        JSON.stringify(workflow),
+      );
+    }
 
     process.env.ADMIN_AUTH_ENABLED = 'true';
     process.env.ADMIN_PANEL_ORIGIN = 'http://localhost:5173';
@@ -226,12 +407,18 @@ describe('send-customer-data (e2e)', () => {
 
     await getApp().get(DataSource).query('DELETE FROM connectors WHERE id = $1', [CONNECTOR_ID]);
     operator = await createOperator(getApp(), { platformRole: 'superadmin', twoFactor: true });
+    orgAdmin = await createOperator(getApp(), { organizationRole: 'admin', twoFactor: true });
 
     await http()
       .put(`/v1/admin/connectors/${CONNECTOR_ID}`)
       .set('Cookie', operator.cookie)
       .send({ settings: { url: `${consumerUrl}/customers`, authorizationHeader: AUTHORIZATION } })
       .expect(200);
+    await http()
+      .post('/v1/admin/agreements')
+      .set('Cookie', operator.cookie)
+      .send({ key: agreementKey, type: 'terms_and_conditions' })
+      .expect(201);
   }, 60000);
 
   afterAll(async () => {
@@ -250,8 +437,14 @@ describe('send-customer-data (e2e)', () => {
           'DELETE FROM client_webhook_outbox WHERE onboarding_id = ANY($1::uuid[])',
           [ids],
         );
+        await dataSource.query(
+          'DELETE FROM onboarding_documents WHERE onboarding_id = ANY($1::uuid[])',
+          [ids],
+        );
         await dataSource.query('DELETE FROM onboardings WHERE id = ANY($1::uuid[])', [ids]);
       }
+
+      await dataSource.query('DELETE FROM agreements WHERE key = $1', [agreementKey]);
 
       if (externalIds.length > 0) {
         await dataSource.query('DELETE FROM customers WHERE external_id = ANY($1::text[])', [
@@ -260,7 +453,9 @@ describe('send-customer-data (e2e)', () => {
       }
 
       await dataSource.query('DELETE FROM connectors WHERE id = $1', [CONNECTOR_ID]);
-      await dataSource.query('DELETE FROM workflows WHERE key = $1', [WORKFLOW_ID]);
+      await dataSource.query('DELETE FROM workflows WHERE key = ANY($1::text[])', [
+        [WORKFLOW_ID, DROP_WORKFLOW_ID, LATER_WORKFLOW_ID, CONTINUE_WORKFLOW_ID],
+      ]);
       await deleteOperators(app);
     }
 
@@ -387,5 +582,140 @@ describe('send-customer-data (e2e)', () => {
       .expect(400);
 
     expect(response.body).toMatchObject({ code: 'WORKFLOW_INVALID', path: 'steps[1]' });
+  });
+
+  describe('local record', () => {
+    let savedLocalRecord: 'full' | 'essentials';
+
+    beforeAll(async () => {
+      const response = await http().get(SETTINGS_URL).set('Cookie', orgAdmin.cookie).expect(200);
+
+      savedLocalRecord = response.body.localRecord;
+      await setOrganizationLocalRecord('full');
+    });
+
+    afterAll(async () => {
+      await setOrganizationLocalRecord(savedLocalRecord);
+    });
+
+    it('drops the context, the documents and the objects when an essentials send is followed by the finish', async () => {
+      const { onboardingId, documentId } = await startDropAtSendStep();
+      const objectKeys = ['staged', 'final'].map(
+        (name) => `onboardings/${onboardingId}/${documentId}/${name}`,
+      );
+
+      expect(await Promise.all(objectKeys.map(storageObjectExists))).toContain(true);
+
+      await submitOk(onboardingId, {});
+
+      expect((await readOnboarding(onboardingId)).status).toBe('approved');
+
+      const record = await readRecord(onboardingId);
+
+      expect(record.context).toEqual({});
+      expect(record.dropped_at).not.toBeNull();
+
+      await waitUntil(
+        async () => (await readDocuments(onboardingId)).every((row) => row.erased_at !== null),
+        'the documents to be erased',
+      );
+      expect(await readDocuments(onboardingId)).toEqual([
+        { id: documentId, erased_at: expect.any(Date) },
+      ]);
+      await waitUntil(
+        async () => !(await Promise.all(objectKeys.map(storageObjectExists))).includes(true),
+        'the objects to be deleted',
+      );
+
+      const audit = await readAudit(onboardingId, 'customer_data.local_record_dropped');
+
+      expect(audit).toHaveLength(1);
+    });
+
+    it('lets a later step still map a field after an essentials send, and drops nothing before the finish', async () => {
+      const onboardingId = await startAtSendStep(LATER_WORKFLOW_ID);
+
+      await submitOk(onboardingId, {});
+
+      expect((await readOnboarding(onboardingId)).step).toBe('send_again');
+      expect((await readRecord(onboardingId)).dropped_at).toBeNull();
+      expect((await readRecord(onboardingId)).context).toMatchObject({ fullName: 'Ada Lovelace' });
+
+      await submitOk(onboardingId, {});
+
+      expect(capturedRequests).toHaveLength(2);
+      expect(capturedRequests[1].body.data).toEqual({ name: 'Ada Lovelace' });
+      expect((await readOnboarding(onboardingId)).status).toBe('approved');
+      expect((await readRecord(onboardingId)).dropped_at).not.toBeNull();
+    });
+
+    it('applies the organization setting to a step without a choice', async () => {
+      await setOrganizationLocalRecord('essentials');
+
+      const dropped = await startAtSendStep();
+
+      await submitOk(dropped, {});
+      expect((await readRecord(dropped)).context).toEqual({});
+      expect((await readRecord(dropped)).dropped_at).not.toBeNull();
+
+      await setOrganizationLocalRecord('full');
+
+      const kept = await startAtSendStep();
+
+      await submitOk(kept, {});
+      expect((await readRecord(kept)).context).toMatchObject({ fullName: 'Ada Lovelace' });
+      expect((await readRecord(kept)).dropped_at).toBeNull();
+      expect(await readAudit(kept, 'customer_data.local_record_dropped')).toHaveLength(0);
+    });
+
+    it('drops nothing when a continue_on_error send fails and leaves no delivery', async () => {
+      behaviour = 'unavailable';
+
+      const onboardingId = await startAtSendStep(CONTINUE_WORKFLOW_ID);
+
+      await submitOk(onboardingId, {});
+
+      expect((await readOnboarding(onboardingId)).status).toBe('approved');
+      expect(await readDeliveries(onboardingId)).toEqual([]);
+
+      const record = await readRecord(onboardingId);
+
+      expect(record.context).toMatchObject({ fullName: 'Ada Lovelace' });
+      expect(record.dropped_at).toBeNull();
+    });
+
+    it('reports localRecordDroppedAt and no values for a dropped onboarding', async () => {
+      const { onboardingId } = await startDropAtSendStep();
+
+      await submitOk(onboardingId, {});
+
+      const { customer_id: customerId } = await readOnboarding(onboardingId);
+      const response = await http()
+        .get(`/v1/admin/customers/${customerId}/data`)
+        .set('Cookie', operator.cookie)
+        .expect(200);
+      const [entry] = response.body.onboardings;
+
+      expect(entry.onboardingId).toBe(onboardingId);
+      expect(entry.localRecordDroppedAt).toEqual(expect.any(String));
+      expect(entry.otherData).toBeNull();
+      expect(JSON.stringify(response.body)).not.toContain('Ada Lovelace');
+    });
+
+    it('still lists an agreement accepted before the drop', async () => {
+      const { onboardingId } = await startDropAtSendStep();
+
+      await submitOk(onboardingId, {});
+
+      const { customer_id: customerId } = await readOnboarding(onboardingId);
+      const response = await http()
+        .get(`/v1/admin/customers/${customerId}/agreements`)
+        .set('Cookie', operator.cookie)
+        .expect(200);
+
+      expect((await readRecord(onboardingId)).dropped_at).not.toBeNull();
+      expect(response.body.items).toHaveLength(1);
+      expect(response.body.items[0]).toMatchObject({ onboardingId });
+    });
   });
 });
