@@ -138,6 +138,20 @@ describe('WorkflowSettings', () => {
       expect('customer' in (onChange.mock.calls.at(-1)![0] as AuthoredDocument)).toBe(false);
     });
 
+    it('stays live to clear a requires-existing root that conflicts with a create-business step', async () => {
+      const user = userEvent.setup();
+      const { onChange } = renderSettings({
+        ...DOC,
+        customer: { mode: 'requires-existing' },
+        steps: [{ name: 'make-business', type: 'create-business', config: {} }, ...DOC.steps],
+      });
+
+      expect(screen.getByRole('combobox', { name: 'Customer' })).toBeEnabled();
+      await user.click(screen.getByRole('combobox', { name: 'Customer' }));
+      await user.click(await screen.findByRole('option', { name: 'Set by the steps' }));
+      expect('customer' in (onChange.mock.calls.at(-1)![0] as AuthoredDocument)).toBe(false);
+    });
+
     it('is disabled when read-only', () => {
       renderSettings(DOC, true);
 
