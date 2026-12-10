@@ -73,6 +73,10 @@ import {
   type CustomerDataDeliveryFailedAuditInput,
   type CustomerDataDeliveryFailedAuditMetadata,
   type CustomerDataReadAuditInput,
+  type DocumentEraseFailedAuditInput,
+  type DocumentEraseFailedAuditMetadata,
+  type LocalRecordDroppedAuditInput,
+  type LocalRecordDroppedAuditMetadata,
   type CustomerDataReadAuditMetadata,
   type CustomerExternalIdChangedAuditMetadata,
   type WorkflowAuditAction,
@@ -617,6 +621,54 @@ export class AuditService {
   }
 
   /**
+   * Records that an onboarding's local record was dropped, on the caller's manager so the row
+   * stands or falls with the drop it describes.
+   */
+  async logLocalRecordDropped(
+    manager: EntityManager,
+    input: LocalRecordDroppedAuditInput,
+  ): Promise<unknown> {
+    return this.repository.insert(manager, {
+      actorType: 'system',
+      actorId: 'engine',
+      action: 'customer_data.local_record_dropped',
+      entryType: getAuditEntryType('customer_data.local_record_dropped'),
+      resourceType: CONNECTOR_FAILURE_RESOURCE_TYPE,
+      resourceId: input.resourceId,
+      metadata: this.filterLocalRecordDroppedMetadata(input.metadata),
+      before: null,
+      after: null,
+      hashPrev: null,
+      hashSelf: null,
+    });
+  }
+
+  /**
+   * Records that a document could not be erased. Writes in its own transaction: the erase runs
+   * after the request's transaction has committed, and a failed erase must leave its trace.
+   */
+  async logDocumentEraseFailed(
+    dataSource: DataSource,
+    input: DocumentEraseFailedAuditInput,
+  ): Promise<unknown> {
+    return dataSource.transaction((manager) =>
+      this.repository.insert(manager, {
+        actorType: 'system',
+        actorId: 'engine',
+        action: 'customer_data.document_erase_failed',
+        entryType: getAuditEntryType('customer_data.document_erase_failed'),
+        resourceType: CONNECTOR_FAILURE_RESOURCE_TYPE,
+        resourceId: input.resourceId,
+        metadata: this.filterDocumentEraseFailedMetadata(input.metadata),
+        before: null,
+        after: null,
+        hashPrev: null,
+        hashSelf: null,
+      }),
+    );
+  }
+
+  /**
    * Records one rejected or unhandled response on the `/v1` HTTP surface. Writes in its own
    * transaction and with a required `stamp`, like `logConnectorFailure`: the global exception
    * filter schedules this write fire-and-forget rather than joining the failed request's own
@@ -915,11 +967,22 @@ export class AuditService {
     }
 
     if (action !== undefined && this.isCustomerDataDeliveryAction(action)) {
-      return action === 'customer_data.delivered'
-        ? this.filterCustomerDataDeliveredMetadata(metadata as CustomerDataDeliveredAuditMetadata)
-        : this.filterCustomerDataDeliveryFailedMetadata(
+      switch (action) {
+        case 'customer_data.delivered':
+          return this.filterCustomerDataDeliveredMetadata(
+            metadata as CustomerDataDeliveredAuditMetadata,
+          );
+        case 'customer_data.local_record_dropped':
+          return this.filterLocalRecordDroppedMetadata(metadata as LocalRecordDroppedAuditMetadata);
+        case 'customer_data.document_erase_failed':
+          return this.filterDocumentEraseFailedMetadata(
+            metadata as DocumentEraseFailedAuditMetadata,
+          );
+        default:
+          return this.filterCustomerDataDeliveryFailedMetadata(
             metadata as CustomerDataDeliveryFailedAuditMetadata,
           );
+      }
     }
 
     if (action !== undefined && this.isWorkflowDraftAction(action)) {
@@ -1264,6 +1327,18 @@ export class AuditService {
       connectorName: metadata.connectorName,
       localRecord: metadata.localRecord,
     };
+  }
+
+  private filterLocalRecordDroppedMetadata(
+    metadata: LocalRecordDroppedAuditMetadata,
+  ): LocalRecordDroppedAuditMetadata {
+    return { documentCount: metadata.documentCount };
+  }
+
+  private filterDocumentEraseFailedMetadata(
+    metadata: DocumentEraseFailedAuditMetadata,
+  ): DocumentEraseFailedAuditMetadata {
+    return { documentId: metadata.documentId };
   }
 
   /**

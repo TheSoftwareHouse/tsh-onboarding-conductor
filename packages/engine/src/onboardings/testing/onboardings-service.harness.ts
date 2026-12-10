@@ -26,6 +26,7 @@ import {
   OnboardingAgreementsRepository,
   type OnboardingAgreementSummary,
 } from '../onboarding-agreements.repository';
+import { LocalRecordDropService } from '../local-record-drop.service';
 import { OnboardingsRepository } from '../onboardings.repository';
 import { OnboardingsService } from '../onboardings.service';
 
@@ -152,6 +153,8 @@ export interface HarnessOptions {
   agreementSummaries?: readonly OnboardingAgreementSummary[];
   /** What `getLocalRecord` reports for the organization; `full` is the no-settings-row default. */
   organizationLocalRecord?: LocalRecord;
+  /** Whether `dropIfDue` reports a drop. A drop is off unless a test says so. */
+  localRecordDrops?: boolean;
 }
 
 export const createHarness = (options: HarnessOptions = {}) => {
@@ -163,6 +166,7 @@ export const createHarness = (options: HarnessOptions = {}) => {
     agreement,
     agreementSummaries = [],
     organizationLocalRecord = 'full',
+    localRecordDrops = false,
   } = options;
 
   const transactionOrder: string[] = [];
@@ -329,6 +333,19 @@ export const createHarness = (options: HarnessOptions = {}) => {
     getLocalRecord: jest.fn().mockResolvedValue(organizationLocalRecord),
   } as unknown as jest.Mocked<OrganizationSettingsService>;
 
+  const localRecordDropService = {
+    dropIfDue: jest.fn().mockImplementation(async () => {
+      if (localRecordDrops) {
+        transactionOrder.push('local_record:drop');
+      }
+
+      return localRecordDrops;
+    }),
+    eraseDocuments: jest.fn().mockImplementation(async () => {
+      transactionOrder.push('local_record:erase');
+    }),
+  } as unknown as jest.Mocked<LocalRecordDropService>;
+
   return {
     service: new OnboardingsService(
       dataSource,
@@ -342,6 +359,7 @@ export const createHarness = (options: HarnessOptions = {}) => {
       customersRepository,
       customerDataDeliveriesRepository,
       organizationSettingsService,
+      localRecordDropService,
     ),
     dataSource,
     transaction,
@@ -357,5 +375,6 @@ export const createHarness = (options: HarnessOptions = {}) => {
     customersRepository,
     customerDataDeliveriesRepository,
     organizationSettingsService,
+    localRecordDropService,
   };
 };

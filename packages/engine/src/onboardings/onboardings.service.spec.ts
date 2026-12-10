@@ -544,6 +544,109 @@ describe('OnboardingsService', () => {
     ]);
   });
 
+  describe('dropping the local record at finish', () => {
+    const finishedState = {
+      context: { acceptedTerms: true },
+      status: 'approved' as const,
+      currentStep: null,
+      completedAt: new Date('2026-07-20T10:00:00.000Z'),
+      rejectionReason: null,
+      scores: {},
+      pendingConnector: null,
+    };
+
+    it('drops after the finishing submit and erases the documents after the commit, before notify', async () => {
+      const onboarding = createOnboarding();
+      const harness = createHarness({ onboarding, localRecordDrops: true });
+      (harness.workflow.evaluate as jest.Mock).mockResolvedValue(
+        WorkflowEvaluationResult.accepted({}, 'capture_alias', finishedState),
+      );
+
+      await harness.service.submit('onboarding-id', {});
+
+      expect(harness.localRecordDropService.dropIfDue).toHaveBeenCalledWith(manager, onboarding);
+      expect(harness.repository.saveLocked).toHaveBeenCalledTimes(2);
+      expect(harness.localRecordDropService.eraseDocuments).toHaveBeenCalledWith(onboarding.id);
+      expect(harness.transactionOrder).toEqual([
+        'transaction:start',
+        'audit:write',
+        'local_record:drop',
+        'transaction:resolved',
+        'local_record:erase',
+        'notify:called',
+      ]);
+    });
+
+    it('drops after an approval that finishes the onboarding', async () => {
+      const onboarding = createOnboarding({ currentStep: 'manual_review' });
+      const harness = createHarness({
+        onboarding,
+        localRecordDrops: true,
+        workflowOverrides: {
+          evaluateManual: jest
+            .fn()
+            .mockReturnValue(WorkflowEvaluationResult.accepted({}, 'manual_review', finishedState)),
+        },
+      });
+
+      await harness.service.manualReview('onboarding-id', 'manual.approve');
+
+      expect(harness.localRecordDropService.dropIfDue).toHaveBeenCalledWith(manager, onboarding);
+      expect(harness.localRecordDropService.eraseDocuments).toHaveBeenCalledWith(onboarding.id);
+    });
+
+    it('does not erase or re-save when nothing was dropped', async () => {
+      const onboarding = createOnboarding();
+      const harness = createHarness({ onboarding });
+
+      await harness.service.submit('onboarding-id', {});
+
+      expect(harness.localRecordDropService.dropIfDue).toHaveBeenCalledWith(manager, onboarding);
+      expect(harness.repository.saveLocked).toHaveBeenCalledTimes(1);
+      expect(harness.localRecordDropService.eraseDocuments).not.toHaveBeenCalled();
+    });
+
+    it('records an agreement accepted on the finishing step before the drop', async () => {
+      const onboarding = createOnboarding();
+      const terms = createAgreement({ id: 'agreement-terms-v2', version: 2 });
+      const harness = createHarness({
+        onboarding,
+        latestAgreements: [terms],
+        localRecordDrops: true,
+        workflowOverrides: {
+          findStepAgreements: jest
+            .fn()
+            .mockReturnValue([
+              { key: 'eu-b2c-terms', step: 'accept_terms', acceptedWhen: 'acceptedTerms' },
+            ]),
+          evaluate: jest
+            .fn()
+            .mockResolvedValue(
+              WorkflowEvaluationResult.accepted(
+                { acceptedTerms: true },
+                'accept_terms',
+                finishedState,
+              ),
+            ),
+        },
+      });
+
+      await harness.service.submit('onboarding-id', { acceptedTerms: true });
+
+      expect(harness.onboardingAgreementsRepository.acceptLink).toHaveBeenCalledTimes(1);
+      expect(harness.transactionOrder).toEqual([
+        'transaction:start',
+        'audit:write',
+        'agreement:accept',
+        'audit:agreement',
+        'local_record:drop',
+        'transaction:resolved',
+        'local_record:erase',
+        'notify:called',
+      ]);
+    });
+  });
+
   it('leaves the link pending when the applied step did not tick its marker', async () => {
     const harness = createHarness({
       onboarding: createOnboarding(),

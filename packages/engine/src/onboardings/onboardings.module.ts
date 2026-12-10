@@ -13,6 +13,7 @@ import { WorkflowsModule } from '../workflows/workflows.module';
 import { DocumentUploadService } from './document-upload.service';
 import { OnboardingDocumentEntity } from './entity/onboarding-document.entity';
 import { OnboardingEntity } from './entity/onboarding.entity';
+import { LocalRecordDropService } from './local-record-drop.service';
 import { OnboardingDocumentsRepository } from './onboarding-documents.repository';
 import { OnboardingStateService } from './onboarding-state.service';
 import { OnboardingTransitionsService } from './onboarding-transitions.service';
@@ -46,6 +47,7 @@ import { UnsupportedManualReviewActionPipe } from './transport/unsupported-manua
     OnboardingsRepository,
     OnboardingDocumentsRepository,
     OnboardingsService,
+    LocalRecordDropService,
     OnboardingsExportService,
     OnboardingStateService,
     OnboardingTransitionsService,

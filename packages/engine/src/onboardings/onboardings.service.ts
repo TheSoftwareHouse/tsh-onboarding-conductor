@@ -48,6 +48,7 @@ import { toPaginatedMeta } from '../pagination';
 import { OrganizationSettingsService } from '../organization-settings/organization-settings.service';
 import { OrganizationsRepository } from '../organizations/organizations.repository';
 import { OnboardingAgreementsRepository } from './onboarding-agreements.repository';
+import { LocalRecordDropService } from './local-record-drop.service';
 import { OnboardingsRepository } from './onboardings.repository';
 import type { Workflow } from '../workflows/domain/workflow';
 import { WorkflowEntity } from '../workflows/entity/workflow.entity';
@@ -96,6 +97,7 @@ export class OnboardingsService {
     private readonly customersRepository: CustomersRepository,
     private readonly customerDataDeliveriesRepository: CustomerDataDeliveriesRepository,
     private readonly organizationSettingsService: OrganizationSettingsService,
+    private readonly localRecordDropService: LocalRecordDropService,
   ) {}
 
   async start(dto: CreateOnboardingDto): Promise<CreateOnboardingResponseDto> {
@@ -500,6 +502,8 @@ export class OnboardingsService {
       onboarding.workflowVersionId,
     );
 
+    let recordDropped = false;
+
     try {
       const response = await this.dataSource.transaction(async (manager) => {
         await this.onboardingsRepository.lockAndRefreshPreflight(manager, onboarding);
@@ -549,12 +553,21 @@ export class OnboardingsService {
           manualTrigger: trigger,
         });
 
+        // The last write: it clears the context the writes above may still read.
+        recordDropped = await this.dropLocalRecordIfDue(manager, onboarding);
+
         return {
           appliedStep,
           status: onboarding.status,
           currentStep: onboarding.currentStep,
         };
       });
+
+      // Erased before notify: eraseDocuments never throws, notify may.
+
+      if (recordDropped) {
+        await this.localRecordDropService.eraseDocuments(onboarding.id);
+      }
 
       await this.webhookService.notify(onboarding, workflow);
 
@@ -599,6 +612,8 @@ export class OnboardingsService {
     const workflow = await this.workflowRegistryService.getByVersionId(
       onboarding.workflowVersionId,
     );
+
+    let recordDropped = false;
 
     try {
       const response = await this.dataSource.transaction(async (manager) => {
@@ -691,6 +706,9 @@ export class OnboardingsService {
           });
         }
 
+        // The last write: it clears the context the writes above may still read.
+        recordDropped = await this.dropLocalRecordIfDue(manager, onboarding);
+
         return {
           appliedStep: appliedStep ?? null,
           status: onboarding.status,
@@ -698,6 +716,12 @@ export class OnboardingsService {
           rejectionReason: onboarding.rejectionReason,
         } satisfies SubmitOnboardingResponseDto;
       });
+
+      // Erased before notify: eraseDocuments never throws, notify may.
+
+      if (recordDropped) {
+        await this.localRecordDropService.eraseDocuments(onboarding.id);
+      }
 
       await this.webhookService.notify(onboarding, workflow);
 
@@ -741,6 +765,20 @@ export class OnboardingsService {
    * the operator who asked the provider instead of waiting. Both carry the same metadata so a
    * reader can tell the two apart by action alone.
    */
+  /** Drops the local record when the finishing step is due to, and persists the cleared row. */
+  private async dropLocalRecordIfDue(
+    manager: EntityManager,
+    onboarding: OnboardingEntity,
+  ): Promise<boolean> {
+    const dropped = await this.localRecordDropService.dropIfDue(manager, onboarding);
+
+    if (dropped) {
+      await this.onboardingsRepository.saveLocked(manager, onboarding);
+    }
+
+    return dropped;
+  }
+
   private async logAppliedContinuation(
     manager: EntityManager,
     onboarding: OnboardingEntity,

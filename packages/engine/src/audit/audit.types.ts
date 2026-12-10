@@ -176,11 +176,14 @@ export type ConnectorOutcomeAuditAction = (typeof CONNECTOR_OUTCOME_ACTIONS)[num
 /**
  * The consumer's endpoint acknowledged a customer's data, or did not. Filed against the
  * onboarding. `delivered` is written with the submit that records the delivery; `delivery_failed`
- * outlives the submit it failed.
+ * outlives the submit it failed. `local_record_dropped` is written with the finishing step that
+ * drops the record; `document_erase_failed` outlives the request, as an erase runs after commit.
  */
 export const CUSTOMER_DATA_DELIVERY_ACTIONS = [
   'customer_data.delivered',
   'customer_data.delivery_failed',
+  'customer_data.local_record_dropped',
+  'customer_data.document_erase_failed',
 ] as const;
 
 export type CustomerDataDeliveryAuditAction = (typeof CUSTOMER_DATA_DELIVERY_ACTIONS)[number];
@@ -421,6 +424,8 @@ export const AUDIT_ACTION_ENTRY_TYPES: Record<AuditAction, AuditEntryType> = {
   // Customer data sent to the consumer's endpoint: acknowledged, or not.
   'customer_data.delivered': 'success',
   'customer_data.delivery_failed': 'failed',
+  'customer_data.local_record_dropped': 'success',
+  'customer_data.document_erase_failed': 'failed',
 
   // Customers: an external ID change went through.
   'customer.external_id_changed': 'success',
@@ -774,6 +779,28 @@ export type CustomerDataDeliveryFailedAuditInput = {
   metadata: CustomerDataDeliveryFailedAuditMetadata;
   /** Required here, not optional as on the insert: this row's write is deferred past its event. */
   stamp: AuditEventStamp;
+};
+
+/** A count only: never a field value, a file name or an object key. */
+export type LocalRecordDroppedAuditMetadata = {
+  documentCount: number;
+};
+
+export type LocalRecordDroppedAuditInput = {
+  /** The onboarding whose local record was dropped. */
+  resourceId: string;
+  metadata: LocalRecordDroppedAuditMetadata;
+};
+
+/** The document's id only: never its file name or object key. */
+export type DocumentEraseFailedAuditMetadata = {
+  documentId: string;
+};
+
+export type DocumentEraseFailedAuditInput = {
+  /** The onboarding whose document could not be erased. */
+  resourceId: string;
+  metadata: DocumentEraseFailedAuditMetadata;
 };
 
 export type ConnectorOutcomeAuditMetadata = {
