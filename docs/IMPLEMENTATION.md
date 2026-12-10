@@ -759,7 +759,8 @@ compiled schema reports afterwards (`steps[k]…`, indexing compiled steps) can 
 type's `compile` and is restated as `steps[i]`, the authored step whose type produced compiled step
 `k`. A semantic invariant checked inside one step — its connectors' field mappings, field
 conditions, scoring and transitions — is located at that step (`steps[i]`); one spanning steps
-carries a reason and no path.
+carries a reason and no path, except a field name declared twice, which is located at the step that
+declares it the second time.
 
 **`compileWorkflowReport`** returns the compiled form _and_ each step's resolved shape — type,
 category, the compiled steps it owns (`compiledStepNames`), and per port the arms it leads along, in
@@ -904,12 +905,13 @@ Failures are reported as `WorkflowInvalidError` with one of nine fixed reasons (
 `UNKNOWN_PROPERTY`, `INVALID_VALUE`, `DUPLICATE_STEP_NAME`, `DUPLICATE_FIELD_NAME`,
 `DUPLICATE_TRANSITION`, `INVALID_TRANSITIONS`, `UNKNOWN_TARGET`, `INVALID_TERMINAL_STEP`). That
 list is treated as a public contract; new field types fail with `INVALID_VALUE` rather than adding
-reasons.
+reasons. A field name declared twice across the document is reported at `steps[i]`, the authored
+step that declares it the second time.
 
 The same validator runs outside the engine: `pnpm workflow:validate`
 (`scripts/validate-workflows.cjs`) loads `@tsh/ddl-schema`'s built `validateAndNormalizeWorkflow`,
 runs it over each scope directory or the paths it is given, and reports the reason a failed startup
-would report — plus the loader's own duplicate `(id, version)` check. A bare run resolves the user
+would report, followed by `at <path>` when the failure carries one — plus the loader's own duplicate `(id, version)` check. A bare run resolves the user
 scope from `WORKFLOWS_USERS_DIR` exactly as the loader does, and paths that match no file exit `1`
 rather than reading as a pass. It carries none of the engine-level checks, which need a running
 engine. A reason names at most the offending step, never the declaration
@@ -4355,7 +4357,11 @@ document", its body the reason followed by " Fix it in the JSON tab." instead.
   layout to every step's `meta.position`.
 - **Editing.** The palette lists every registered step type by category (click or drag to add).
   A clicked step goes under the selected one, or mid-pane, and the canvas pans only when it lands
-  out of view; a dropped step stays where it was dropped, and a drop never pans. Dragging from a port wires it, the step panel and each port's `Select` rewire it, and Backspace or
+  out of view; a dropped step stays where it was dropped, and a drop never pans. A new step or
+  section starts from its type's starter config (`authored-edits.ts`), made unique in the
+  workflow: a starter form field is named after the step, a starter consent takes the first
+  key of `terms`, `terms2`, … that no consent declares and whose field (`termsAccepted`) no step
+  already stores, a custom step's hand-written `data` included. Dragging from a port wires it, the step panel and each port's `Select` rewire it, and Backspace or
   Delete removes a step or edge; a `custom` step's transitions are its ports, so the panel's Ports
   band adds, removes, reorders and edits them (status, `when`, a rejection's `reason`, `webhook`,
   target) and its settings form leaves `transitions` out (`StepPanel/CustomTransitions.tsx`); deleting a step also drops the `agreements` that name it. A
@@ -4465,7 +4471,12 @@ document", its body the reason followed by " Fix it in the JSON tab." instead.
   panel repeats the selected step's issues above its sections. Problems no step owns — an
   `initial` or an agreement naming a missing step — head the list as "Workflow settings", which
   opens that panel. The last Validate failure's
-  `steps[i]` path is resolved to a step name (`find-failed-step.ts`) and the node is marked.
+  `steps[i]` path is resolved to a step name (`find-failed-step.ts`), an `agreements[i].acceptedWhen` path to
+  the step that agreement names, and the node is marked; any other `agreements[i]` path names no
+  step, since it is fixed under Workflow settings, and is shown raw. The reason is shown as a phrase
+  (`describeInvalidReason` in `constants/draft-messages.ts`, e.g. `DUPLICATE_FIELD_NAME` → "A field
+  another step already stores"), in the status box, above the tabs and in the save and publish
+  toasts; a reason the panel does not know is shown as sent.
 
 The panel imports three ddl-schema subpaths — `workflow-contract`, `step-types`, `workflow-schema` —
 and nothing else from ddl-schema or `@tsh/engine`; an ESLint `no-restricted-imports` rule in

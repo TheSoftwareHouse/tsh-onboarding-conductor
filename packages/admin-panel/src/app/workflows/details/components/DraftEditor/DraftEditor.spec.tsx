@@ -354,6 +354,28 @@ describe('DraftEditor', () => {
       expect(mockedCompile).toHaveBeenCalledWith(DOCUMENT);
     });
 
+    it('says in words what is wrong and names the step a refusal points at', async () => {
+      mockedCompile.mockRejectedValue(
+        new ApiError('WORKFLOW_INVALID', {
+          status: 400,
+          code: 'WORKFLOW_INVALID',
+          body: {
+            code: 'WORKFLOW_INVALID',
+            message: 'WORKFLOW_INVALID',
+            reason: 'DUPLICATE_FIELD_NAME',
+            path: 'steps[0]',
+          },
+        }),
+      );
+      renderEditor();
+      type(await editorText(), JSON.stringify({ ...DOCUMENT, steps: [{ name: 'again' }] }));
+      await userEvent.click(screen.getByRole('button', { name: 'Validate' }));
+
+      expect(
+        await screen.findByText('A field another step already stores at step again'),
+      ).toBeInTheDocument();
+    });
+
     it('shows the code, reason and path of a refusal, and clears them on the next edit', async () => {
       mockedCompile.mockRejectedValue(
         new ApiError('WORKFLOW_INVALID', {
@@ -743,7 +765,7 @@ describe('DraftEditor', () => {
       await waitFor(() =>
         expect(showErrorToast).toHaveBeenCalledWith(
           expect.any(String),
-          `${DRAFT_ERROR_MESSAGES.WORKFLOW_INVALID} (INVALID_SHAPE at version)`,
+          `${DRAFT_ERROR_MESSAGES.WORKFLOW_INVALID} (Not the shape a workflow document takes at version)`,
         ),
       );
     });

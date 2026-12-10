@@ -812,6 +812,33 @@ describe('addStep', () => {
     expect(next.steps.at(-1)?.config?.sourceKey).toBe('eu_kyc');
   });
 
+  it('gives each new consents step a consent key no other step uses', () => {
+    const first = addStep(doc, 'consents', { x: 0, y: 0 });
+    const second = addStep(first.doc, 'consents', { x: 0, y: 0 });
+    const keys = second.doc.steps
+      .slice(1)
+      .map((step) => (step.config?.consents as { key: string }[])[0]?.key);
+
+    expect(keys).toEqual(['terms', 'terms2']);
+  });
+
+  it('skips a consent key whose field another step already stores by hand', () => {
+    const handWritten: AuthoredDocument = {
+      steps: [
+        {
+          name: 'collect_contact',
+          type: 'custom',
+          config: { data: { termsAccepted: { type: 'boolean', required: true } } },
+        },
+      ],
+    };
+    const { doc: next } = addStep(handWritten, 'consents', { x: 0, y: 0 });
+
+    expect(next.steps.at(-1)?.config).toEqual({
+      consents: [{ key: 'terms2', acknowledgement: 'accepted' }],
+    });
+  });
+
   it.each(listStepTypes().map((type) => type.type))('produces a resolvable %s step', (type) => {
     const { doc: next } = addStep(doc, type, { x: 0, y: 0 });
     const outcome = tryResolveStep(next.steps.at(-1)!, 0);
@@ -832,6 +859,15 @@ describe('includes', () => {
         config: { fields: { collect_form_value: { type: 'text', required: true } } },
       },
     ]);
+  });
+
+  it("gives an included consents section a key the workflow's other consents do not use", () => {
+    const withConsents = addStep(doc, 'consents', { x: 0, y: 0 }).doc;
+    const next = addInclude(withConsents, 'collect', 'consents');
+
+    expect(next.steps[0]?.include?.[0]?.config).toEqual({
+      consents: [{ key: 'terms2', acknowledgement: 'accepted' }],
+    });
   });
 
   it('refuses a section type the step already has, its own type included', () => {

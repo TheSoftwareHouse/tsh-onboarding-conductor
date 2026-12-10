@@ -23,7 +23,19 @@ describe('describeDraftError', () => {
     });
 
     expect(describeDraftError(error)).toBe(
-      'The document is not a valid workflow document. (INVALID_SHAPE at id)',
+      'The document is not a valid workflow document. (Not the shape a workflow document takes at id)',
+    );
+  });
+
+  it('says what is wrong in words for a field two steps store', () => {
+    const error = new ApiError('WORKFLOW_INVALID', {
+      status: 400,
+      code: 'WORKFLOW_INVALID',
+      body: { code: 'WORKFLOW_INVALID', reason: 'DUPLICATE_FIELD_NAME', path: 'steps[3]' },
+    });
+
+    expect(describeDraftError(error)).toBe(
+      'The document is not a valid workflow document. (A field another step already stores at steps[3])',
     );
   });
 

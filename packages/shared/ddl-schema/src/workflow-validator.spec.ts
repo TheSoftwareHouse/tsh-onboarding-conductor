@@ -2961,6 +2961,6 @@ describe('validateAndNormalizeWorkflow, given a document written as untyped step
       validation: { format: 'email' },
     };
 
-    expectInvalid(input, 'DUPLICATE_FIELD_NAME');
+    expectInvalid(input, 'DUPLICATE_FIELD_NAME', 'steps[1]');
   });
 });
