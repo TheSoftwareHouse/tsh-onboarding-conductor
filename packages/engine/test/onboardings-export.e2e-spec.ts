@@ -1,4 +1,4 @@
-import { createHash, randomUUID } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
 import nodeHttp from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { ValidationPipe } from '@nestjs/common';
@@ -16,15 +16,8 @@ import { startE2eServer } from './e2e-server';
 import { OnboardingsRepository } from '../src/onboardings/onboardings.repository';
 import { WorkflowRegistryService } from '../src/workflows/workflow-registry.service';
 
-// Same deterministic key-encryption key as `encryption.e2e-spec.ts`, so a key this suite leaves
-// behind after a crash is one the next run (or the preflight) can unwrap.
-const ORIGINAL_ENCRYPTION_KEY = process.env.ENCRYPTION_KEY;
 const ORIGINAL_KEY_RING_REFRESH_INTERVAL_MS = process.env.ENCRYPTION_KEY_RING_REFRESH_INTERVAL_MS;
 const ORIGINAL_ADMIN_AUTH_ENABLED = process.env.ADMIN_AUTH_ENABLED;
-const E2E_KEY_ENCRYPTION_KEY = createHash('sha256')
-  .update('tsh-onboarding-conductor e2e key-encryption key')
-  .digest('base64');
-process.env.ENCRYPTION_KEY = process.env.ENCRYPTION_KEY ?? E2E_KEY_ENCRYPTION_KEY;
 process.env.ENCRYPTION_KEY_RING_REFRESH_INTERVAL_MS = '1000';
 process.env.ADMIN_AUTH_ENABLED = 'false';
 
@@ -188,14 +181,6 @@ describe('GET /v1/onboardings/export (e2e)', () => {
     return rows.filter((row) => row.metadata.route === EXPORT_ROUTE).length;
   };
 
-  const countEnvelopes = async (): Promise<number> => {
-    const [row] = await dataSource().query<Array<{ count: string }>>(
-      `SELECT count(*) FROM onboardings WHERE context ? '${ENVELOPE_MARKER}'`,
-    );
-
-    return Number(row.count);
-  };
-
   beforeAll(async () => {
     const { AppModule } = await import('../src/app.module');
     const moduleFixture = await Test.createTestingModule({ imports: [AppModule] }).compile();
@@ -275,17 +260,10 @@ describe('GET /v1/onboardings/export (e2e)', () => {
 
     if (app) {
       try {
-        // Delete only what this suite wrote. Keys are cleared only once no row is an envelope: a
-        // key still named by data is never deleted.
+        // Delete only what this suite wrote. Keys stay: stored data may still name them.
         const ownIds = [...seededIds, ...startedIds];
 
         await dataSource().query('DELETE FROM onboardings WHERE id = ANY($1::uuid[])', [ownIds]);
-
-        if ((await countEnvelopes()) === 0) {
-          await dataSource().query('DELETE FROM encryption_keys');
-        } else {
-          throw new Error('Encrypted rows remain, so encryption_keys was left in place.');
-        }
       } catch (error) {
         cleanupFailure = error;
       } finally {
@@ -295,7 +273,6 @@ describe('GET /v1/onboardings/export (e2e)', () => {
     }
 
     for (const [name, original] of [
-      ['ENCRYPTION_KEY', ORIGINAL_ENCRYPTION_KEY],
       ['ENCRYPTION_KEY_RING_REFRESH_INTERVAL_MS', ORIGINAL_KEY_RING_REFRESH_INTERVAL_MS],
       ['ADMIN_AUTH_ENABLED', ORIGINAL_ADMIN_AUTH_ENABLED],
     ] as const) {

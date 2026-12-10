@@ -15,20 +15,13 @@ export interface EncryptionStatusProps {
 
 const STATUS_COPY: Record<EncryptionDisplayStatus, string> = {
   on: 'New onboarding data is encrypted before it reaches the database.',
-  'turning-on':
-    'Encryption is being turned on. Every engine process picks the change up within a few seconds.',
-  'turning-off':
-    'Encryption is being turned off. Every engine process picks the change up within a few seconds.',
-  off: 'New onboarding data is stored as plain JSON.',
+  encrypting: 'Stored data is still being moved onto the active key in the background.',
 };
-
-const KEY_NOT_CONFIGURED_COPY =
-  'The engine has no ENCRYPTION_KEY configured, so encryption cannot be turned on. Set it and restart the engine.';
 
 /**
  * The one-line answer to "is encryption on?": a chip for the state the ring is actually in, and a
- * sentence on what that means for stored data. A missing key-encryption key replaces the sentence,
- * since nothing else on the page can be acted on until it is set.
+ * sentence on what that means for stored data. Encryption is always on, so the
+ * chip reads "Encrypting" only while the background sweep has work left.
  */
 export function EncryptionStatus({ state }: EncryptionStatusProps): ReactElement {
   const status = describeEncryptionStatus(state);
@@ -44,9 +37,7 @@ export function EncryptionStatus({ state }: EncryptionStatusProps): ReactElement
         </Typography>
         <Chip tone={ENCRYPTION_STATUS_TONES[status]}>{ENCRYPTION_STATUS_LABELS[status]}</Chip>
       </div>
-      <p className="text-body-sm text-fg-2">
-        {state.keyConfigured ? STATUS_COPY[status] : KEY_NOT_CONFIGURED_COPY}
-      </p>
+      <p className="text-body-sm text-fg-2">{STATUS_COPY[status]}</p>
     </section>
   );
 }

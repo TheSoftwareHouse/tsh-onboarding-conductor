@@ -3,8 +3,6 @@ import { StatusRegion } from '@/components/ui/StatusRegion/StatusRegion';
 import type { EncryptionProgress } from '@/api/encryption/admin-encryption';
 
 export interface SweepProgressProps {
-  /** Which way the sweep is moving data: onto the active key, or back to plain JSON. */
-  enabled: boolean;
   progress: EncryptionProgress;
 }
 
@@ -15,7 +13,7 @@ export interface SweepProgressProps {
  * pushes progress to the client; `useEncryption` re-reads it every few seconds for as long as
  * this line has something to show.
  */
-export function SweepProgress({ enabled, progress }: SweepProgressProps): ReactElement | null {
+export function SweepProgress({ progress }: SweepProgressProps): ReactElement | null {
   if (progress.pending <= 0) {
     return null;
   }
@@ -23,11 +21,5 @@ export function SweepProgress({ enabled, progress }: SweepProgressProps): ReactE
   const done = progress.total - progress.pending;
   const counts = `${done} of ${progress.total} done, ${progress.pending} remaining.`;
 
-  return (
-    <StatusRegion>
-      {enabled
-        ? `Encrypting stored onboardings onto the active key: ${counts}`
-        : `Decrypting stored onboardings: ${counts}`}
-    </StatusRegion>
-  );
+  return <StatusRegion>Encrypting stored data onto the active key: {counts}</StatusRegion>;
 }

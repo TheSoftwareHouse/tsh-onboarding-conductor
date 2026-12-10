@@ -45,6 +45,8 @@ Callback-applied audit metadata is a deliberate sensitive-data retention excepti
 
 Complete outbound payloads are intentionally retained when an outbound notification is constructed or stored. This is an explicit sensitive-data rule, not an accidental logging side effect; outbound payloads may contain client-controlled or business data and are not generally redacted.
 
+The `before`, `after` and `metadata` columns are encrypted at rest under the engine's data keys, in the same envelope as `onboardings.context`, so a database dump without `ENCRYPTION_KEY` shows no payload. Read them through the engine, with `GET /v1/admin/audit` or `AuditLogEntity`, never with raw SQL. The columns used to filter and sort (`actor_id`, `action`, `entry_type`, `resource_type`, `resource_id`, `occurred_at`) stay plain. The background encryption sweep seals rows stored before the upgrade by updating them in place, so this is the one case where an audit row is rewritten; the hash columns are unused, so no chain breaks. Rows inserted with raw SQL stay readable and are sealed by the same sweep. The `encryption.enabled`, `encryption.disabled` and `encryption.decryption_*` actions appear only on historical rows: encryption can no longer be switched off.
+
 ## Operational expectations
 
 Audit data is sensitive. Restrict access to the audit interface and to systems that store or display its responses. Avoid copying audit records or payloads into logs, traces, analytics, tickets, or other secondary stores. Apply deployment-governed retention, export, and deletion controls, and display narrower evidence instead of full payloads when possible.

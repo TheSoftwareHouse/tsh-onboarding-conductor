@@ -89,6 +89,15 @@ One product version covers the whole monorepo. Every pull request adds its line 
 
 ### Changed
 
+- **Breaking:** Encryption — The engine always encrypts `onboardings.context` and the `audit_log`
+  payloads (`before`, `after`, `metadata`), and `ENCRYPTION_KEY` is required in every mode. An engine
+  without it, or running the `.env.dist` development key under `NODE_ENV=production`, refuses to
+  start. Developers copy the new `ENCRYPTION_KEY` line from `.env.dist` into their `.env`; without
+  it the engine and `pnpm openapi:generate` fail. `PATCH /v1/admin/encryption` is removed, as are
+  `enabled` and `keyConfigured` from `GET /v1/admin/encryption`, and the admin panel loses its
+  on/off switch. The engine creates its first data key and encrypts stored rows on its own. To
+  rotate the master key, restart every process with the new key in `ENCRYPTION_KEY` and the old one
+  in `ENCRYPTION_KEY_PREVIOUS` (Story 4.3).
 - **Breaking:** Admin API — `GET /v1/admin/agreements` now lists agreement families (`key`, `type`,
   `currentVersion`, `versionCount`, `usedByCount`, `lastPublishedAt`; filters `search` and `type`) instead of
   every published version. Read versions from `GET /v1/admin/agreements/:key/versions`, which answers

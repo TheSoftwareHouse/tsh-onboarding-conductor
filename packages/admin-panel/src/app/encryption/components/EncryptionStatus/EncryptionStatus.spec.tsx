@@ -23,8 +23,6 @@ function createKey(overrides: Partial<EncryptionKey> = {}): EncryptionKey {
 
 function createState(overrides: Partial<EncryptionState> = {}): EncryptionState {
   return {
-    enabled: true,
-    keyConfigured: true,
     keys: [createKey()],
     rotation: { interval: '1w', nextRotationAt: '2026-09-24T09:00:36.572Z' },
     progress: { pending: 0, total: 12 },
@@ -39,7 +37,7 @@ function renderStatus(state: EncryptionState): HTMLElement {
 }
 
 describe('EncryptionStatus', () => {
-  it('reads On with a settled explanation when enabled and a key is active', () => {
+  it('reads On with a settled explanation when nothing is left to move', () => {
     const region = renderStatus(createState());
 
     expect(within(region).getByText('On')).toBeInTheDocument();
@@ -48,51 +46,20 @@ describe('EncryptionStatus', () => {
     ).toBeInTheDocument();
   });
 
-  it('reads Turning on while enabled but no key is active yet', () => {
-    const region = renderStatus(
-      createState({ keys: [createKey({ active: false, pendingActivation: true })] }),
-    );
+  it('reads Encrypting while the sweep still has rows to move', () => {
+    const region = renderStatus(createState({ progress: { pending: 3, total: 12 } }));
 
-    expect(within(region).getByText('Turning on')).toBeInTheDocument();
-    expect(within(region).getByText(/picks the change up within a few seconds/)).toHaveTextContent(
-      'Encryption is being turned on.',
-    );
-  });
-
-  it('reads Turning off while disabled but a key is still active', () => {
-    const region = renderStatus(createState({ enabled: false }));
-
-    expect(within(region).getByText('Turning off')).toBeInTheDocument();
-    expect(within(region).getByText(/picks the change up within a few seconds/)).toHaveTextContent(
-      'Encryption is being turned off.',
-    );
-  });
-
-  it('reads Off with the plain-JSON explanation when disabled and nothing is active', () => {
-    const region = renderStatus(
-      createState({
-        enabled: false,
-        keys: [createKey({ active: false, deletedAt: '2026-09-17T10:00:00.000Z' })],
-      }),
-    );
-
-    expect(within(region).getByText('Off')).toBeInTheDocument();
-    expect(
-      within(region).getByText('New onboarding data is stored as plain JSON.'),
-    ).toBeInTheDocument();
-  });
-
-  it('replaces the explanation with the missing-key instruction when no ENCRYPTION_KEY is configured', () => {
-    const region = renderStatus(createState({ enabled: false, keys: [], keyConfigured: false }));
-
-    expect(within(region).getByText('Off')).toBeInTheDocument();
+    expect(within(region).getByText('Encrypting')).toBeInTheDocument();
     expect(
       within(region).getByText(
-        'The engine has no ENCRYPTION_KEY configured, so encryption cannot be turned on. Set it and restart the engine.',
+        'Stored data is still being moved onto the active key in the background.',
       ),
     ).toBeInTheDocument();
-    expect(
-      within(region).queryByText('New onboarding data is stored as plain JSON.'),
-    ).not.toBeInTheDocument();
+  });
+
+  it('reads Encrypting while a re-encryption is outstanding', () => {
+    const region = renderStatus(createState({ reencrypting: true }));
+
+    expect(within(region).getByText('Encrypting')).toBeInTheDocument();
   });
 });

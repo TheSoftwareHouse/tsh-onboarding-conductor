@@ -101,7 +101,7 @@ Authorization is by organization. An operator belongs to organizations as an `ad
 | `connector:read`    | The connector settings reads                                                                                     |
 | `connector:write`   | Writing and clearing a connector's settings                                                                      |
 | `encryption:read`   | `GET /v1/admin/encryption`                                                                                       |
-| `encryption:write`  | Turning encryption on or off, rotating keys, creating keys and re-encrypting                                     |
+| `encryption:write`  | Choosing the rotation schedule, creating keys and re-encrypting                                                  |
 | `audit:read`        | `GET /v1/admin/audit`                                                                                            |
 | `agreement:read`    | `GET /v1/admin/agreements` and `GET /v1/admin/agreements/:key/versions`; with `workflow:read`, `/:key/workflows` |
 | `agreement:write`   | Publishing an agreement version, and linking one to an onboarding                                                |
