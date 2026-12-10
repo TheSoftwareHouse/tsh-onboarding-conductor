@@ -30,6 +30,7 @@ export type SumsubReviewResult = Readonly<{
 }>;
 
 export type SumsubApplicantStatus = Readonly<{
+  levelName?: string;
   reviewStatus: string;
   reviewResult?: SumsubReviewResult;
 }>;
@@ -48,6 +49,9 @@ export type SumsubIdDocUploadRequest = Readonly<{
   contentType: string;
   fileContent: Buffer;
 }>;
+
+/** `existing` is true when Sumsub answered `409`: the applicant was not created by this call. */
+export type SumsubApplicantReference = Readonly<{ applicantId: string; existing: boolean }>;
 
 type SumsubHttpMethod = 'GET' | 'POST';
 
@@ -161,13 +165,13 @@ export class SumsubClient {
   /**
    * `POST /resources/applicants?levelName={level}`. A `409` means the applicant already exists;
    * Sumsub names its id in the error description rather than a body field, so that is what this
-   * parses and returns.
+   * parses and returns, flagged `existing`.
    */
   async createApplicant(
     credentials: SumsubCredentials,
     levelName: string,
     body: Readonly<Record<string, unknown>>,
-  ): Promise<string> {
+  ): Promise<SumsubApplicantReference> {
     const path = `/resources/applicants?levelName=${encodeURIComponent(levelName)}`;
     const response = await this.signedRequest(
       credentials,
@@ -185,7 +189,7 @@ export class SumsubClient {
         throw new SumsubUnavailableException();
       }
 
-      return existingApplicantId;
+      return { applicantId: existingApplicantId, existing: true };
     }
 
     if (!response.ok) {
@@ -204,7 +208,24 @@ export class SumsubClient {
       throw new SumsubUnavailableException();
     }
 
-    return applicantId;
+    return { applicantId, existing: false };
+  }
+
+  /**
+   * `POST /resources/applicants/{applicantId}/moveToLevel?name={level}` — Sumsub refuses it while
+   * the review is `pending`, `queued` or `onHold`, which surfaces as `SumsubUnavailableException`.
+   */
+  async moveToLevel(
+    credentials: SumsubCredentials,
+    applicantId: string,
+    levelName: string,
+  ): Promise<void> {
+    const path = `/resources/applicants/${applicantId}/moveToLevel?name=${encodeURIComponent(levelName)}`;
+    const response = await this.signedRequest(credentials, 'POST', path);
+
+    if (!response.ok) {
+      throw new SumsubUnavailableException();
+    }
   }
 
   /**
@@ -517,14 +538,16 @@ export class SumsubClient {
       throw new SumsubUnavailableException();
     }
 
+    const levelName = typeof record.levelName === 'string' ? record.levelName : undefined;
     const reviewResultValue = record.reviewResult;
     if (typeof reviewResultValue !== 'object' || reviewResultValue === null) {
-      return { reviewStatus };
+      return { levelName, reviewStatus };
     }
 
     const reviewResultRecord = reviewResultValue as Record<string, unknown>;
 
     return {
+      levelName,
       reviewStatus,
       reviewResult: {
         reviewAnswer:

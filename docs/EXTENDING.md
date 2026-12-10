@@ -710,9 +710,23 @@ outcome mapping. The engine-level port stays flat and keyed by `id`; the sharing
      questionnaire arrive built. Throw `KycDocumentUnsupportedError` before the first provider call
      for a document the provider cannot take — `veriff_kyc` does for anything but an image, since
      Veriff accepts PDFs only per account — and the kernel answers it as a retryable
-     `UNSUPPORTED_CONTENT_TYPE` error on that field, so the applicant uploads again;
-   - `parseCallback(input, settings)`, reducing the webhook to `{onboardingId, providerReference?,
-actionable, hint?}`; set `actionable: false` for a webhook that decides nothing;
+     `UNSUPPORTED_CONTENT_TYPE` error on that field, so the applicant uploads again.
+     `submission.customerId` is the onboarding's customer, or `null`: send it as the person's
+     identity at the provider when set, so one customer is one applicant there, and send what you
+     sent before when `null`. The kernel has already refused a submit while another onboarding of
+     the customer waits on the connector or is in a retry, so `submit` never sees two open
+     verifications of one customer. A provider that reuses an applicant may also throw, before any
+     upload, `KycApplicantLevelMismatchError(providerId, applicantLevel, levelName)` (the applicant
+     is on another level and the workflow did not ask to move it) or
+     `KycApplicantFinallyRejectedError(providerId)` (the provider rejected the person for good).
+     The kernel answers them as retryable `KYC_APPLICANT_LEVEL_MISMATCH` and
+     `KYC_APPLICANT_FINALLY_REJECTED` errors on the first document field and never retries or
+     falls back, as for `KycDocumentUnsupportedError`; `sumsub_kyc` is the example;
+   - `parseCallback(input, settings)`, reducing the webhook to `{onboardingId?, providerReference?,
+actionable, hint?}`; set `actionable: false` for a webhook that decides nothing. The kernel finds
+     the onboarding by `providerReference` (the park's) first, so return `onboardingId` only for what
+     the provider echoes and may be an onboarding id, and omit it when it echoes a customer id you
+     cannot rely on; it is the fallback, and a value that is not a UUID is acknowledged;
    - `fetchVerdict(settings, event, context) → KycVerdict`, which **reads the verdict back from the
      provider** rather than trusting the webhook body, and maps the provider's own states onto
      `pending`, `needs_review`, `approved`, `declined` or `resubmission`. A state you cannot map is

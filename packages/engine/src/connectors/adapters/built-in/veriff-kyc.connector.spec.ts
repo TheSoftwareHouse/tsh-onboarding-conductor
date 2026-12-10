@@ -156,7 +156,11 @@ const createDeps = () => {
       })),
     },
     objectStoragePort: { readObject: jest.fn().mockResolvedValue(Buffer.from([1, 2, 3])) },
-    awaitingCallbackConnectorResolver: { findConnector: jest.fn().mockResolvedValue(resolution) },
+    awaitingCallbackConnectorResolver: {
+      findConnector: jest.fn().mockResolvedValue(resolution),
+      findConnectorByReference: jest.fn().mockResolvedValue(undefined),
+      hasOpenVerification: jest.fn().mockResolvedValue(false),
+    },
   };
 };
 

@@ -22,6 +22,15 @@ export const KYC_ATTEMPT_COUNT_FIELD = 'kycAttemptCount';
 /** The field error a document of a type the provider cannot take is refused with. */
 export const KYC_DOCUMENT_UNSUPPORTED_ERROR = 'UNSUPPORTED_CONTENT_TYPE';
 
+/** The field error a submit is refused with while another onboarding of the customer is verifying. */
+export const KYC_CUSTOMER_VERIFICATION_IN_PROGRESS = 'KYC_CUSTOMER_VERIFICATION_IN_PROGRESS';
+
+/** The field error for a customer's applicant that sits at another level than the step's. */
+export const KYC_APPLICANT_LEVEL_MISMATCH = 'KYC_APPLICANT_LEVEL_MISMATCH';
+
+/** The field error for a customer whose applicant the provider finally rejected. */
+export const KYC_APPLICANT_FINALLY_REJECTED = 'KYC_APPLICANT_FINALLY_REJECTED';
+
 /**
  * What crosses into the engine as `submittedData` on the callback path. `OnboardingsService.submit`
  * writes this verbatim into audit metadata for `webhook.inbound_callback_applied`, so the payload

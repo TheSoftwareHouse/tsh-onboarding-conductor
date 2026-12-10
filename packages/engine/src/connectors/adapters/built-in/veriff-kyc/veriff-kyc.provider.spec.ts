@@ -47,8 +47,12 @@ const SELFIE_DOCUMENT = {
   content: Buffer.from([4]),
 };
 
-const submission = (documents: KycSubmission['documents']): KycSubmission => ({
+const submission = (
+  documents: KycSubmission['documents'],
+  customerId: string | null = null,
+): KycSubmission => ({
   onboardingId: ONBOARDING_ID,
+  customerId,
   sourceKey: 'veriff',
   providerConfig: { levelName: 'ignored' },
   applicant: {
@@ -205,6 +209,31 @@ describe('VeriffKycProvider', () => {
         person: { firstName: 'Jan', lastName: 'Kowalski', dateOfBirth: '1990-01-01' },
         document: { type: 'ID_CARD', country: 'PL' },
       });
+    });
+
+    it('sends the customer as endUserId and keeps the onboarding id as vendorData', async () => {
+      const { client, provider } = createProvider();
+
+      await provider.submit(
+        settings,
+        submission([idDocument(), SELFIE_DOCUMENT], '7f2c1a52-1f8e-4a58-9c3b-2d6f0a9b1e44'),
+      );
+
+      expect(client.createSession).toHaveBeenCalledWith(
+        CREDENTIALS,
+        expect.objectContaining({
+          vendorData: ONBOARDING_ID,
+          endUserId: '7f2c1a52-1f8e-4a58-9c3b-2d6f0a9b1e44',
+        }),
+      );
+    });
+
+    it('sends no endUserId when the onboarding has no customer', async () => {
+      const { client, provider } = createProvider();
+
+      await provider.submit(settings, SUBMISSION);
+
+      expect(client.createSession.mock.calls[0][1]).not.toHaveProperty('endUserId');
     });
 
     it('prefills the document only when the identity documents share one supported type', async () => {

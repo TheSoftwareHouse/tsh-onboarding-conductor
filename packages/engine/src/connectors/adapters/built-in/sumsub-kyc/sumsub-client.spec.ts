@@ -83,11 +83,11 @@ describe('SumsubClient', () => {
       createResponse({ status: 201, bodyText: JSON.stringify({ id: 'applicant-1' }) }),
     );
 
-    const applicantId = await client.createApplicant(credentials(), 'individual-standard-v2', {
+    const applicant = await client.createApplicant(credentials(), 'individual-standard-v2', {
       externalUserId: 'user-1',
     });
 
-    expect(applicantId).toBe('applicant-1');
+    expect(applicant).toEqual({ applicantId: 'applicant-1', existing: false });
     expect(fetchMock).toHaveBeenCalledTimes(1);
 
     const [url, init] = fetchMock.mock.calls[0] as FetchCallArgs;
@@ -162,9 +162,33 @@ describe('SumsubClient', () => {
       }),
     );
 
-    const applicantId = await client.createApplicant(credentials(), 'individual-standard-v2', {});
+    const applicant = await client.createApplicant(credentials(), 'individual-standard-v2', {});
 
-    expect(applicantId).toBe('5f9d5aa70a7c6a0013dbd8ac');
+    expect(applicant).toEqual({ applicantId: '5f9d5aa70a7c6a0013dbd8ac', existing: true });
+  });
+
+  it('moveToLevel signs a POST to moveToLevel with the level name as a query parameter', async () => {
+    const client = new SumsubClient(createConfigService());
+    fetchMock.mockResolvedValueOnce(createResponse({ status: 200 }));
+
+    await client.moveToLevel(credentials(), 'applicant-1', 'individual standard');
+
+    const [url, init] = fetchMock.mock.calls[0] as FetchCallArgs;
+    const path = '/resources/applicants/applicant-1/moveToLevel?name=individual%20standard';
+    expect(url).toBe(`${BASE_URL}${path}`);
+    expect(init.method).toBe('POST');
+    expect(init.headers['X-App-Access-Sig']).toBe(
+      computeSignature('secret-key-1', init.headers['X-App-Access-Ts'], 'POST', path),
+    );
+  });
+
+  it('moveToLevel throws when Sumsub refuses the move', async () => {
+    const client = new SumsubClient(createConfigService());
+    fetchMock.mockResolvedValueOnce(createResponse({ status: 409 }));
+
+    await expect(client.moveToLevel(credentials(), 'applicant-1', 'level')).rejects.toBeInstanceOf(
+      SumsubUnavailableException,
+    );
   });
 
   it('throws a typed error naming the incomplete docSets on a 409 from finalizeSubmission', async () => {
@@ -341,6 +365,7 @@ describe('SumsubClient', () => {
       createResponse({
         status: 200,
         bodyText: JSON.stringify({
+          levelName: 'individual-standard-v2',
           reviewStatus: 'completed',
           reviewResult: {
             reviewAnswer: 'RED',
@@ -354,6 +379,7 @@ describe('SumsubClient', () => {
     const result = await client.findApplicantStatus(credentials(), 'applicant-1');
 
     expect(result).toEqual({
+      levelName: 'individual-standard-v2',
       reviewStatus: 'completed',
       reviewResult: {
         reviewAnswer: 'RED',

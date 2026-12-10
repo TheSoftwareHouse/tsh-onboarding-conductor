@@ -86,6 +86,26 @@ describe('VeriffClient', () => {
     expect(typeof parsed.verification.timestamp).toBe('string');
   });
 
+  it('sends endUserId inside verification when given', async () => {
+    const client = new VeriffClient(createConfigService());
+    fetchMock.mockResolvedValueOnce(
+      createResponse(201, JSON.stringify({ status: 'success', verification: { id: 's' } })),
+    );
+
+    await client.createSession(credentials, {
+      vendorData: 'v',
+      endUserId: 'customer-uuid',
+      person,
+    });
+
+    const [, init] = fetchMock.mock.calls[0] as FetchCallArgs;
+    const parsed = JSON.parse(Buffer.from(init.body as Uint8Array).toString()) as {
+      verification: Record<string, unknown>;
+    };
+
+    expect(parsed.verification.endUserId).toBe('customer-uuid');
+  });
+
   it('omits document when none is requested', async () => {
     const client = new VeriffClient(createConfigService());
     fetchMock.mockResolvedValueOnce(

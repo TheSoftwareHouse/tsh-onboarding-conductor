@@ -1278,7 +1278,11 @@ explicit and forcing the caller to handle each.
 2. Open a transaction. `SELECT … FOR NO KEY UPDATE` on the row and refresh the in-memory entity
    from what was locked. This is the concurrency control: two submits for the same onboarding
    serialize, and the second sees the first's committed state. `FOR NO KEY UPDATE` rather than
-   `FOR UPDATE` so it does not block rows referencing this one.
+   `FOR UPDATE` so it does not block rows referencing this one. When the onboarding has a customer,
+   `CustomersRepository.lockCustomerVerification` then takes `pg_advisory_xact_lock` on
+   `customer-verification:<customerId>`, so submits of one customer's onboardings serialize around
+   the KYC connector's open-verification check (§4). The lock covers every submit of an onboarding
+   with a customer, not only KYC steps, and is held across the provider calls of that submit.
 3. Snapshot pre-mutation status/step (used by the error-path webhook, §6).
 4. Reject if already `approved` or `completedAt != null` — `409 ONBOARDING_COMPLETED`.
 5. Reject a client submit while the row is parked: `pendingConnector` set and no
@@ -1902,14 +1906,56 @@ country throws, being an authoring defect rather than missing input. Only then d
 built only because the workflow step declares `async: true` ("Execution and chaining", above), not
 by anything the connector returns.
 
+**One customer, one open verification** ([0063](./decisions/0063-one-provider-applicant-per-customer.md)).
+`KycSubmission.customerId` is the onboarding's customer (`ConnectorExecutionContext.customerId`),
+`null` when it has none. Before any provider call, when `customerId` is set, `execute()` asks
+`AwaitingCallbackConnectorResolver.hasOpenVerification({customerId, connectorId,
+excludeOnboardingId})`: true when another unfinished onboarding of the customer is parked on this
+connector, or holds `kycOutcome: 'retry'` in its context from any KYC connector while its current
+step can still lead to a step bound to a KYC connector (a retry verdict clears the park while the
+person resubmits; once the workflow has moved past every KYC step, for example a retry routed to
+manual review and approved, the retry no longer blocks). Then nothing is sent and the step answers retryable
+`invalid-data` with reason `KYC_CUSTOMER_VERIFICATION_IN_PROGRESS` on the first document's
+`sourceField`, so the client sees `400 INVALID_STEP_DATA` and the onboarding stays on the step. It
+is a returned result, never a throw, because the executor retries a thrown adapter error and falls
+back to the next provider ([0007](./decisions/0007-bounded-in-process-connector-retries.md)). The same rule
+applies to Sumsub and Veriff. An abandoned waiting onboarding blocks its customer until an operator
+rejects it; automatic expiry is Story 4.13. The check reads `context` through the repository, not
+SQL, because `context` is encrypted when a key is configured. `OnboardingsService.submit` makes it
+race-free by taking `pg_advisory_xact_lock` on `customer-verification:<customerId>` right after
+`lockAndRefreshPreflight` (§3, step 2) when the onboarding has a customer, so two submits of one
+customer's onboardings cannot both pass; a park commits before the lock is released, and the check
+reads committed rows on its own connection. `one-applicant-per-customer.e2e-spec.ts` (e) holds this
+against PostgreSQL: two simultaneous submits through a slow connector, one parked and one refused.
+An onboarding with no customer is untouched.
+
+Three errors `provider.submit` may throw before any upload are caught inside `execute()`, like
+`KycDocumentUnsupportedError`, so the executor never retries them or falls back. Each answers
+retryable `invalid-data` on the first document field and is logged with ids only:
+`KycApplicantLevelMismatchError` → `KYC_APPLICANT_LEVEL_MISMATCH`, and
+`KycApplicantFinallyRejectedError` → `KYC_APPLICANT_FINALLY_REJECTED`, and
+`KycApplicantInReviewError` → `KYC_CUSTOMER_VERIFICATION_IN_PROGRESS`. Only `sumsub_kyc` throws them
+(below). A `rejected()` result is not used: KYC steps route only on `success` and `kycOutcome`, and
+`ConnectorRejectionReason` is a closed list in `@tsh/ddl-schema`.
+
 **`mapCallbackResult()`** is the same for every provider:
 
-1. `provider.parseCallback` reduces the webhook to a `KycCallbackEvent`: `onboardingId`, an optional
-   `providerReference`, `actionable`, and an opaque `hint` the provider reads back later.
-2. An `onboardingId` that is not a UUID can match no onboarding and must not reach a UUID column as
-   a cast error: it throws `ConnectorCallbackAlreadyAppliedError`, which the webhook route answers
-   with `204` (§5).
-3. `AwaitingCallbackConnectorResolver.findConnector({onboardingId, connectorId})` loads the
+1. `provider.parseCallback` reduces the webhook to a `KycCallbackEvent`: an optional `onboardingId`
+   (what the provider echoed, which may be a customer id), an optional `providerReference`,
+   `actionable`, and an opaque `hint` the provider reads back later.
+2. The kernel looks for the onboarding by reference first.
+   `AwaitingCallbackConnectorResolver.findConnectorByReference({connectorId, providerReference})`
+   reads the unfinished onboardings whose `pending_connector->>'connectorId'` and
+   `->>'providerReference'` match (the index of migration `0008`, §9) and resolves the one match as
+   `findConnector` does. Several matches log `KYC_CALLBACK_REFERENCE_AMBIGUOUS` (ids only) and
+   resolve to `undefined`; the customer rule above means a park written after 0063 never produces
+   them. When the event carries no reference, or nothing matches, the kernel falls back to the
+   echoed `onboardingId`, which must be a UUID (a value that is not one can match no onboarding and
+   must not reach a UUID column as a cast error), then `findConnector`. A park written before 0063
+   holds an applicant id as its reference and its own onboarding id is what Sumsub echoes, so
+   either lookup finds it. A customer id echoed with no reference matches no onboarding. No match
+   throws `ConnectorCallbackAlreadyAppliedError`, which the webhook route answers with `204` (§5).
+3. `findConnector({onboardingId, connectorId})` loads the
    onboarding, resolves its workflow, finds the current step and answers **only from the persisted
    park** (§5): the connector's `order` and the `pendingConnector` record the callback is
    correlated against, or `undefined` when the onboarding is gone, terminal, has moved past this
@@ -1917,8 +1963,9 @@ by anything the connector returns.
    on the step with no park (a retry verdict cleared it and the client has not resubmitted) logs
    `AWAITING_CALLBACK_PARK_NOT_RECORDED` at warn and resolves to `undefined` too. `undefined`
    throws `ConnectorCallbackAlreadyAppliedError`, which the webhook route acknowledges with `204`;
-   that is the redelivery guard. The callback's own id for the onboarding **is** the onboarding id
-   the provider was given at submit, so correlation needs nothing from the webhook body beyond it.
+   that is the redelivery guard. Every later use of the onboarding's id (`decide`, the re-park, the
+   log lines) takes it from the resolved onboarding, never from the event, so a customer id echoed
+   by the provider cannot reach them.
 4. An event with `actionable: false` re-parks the step with nothing applied (`KYC_CALLBACK_ACKNOWLEDGED`
    at debug). So does an event whose `providerReference` differs from the one recorded on the parked
    connector, compared **before** the verdict is fetched — a late decision for a session a provider
@@ -2030,14 +2077,44 @@ not equality — the reverse is legal, a level carries steps the connector uploa
 declares no `QUESTIONNAIRE` docSet. The check is **not cached**: it runs on every execution, so a
 level changed at Sumsub after the first fetch is never missed. The documents are read from object
 storage before it, the check still precedes `createApplicant`, so a drift costs nothing at Sumsub. It
-then creates the applicant (`externalUserId` is the onboarding id), uploads each document with its
-country converted to alpha-3, submits the questionnaire and finalizes. The `providerReference` is the
-applicant id.
+then creates the applicant, uploads each document with its country converted to alpha-3, submits
+the questionnaire and finalizes. `externalUserId` is the **customer id** when the onboarding has a
+customer and the onboarding id otherwise, so every onboarding of one customer reaches one applicant:
+`createApplicant` answers `409` for an existing `externalUserId` and returns that applicant's id
+(`{applicantId, existing}`). The `providerReference` is the applicant id.
+
+When `createApplicant` returned an existing applicant and the onboarding has a customer, `submit`
+reads its status (`GET /resources/applicants/{id}/status`) before any upload. A fresh applicant, and
+an onboarding without a customer resubmitting to its own applicant after a retry, cost no extra call
+and behave as before:
+
+- review `pending`, `queued` or `prechecked` → `KycApplicantInReviewError`
+  (`KYC_CUSTOMER_VERIFICATION_IN_PROGRESS`): the provider still reviews an earlier submission, for
+  example of an onboarding an operator has just rejected. `onHold` is not among them: an operator
+  decides an on-hold verdict in the panel and nothing takes the applicant off hold at Sumsub, so the
+  applicant is used as a reviewed one (not yet checked against live Sumsub);
+
+- last review `RED` with `reviewRejectType` `FINAL` → `KycApplicantFinallyRejectedError`
+  (`KYC_APPLICANT_FINALLY_REJECTED`): a finally rejected customer stays rejected, nothing is
+  uploaded, and the onboarding stays on the step;
+- a `levelName` other than the step's → by the optional
+  `providerConfig` key `existingApplicantLevel`, authored under the step's `connector.config` (the
+  step's own config refuses it), `"refuse"` (the default) throws
+  `KycApplicantLevelMismatchError` (`KYC_APPLICANT_LEVEL_MISMATCH`), and `"move"` calls
+  `SumsubClient.moveToLevel` (`POST /resources/applicants/{id}/moveToLevel?name=<levelName>`) and
+  continues; an applicant `onHold`, which Sumsub does not move, is refused as a mismatch instead and
+  logged as `SUMSUB_APPLICANT_ON_HOLD_NOT_MOVED`. Moving is the consumer's choice, never imposed: a workflow meant to take a verified
+  customer to another level (enhanced due diligence, say) opts in, and the applicant then stays on
+  that level for the customer's later onboardings (ADR 0063 point 6). A status without `levelName` skips
+  this check and logs `SUMSUB_APPLICANT_LEVEL_UNKNOWN`. Any other value fails
+  `validateDeclaration` at startup. Not yet checked against live Sumsub: that the status carries
+  `levelName`, and that a duplicate `externalUserId` answers `409`.
 
 `parseCallback` asserts `X-Payload-Digest-Alg` is `HMAC_SHA256_HEX`
 (`SumsubCallbackDigestAlgorithmMismatchError` otherwise — a real downgrade already fails the HMAC
-check; this makes the error precise), and takes the onboarding id from `externalUserId` and the
-reference from `applicantId`. Event classification: `applicantReviewed` is actionable;
+check; this makes the error precise), and takes the reference from `applicantId` and
+`externalUserId` as the event's candidate onboarding id, which is a customer id once one is linked
+(the kernel decides by reference first, above). Event classification: `applicantReviewed` is actionable;
 `applicantOnHold` and `applicantAwaitingService` are actionable and decided without a read-back, as
 `needs_review` with reason `on_hold_or_awaiting_service`; every other `type`, including one Sumsub
 invents later, is acknowledged and dropped.
@@ -2093,8 +2170,9 @@ the engine creates a session, uploads the images the applicant already captured,
 single-use, and a resubmission after a `resubmission_requested` decision is a new verification
 (which also lets the kernel's own counter, not a Veriff state machine, give the cap).
 
-1. `POST /v1/sessions` with `verification: {vendorData, person, timestamp}`. `vendorData` is the
-   **onboarding id**; `person` is `{firstName, lastName, dateOfBirth}`. A `document: {type,
+1. `POST /v1/sessions` with `verification: {vendorData, endUserId?, person, timestamp}`. `vendorData` is the
+   **onboarding id**, and `endUserId` is the **customer id** when the onboarding has one (omitted
+   otherwise), which groups one customer's sessions at Veriff; `person` is `{firstName, lastName, dateOfBirth}`. A `document: {type,
 country}` prefill is added only when every identity upload agrees on one document type among
    `ID_CARD`, `PASSPORT`, `DRIVERS_LICENSE` and `RESIDENCE_PERMIT` (country alpha-2); a workflow
    offering a choice of document leaves Veriff to detect it. Logged as `VERIFF_SESSION_CREATED`.
@@ -2793,6 +2871,16 @@ adds a nullable, unused `"parentId"` to `auth."organization"`, a self-reference 
 `ON DELETE RESTRICT`; no route, DTO or panel screen reads or writes it. An insert that omits
 `organization_id` fails on the constraint, so a replica still running the previous version cannot
 insert once the migration has run.
+
+**Park lookup.** `0008_index_onboardings_pending_connector_reference`
+([0063](decisions/0063-one-provider-applicant-per-customer.md)) creates the partial expression index
+`idx_onboardings_pending_connector_reference` on `onboardings ((pending_connector->>'connectorId'),
+(pending_connector->>'providerReference')) WHERE pending_connector IS NOT NULL`, which
+`AwaitingCallbackConnectorResolver.findConnectorByReference` queries with the same expressions (§4).
+It is a plain `CREATE INDEX`: the engine runs every migration in one transaction, where
+`CONCURRENTLY` is refused, and `SET LOCAL lock_timeout = '5s'` turns a blocked lock into a failed
+boot. `down` drops it. No column and no table is added: the customer id is the identity at the
+provider.
 
 No migration has ever run against a deployed environment, so the incremental history (fifteen
 files, `0001_init` to `0033_add_onboardings_created_at_index`) was folded into this one: it states

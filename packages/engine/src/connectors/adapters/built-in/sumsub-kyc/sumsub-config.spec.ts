@@ -41,6 +41,7 @@ describe('parseSumsubConfig', () => {
       levelName: 'individual-standard-v2',
       sourceKey: 'sumsub',
       questionnaireDefinitionId: 'onboardingQuestionnaire',
+      existingApplicantLevel: 'refuse',
       documents: [
         {
           payloadField: 'idFrontDocumentId',
@@ -239,7 +240,28 @@ describe('parseSumsubProviderConfig', () => {
     ).toEqual({
       levelName: 'individual-standard-v2',
       questionnaireDefinitionId: 'onboardingQuestionnaire',
+      existingApplicantLevel: 'refuse',
     });
+  });
+
+  it('reads existingApplicantLevel "move"', () => {
+    expect(
+      parseSumsubProviderConfig({
+        levelName: 'individual-standard-v2',
+        questionnaireDefinitionId: 'onboardingQuestionnaire',
+        existingApplicantLevel: 'move',
+      }).existingApplicantLevel,
+    ).toBe('move');
+  });
+
+  it.each(['merge', '', 1, null])('refuses existingApplicantLevel %p', (value) => {
+    expect(() =>
+      parseSumsubProviderConfig({
+        levelName: 'individual-standard-v2',
+        questionnaireDefinitionId: 'onboardingQuestionnaire',
+        existingApplicantLevel: value,
+      }),
+    ).toThrow(/existingApplicantLevel/);
   });
 
   it.each(['levelName', 'questionnaireDefinitionId'])('refuses a missing %s', (missingKey) => {
