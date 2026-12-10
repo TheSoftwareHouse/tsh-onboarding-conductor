@@ -58,7 +58,7 @@ Each of these produces a document that compiles, and most of them one that boots
   `retry.SELFIE` and `retry.QUESTIONNAIRE` do return to the step that owns the data.
 - **A document holds at most one `kyc-identity-verification` step.** It declares the five callback
   fields (`kycOutcome`, `kycAttemptCount` and the rest) the adapter emits, and field names are unique document-wide.
-- **`decision`, `risk-score` and `create-customer` cost the customer an empty POST.** They collect
+- **`decision`, `risk-score`, `create-customer` and `create-business` cost the customer an empty POST.** They collect
   nothing and the engine advances only on a submit. Prefer a specialized step's own ports, or a conditional edge.
 - **A document holds at most one `create-customer` step.** Its one optional config key is
   `acceptExisting`. The engine creates the onboarding's customer when a submit at it is accepted, so
@@ -72,6 +72,13 @@ Each of these produces a document that compiles, and most of them one that boots
   refused. Never write that root beside a `create-customer` step, and never give it a `step`: the
   compile fails with `INVALID_VALUE`. The compiler derives `creates` and `either` from the step, so
   do not hand-write them.
+- **A document holds at most one `create-business` step, and never a customer declaration beside
+  it.** The step has no config and the compiler derives the root `business` from it, so do not
+  hand-write that root. The engine creates the onboarding's business when a submit at the step is
+  accepted; it stays if the onboarding later ends `rejected` or `invalid`. A start may carry
+  `businessExternalId` only for a workflow that has the step. A `create-business` step beside a
+  `create-customer` step, or beside a root `customer` in any mode, fails the compile with
+  `INVALID_VALUE` at the `create-business` step.
 - **`otp-verify` sends to a canonical field, not a configured one.** `sms` resolves
   `phoneNumber`, `email` resolves `email`; if no ancestor publishes it the document fails at load.
   Set `recipientField` when the value lives under another name.

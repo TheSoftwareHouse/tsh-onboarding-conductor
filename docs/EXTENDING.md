@@ -503,7 +503,7 @@ to a list of these one step at a time. Its transitions name compiled step names 
 so it is opaque to a builder, and its config is validated against the compiled schema's own
 definitions, so a mistake is reported at `steps[i].config.…`.
 
-`decision`, `risk-score` and `create-customer` collect nothing, and the engine advances an onboarding only on a
+`decision`, `risk-score`, `create-customer` and `create-business` collect nothing, and the engine advances an onboarding only on a
 submit, so each costs the customer an extra empty `POST /submit`. Prefer a specialized step's own
 ports where you can — `document-choice` routes on the same submit that collects the choice — or a
 **conditional edge**, which forks any port without a step of its own:

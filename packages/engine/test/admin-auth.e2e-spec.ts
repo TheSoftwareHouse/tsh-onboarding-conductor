@@ -272,6 +272,7 @@ describe('Admin endpoint authentication (e2e)', () => {
           'agreement:write',
           'customer:read',
           'customer:write',
+          'business:read',
         ],
       });
 
@@ -312,6 +313,7 @@ describe('Admin endpoint authentication (e2e)', () => {
           'connector:write',
           'customer:read',
           'customer:write',
+          'business:read',
           'audit:read',
           'member:update',
           'invitation:create',
