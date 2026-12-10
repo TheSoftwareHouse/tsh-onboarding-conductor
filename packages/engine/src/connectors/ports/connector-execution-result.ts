@@ -97,6 +97,20 @@ export class ConnectorExecutionResult {
     );
   }
 
+  /** The same outcome, also reporting deliveries that earlier slots of the step made. */
+  withCustomerDataDeliveries(
+    customerDataDeliveries: readonly CustomerDataDelivery[],
+  ): ConnectorExecutionResult {
+    return new ConnectorExecutionResult(
+      this.status,
+      this.errors,
+      this.reason,
+      this.metadata,
+      this.pending,
+      [...customerDataDeliveries, ...(this.customerDataDeliveries ?? [])],
+    );
+  }
+
   isAccepted(): boolean {
     return this.status === 'accepted';
   }

@@ -2035,6 +2035,42 @@ describe('Workflow', () => {
     expect(result.getCustomerDataDeliveries()).toEqual(deliveries);
   });
 
+  it.each([
+    ['an invalid', ConnectorExecutionResult.invalid],
+    [
+      'a non-retryable invalid-data',
+      (metadata?: Readonly<Record<string, unknown>>) =>
+        ConnectorExecutionResult.invalidData({ email: ['INVALID'] }, metadata),
+    ],
+  ])(
+    "carries the connector outcome's customer data deliveries onto the terminal invalid state of %s outcome",
+    async (_label, createOutcome) => {
+      const deliveries = [
+        {
+          connectorName: 'crm',
+          connectorId: 'http_customer_data',
+          deliveredAt: new Date('2026-07-20T10:00:00.000Z'),
+        },
+      ];
+      (connectorExecutionPort.execute as jest.Mock).mockResolvedValueOnce(
+        createOutcome().withCustomerDataDeliveries(deliveries),
+      );
+
+      const result = await workflow.evaluate({
+        currentStep: 'collect_email',
+        submittedData: { email: 'person@example.com' },
+        onboardingContext: {},
+        onboardingId: 'onboarding-123',
+        onboardingScores: {},
+        customerId: null,
+        customerExternalId: null,
+      });
+
+      expect(result.isTerminalInvalid()).toBe(true);
+      expect(result.getCustomerDataDeliveries()).toEqual(deliveries);
+    },
+  );
+
   it('carries no customer data deliveries onto a parked evaluation', async () => {
     (connectorExecutionPort.execute as jest.Mock).mockResolvedValueOnce(
       ConnectorExecutionResult.pending({

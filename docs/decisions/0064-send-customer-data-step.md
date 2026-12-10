@@ -120,11 +120,15 @@ makes every failed one visible to the operator. Whether the local record is kept
 
 ## Consequences
 
-- **Duplicates are possible, so the client must deduplicate.** A timeout after the endpoint
-  stored the data, a retry, or a `2xx` followed by a failed commit can deliver the same data
-  twice. The `Idempotency-Key` header names the onboarding and step, and the guide tells the
-  client to deduplicate on it.
-- A delivery connector followed, in the same step, by a connector that parks is sent but not
+- **Duplicates are possible, so the client must store the data under its key and replace it.**
+  A timeout after the endpoint stored the data, a retry, or a `2xx` followed by a failed commit
+  can deliver the same data twice. The `Idempotency-Key` header names the onboarding and step, so
+  it is also the same when a workflow loops back through the step and sends corrected data. The
+  guide therefore tells the client to upsert on the key, replacing what it holds, rather than to
+  ignore a repeat.
+- A later slot of the same step that rejects or answers `invalid` still carries the earlier
+  deliveries, so they are recorded with the rejection or terminal invalid state. A delivery
+  connector followed, in the same step, by a connector that parks is sent but not
   recorded: the park applies no transition, so no `customer_data_deliveries` row is written.
   `send-customer-data` has one slot and is unaffected; a `connector-call` step that mixes both
   should put delivery in its own step.

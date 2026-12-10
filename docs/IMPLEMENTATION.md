@@ -1928,13 +1928,17 @@ reports `{ connectorName, connectorId, deliveredAt }` on the result (`connectorI
 that ran, which a fallback may make differ from the declared one). `OnboardingsService` then writes,
 in the transaction of the step's transition, one `customer_data_deliveries` row (§9) and one
 `customer_data.delivered` audit row per delivery. A failed delivery leaves no row.
-A delivery connector followed in the same step by a connector that parks is sent but not recorded,
-because a park applies no transition; put delivery in its own step (`send-customer-data` has one
-slot and is unaffected).
+A later slot that rejects or answers `invalid` (or a non-retryable `invalid-data`) still carries the
+deliveries made before it, so the rejection or terminal invalid state records them. A delivery
+connector followed in the same step by a connector that parks is sent but not recorded, because a
+park applies no transition; put delivery in its own step (`send-customer-data` has one slot and is
+unaffected).
 
 **Duplicates are possible.** A timeout after the endpoint stored the data, a retry, or a `2xx`
-followed by a failed commit can deliver the same data twice, so the receiver deduplicates on
-`Idempotency-Key`. The request is not signed. The reader-facing description is the guide
+followed by a failed commit can deliver the same data twice, so the receiver stores the data under
+`Idempotency-Key` and replaces it when the key repeats. The key is the same on every pass through the
+step, so a workflow that loops back and sends corrected data reuses it; replacing, not ignoring, the
+repeat keeps the correction. The request is not signed. The reader-facing description is the guide
 `packages/docs/docs/guides/sending-customer-data.md`.
 
 ### The KYC connector

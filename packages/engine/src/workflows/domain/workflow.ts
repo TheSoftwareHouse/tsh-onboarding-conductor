@@ -537,10 +537,11 @@ export class Workflow {
           });
 
       if (outcome.isInvalid()) {
-        return WorkflowEvaluationResult.terminalInvalid('UNKNOWN_STATE', {
-          appliedStep: currentStep.name,
-          nextState: terminalInvalidState,
-        });
+        return WorkflowEvaluationResult.terminalInvalid(
+          'UNKNOWN_STATE',
+          { appliedStep: currentStep.name, nextState: terminalInvalidState },
+          outcome.customerDataDeliveries,
+        );
       }
 
       if (outcome.isInvalidData()) {
@@ -551,10 +552,11 @@ export class Workflow {
           );
         }
 
-        return WorkflowEvaluationResult.terminalInvalid('UNKNOWN_STATE', {
-          appliedStep: currentStep.name,
-          nextState: terminalInvalidState,
-        });
+        return WorkflowEvaluationResult.terminalInvalid(
+          'UNKNOWN_STATE',
+          { appliedStep: currentStep.name, nextState: terminalInvalidState },
+          outcome.customerDataDeliveries,
+        );
       }
 
       customerDataDeliveries = outcome.customerDataDeliveries ?? [];
@@ -627,20 +629,22 @@ export class Workflow {
         });
       }
 
-      return WorkflowEvaluationResult.terminalInvalid('UNKNOWN_STATE', {
-        appliedStep: currentStep.name,
-        nextState: terminalInvalidState as WorkflowNextState,
-      });
+      return WorkflowEvaluationResult.terminalInvalid(
+        'UNKNOWN_STATE',
+        { appliedStep: currentStep.name, nextState: terminalInvalidState as WorkflowNextState },
+        customerDataDeliveries,
+      );
     }
 
     const targetName = transition.target ?? null;
 
     const target = targetName === null ? currentStep : this.stepsByName[targetName];
     if (!target) {
-      return WorkflowEvaluationResult.terminalInvalid('UNKNOWN_STATE', {
-        appliedStep: currentStep.name,
-        nextState: terminalInvalidState as WorkflowNextState,
-      });
+      return WorkflowEvaluationResult.terminalInvalid(
+        'UNKNOWN_STATE',
+        { appliedStep: currentStep.name, nextState: terminalInvalidState as WorkflowNextState },
+        customerDataDeliveries,
+      );
     }
 
     const terminal = target.isTerminal;

@@ -105,6 +105,7 @@ export class WorkflowEvaluationResult {
   static terminalInvalid(
     reason: WorkflowEvaluationInvalidReason,
     projection: WorkflowTerminalInvalidProjection,
+    customerDataDeliveries: readonly CustomerDataDelivery[] = [],
   ): WorkflowEvaluationResult {
     return new WorkflowEvaluationResult(
       'terminal-invalid',
@@ -115,6 +116,8 @@ export class WorkflowEvaluationResult {
       undefined,
       {},
       reason,
+      undefined,
+      customerDataDeliveries,
     );
   }
 

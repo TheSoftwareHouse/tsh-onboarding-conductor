@@ -292,17 +292,12 @@ export class WorkflowConnectorExecutorService implements ConnectorExecutionPort,
       };
       const result = await this.attemptDeclaration(slot, 0, FIRST_CONNECTOR_ATTEMPT);
 
-      if (result.isRejected() && result.reason !== undefined && customerDataDeliveries.length > 0) {
-        // Earlier slots already delivered; the rejection must still report them so they are recorded.
-        return ConnectorExecutionResult.rejected(
-          result.reason,
-          result.metadata,
-          customerDataDeliveries,
-        );
-      }
-
       if (!result.isAccepted()) {
-        return result;
+        // Earlier slots already delivered. A rejection or an invalid outcome still moves the
+        // onboarding, so it reports them for the submit to record; a park applies nothing.
+        return customerDataDeliveries.length > 0 && !result.isPending()
+          ? result.withCustomerDataDeliveries(customerDataDeliveries)
+          : result;
       }
 
       customerDataDeliveries.push(...(result.customerDataDeliveries ?? []));

@@ -5,7 +5,7 @@ sidebar_label: Sending customer data
 description: Send a customer's collected data to your own endpoint with a send-customer-data step, and handle the duplicates and the 502 a failed delivery can cause.
 ---
 
-→ To send a customer's collected data to your own system, add a `send-customer-data` step after `create-customer`, set your endpoint in the `http_customer_data` connector settings, and make your endpoint deduplicate on the `Idempotency-Key` header. If your endpoint does not acknowledge the data, the submit answers `502` and the front end or BFF submits the same step again.
+→ To send a customer's collected data to your own system, add a `send-customer-data` step after `create-customer`, set your endpoint in the `http_customer_data` connector settings, and make your endpoint store the data keyed by the `Idempotency-Key` header, replacing what it holds under a key it has seen. If your endpoint does not acknowledge the data, the submit answers `502` and the front end or BFF submits the same step again.
 
 ## The workflow fragment
 
@@ -75,9 +75,9 @@ The ids differ on every run. `externalId` is `null` when the onboarding started 
 
 Answer with any `2xx` once you have stored the data. Anything else is a failed delivery: a `3xx`, `4xx` or `5xx`, a connection error, or no answer within `HTTP_CONNECTOR_TIMEOUT_MS`.
 
-## Deduplicate on the `Idempotency-Key`
+## Store the data under its `Idempotency-Key`
 
-Your endpoint can receive the same delivery twice. This happens when your answer arrives too late and the step is submitted again, when the step's retry policy repeats the call, or when your `2xx` reaches the engine but its database commit then fails. Store the `Idempotency-Key` with the customer's data, and when a key you have already stored arrives again, answer `2xx` without writing a second copy.
+Your endpoint can receive the same delivery twice. This happens when your answer arrives too late and the step is submitted again, when the step's retry policy repeats the call, or when your `2xx` reaches the engine but its database commit then fails. Store the customer's data under its `Idempotency-Key`, and when a key you have already stored arrives again, replace what you hold under it with the new data and answer `2xx`. Do not keep the first copy and ignore the repeat: a workflow that loops back through the step, for a correction, sends the corrected data under the same key.
 
 ## When delivery fails
 

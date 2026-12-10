@@ -1251,6 +1251,30 @@ describe('WorkflowConnectorExecutorService', () => {
       ]);
     });
 
+    it.each([
+      ['invalid', () => ConnectorExecutionResult.invalid()],
+      ['invalid-data', () => ConnectorExecutionResult.invalidData({ recipient: ['REQUIRED'] })],
+    ])('carries earlier deliveries onto a later slot that returns %s', async (status, outcome) => {
+      const delivery = createDeliveryConnector('first_delivery');
+      const invalid = createConnector('invalid', 'invalid');
+      invalid.execute.mockResolvedValue(outcome());
+      const service = createService([delivery, invalid] as ConnectorAdapterCollection);
+
+      const result = await service.execute(
+        [
+          deliveryDeclaration('first_delivery', { order: 1 }),
+          declaration({ name: 'invalid', id: 'invalid', order: 2, fieldMapping: {} }),
+        ],
+        {},
+        execution,
+      );
+
+      expect(result.status).toBe(status);
+      expect(result.customerDataDeliveries?.map(({ connectorId }) => connectorId)).toEqual([
+        'first_delivery',
+      ]);
+    });
+
     it('carries no deliveries onto a later slot that parks', async () => {
       const delivery = createDeliveryConnector('first_delivery');
       const parking = createConnector('parking', 'parking');
