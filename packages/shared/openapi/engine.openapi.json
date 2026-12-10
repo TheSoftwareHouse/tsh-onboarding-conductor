@@ -12962,6 +12962,26 @@
           }
         ]
       },
+      "WorkflowDocument_localRecordDeclaration": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "step",
+          "localRecord"
+        ],
+        "properties": {
+          "step": {
+            "type": "string",
+            "minLength": 1
+          },
+          "localRecord": {
+            "enum": [
+              "full",
+              "essentials"
+            ]
+          }
+        }
+      },
       "WorkflowDocument_agreementDeclaration": {
         "type": "object",
         "additionalProperties": false,
@@ -15417,6 +15437,13 @@
                           }
                         }
                       }
+                    },
+                    "localRecord": {
+                      "enum": [
+                        "full",
+                        "essentials"
+                      ],
+                      "description": "Keep the full local record or only the essentials after sending"
                     }
                   }
                 }
@@ -15743,6 +15770,13 @@
           },
           "customer": {
             "$ref": "#/components/schemas/CompiledWorkflowDocument_customerDeclaration"
+          },
+          "localRecords": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "$ref": "#/components/schemas/CompiledWorkflowDocument_localRecordDeclaration"
+            }
           },
           "steps": {
             "type": "array",
@@ -16498,6 +16532,26 @@
             }
           }
         ]
+      },
+      "CompiledWorkflowDocument_localRecordDeclaration": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "step",
+          "localRecord"
+        ],
+        "properties": {
+          "step": {
+            "type": "string",
+            "minLength": 1
+          },
+          "localRecord": {
+            "enum": [
+              "full",
+              "essentials"
+            ]
+          }
+        }
       },
       "CompiledWorkflowDocument_agreementDeclaration": {
         "type": "object",

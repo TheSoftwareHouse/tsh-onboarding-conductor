@@ -1,6 +1,6 @@
 import type { CompiledWorkflowDefinition, NormalizedWorkflowStep } from '../workflow-contract';
 import { WorkflowInvalidError } from '../workflow-invalid.error';
-import { normalizeWorkflowCustomer } from './customer.normalizer';
+import { normalizeWorkflowCustomer, normalizeWorkflowLocalRecords } from './customer.normalizer';
 
 const expectReason = (fn: () => unknown, reason: string): void => {
   try {
@@ -219,5 +219,52 @@ describe('normalizeWorkflowCustomer — customer_data_delivery', () => {
     ]);
 
     expect(normalizeWorkflowCustomer(definition, steps, 'create')).toBeUndefined();
+  });
+});
+
+describe('normalizeWorkflowLocalRecords', () => {
+  const send = buildStep('send', [], [deliveryConnector()]);
+  const sendOnly = { send, register };
+  const build = (localRecords: unknown): CompiledWorkflowDefinition =>
+    ({ ...buildDefinition(), localRecords }) as CompiledWorkflowDefinition;
+
+  it('is empty on a workflow declaring none', () => {
+    expect(normalizeWorkflowLocalRecords(buildDefinition(), sendOnly)).toEqual([]);
+  });
+
+  it('carries a declaration on a delivery step through', () => {
+    const entries = [{ step: 'send', localRecord: 'essentials' }];
+
+    expect(normalizeWorkflowLocalRecords(build(entries), sendOnly)).toEqual(entries);
+  });
+
+  it('rejects a step the workflow does not have', () => {
+    expectReason(
+      () =>
+        normalizeWorkflowLocalRecords(build([{ step: 'missing', localRecord: 'full' }]), sendOnly),
+      'UNKNOWN_TARGET',
+    );
+  });
+
+  it('rejects a step with no customer_data_delivery connector', () => {
+    expectReason(
+      () =>
+        normalizeWorkflowLocalRecords(build([{ step: 'register', localRecord: 'full' }]), sendOnly),
+      'INVALID_VALUE',
+    );
+  });
+
+  it('rejects the same step declared twice', () => {
+    expectReason(
+      () =>
+        normalizeWorkflowLocalRecords(
+          build([
+            { step: 'send', localRecord: 'full' },
+            { step: 'send', localRecord: 'essentials' },
+          ]),
+          sendOnly,
+        ),
+      'INVALID_VALUE',
+    );
   });
 });

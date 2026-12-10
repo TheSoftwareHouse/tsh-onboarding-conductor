@@ -10,6 +10,7 @@ import {
   type RawWorkflowStepEdgeArm,
   type RawWorkflowTransition,
   type WorkflowCustomerDeclaration,
+  type WorkflowLocalRecordDeclaration,
 } from '../workflow-contract';
 import { failWorkflow, type WorkflowInvalidPath } from '../workflow-invalid.error';
 import {
@@ -356,6 +357,22 @@ export const compileWorkflowReport = (input: unknown): WorkflowCompilationReport
       failWorkflow('UNKNOWN_TARGET', `agreements[${index}].step`),
   }));
 
+  // Published by the steps that set it; each is rewritten to the compiled entry step, as `customer` is.
+  const localRecords: WorkflowLocalRecordDeclaration[] = [];
+
+  for (const entry of resolved) {
+    const { localRecord } = entry.definition.publish?.(entry.config) ?? {};
+
+    if (localRecord !== undefined) {
+      localRecords.push({
+        step:
+          entryStepByName.get(entry.step.name) ??
+          failWorkflow('UNKNOWN_TARGET', 'localRecords.step'),
+        localRecord,
+      });
+    }
+  }
+
   return {
     definition: {
       id: definition.id,
@@ -366,6 +383,7 @@ export const compileWorkflowReport = (input: unknown): WorkflowCompilationReport
       ...(definition.scoring === undefined ? {} : { scoring: definition.scoring }),
       ...(agreements === undefined ? {} : { agreements }),
       ...(customer === undefined ? {} : { customer }),
+      ...(localRecords.length === 0 ? {} : { localRecords }),
       steps,
     },
     steps: resolved.map((entry) => ({

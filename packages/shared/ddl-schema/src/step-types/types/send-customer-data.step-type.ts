@@ -1,3 +1,4 @@
+import { LOCAL_RECORD_VALUES, type LocalRecord } from '../../customers/local-record';
 import {
   CUSTOMER_DATA_DELIVERY_CONNECTOR_TYPE,
   type CompiledWorkflowStep,
@@ -20,6 +21,7 @@ import type {
   StepFieldMap,
   WorkflowStepCompilationContext,
   WorkflowStepPort,
+  StepPublication,
   WorkflowStepTypeDefinition,
 } from '../step-type.port';
 
@@ -36,6 +38,8 @@ const CUSTOMER_DATA_DELIVERY_SLOT: StepConnectorSlot = {
 
 export type SendCustomerDataStepConfig = {
   readonly connector: StepConnectorBinding;
+  /** Whether the local record is kept after sending. Absent: the organization's default applies. */
+  readonly localRecord?: LocalRecord;
 };
 
 /**
@@ -54,6 +58,10 @@ export const sendCustomerDataStepTypeDefinition = {
       required: ['connector'],
       properties: {
         connector: connectorBindingSchema(CUSTOMER_DATA_DELIVERY_SLOT),
+        localRecord: {
+          enum: [...LOCAL_RECORD_VALUES],
+          description: 'Keep the full local record or only the essentials after sending',
+        },
       },
     };
   },
@@ -65,7 +73,19 @@ export const sendCustomerDataStepTypeDefinition = {
       fail('INVALID_VALUE');
     }
 
-    return { connector };
+    if (
+      source.localRecord !== undefined &&
+      !LOCAL_RECORD_VALUES.includes(source.localRecord as LocalRecord)
+    ) {
+      fail('INVALID_VALUE');
+    }
+
+    return source.localRecord === undefined
+      ? { connector }
+      : { connector, localRecord: source.localRecord as LocalRecord };
+  },
+  publish(config): StepPublication {
+    return config.localRecord === undefined ? {} : { localRecord: config.localRecord };
   },
   listPorts(): readonly WorkflowStepPort[] {
     return SINGLE_OUTCOME_PORTS;

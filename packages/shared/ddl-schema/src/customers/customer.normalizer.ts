@@ -5,6 +5,7 @@ import {
   type CompiledWorkflowDefinition,
   type NormalizedWorkflowStep,
   type WorkflowCustomerDeclaration,
+  type WorkflowLocalRecordDeclaration,
 } from '../workflow-contract';
 import { buildGuaranteedPredecessorsByStepName } from '../transitions/step-graph';
 import { failWorkflow } from '../workflow-invalid.error';
@@ -113,4 +114,38 @@ const normalizeCustomerDeclaration = (
     mode: mode as typeof CUSTOMER_MODE.creates | typeof CUSTOMER_MODE.either,
     step: step as string,
   };
+};
+
+/**
+ * Normalizes the root `localRecords`: each entry names a step that sends the customer's data, so it
+ * must carry a `customer_data_delivery` connector, and a step is named once.
+ */
+export const normalizeWorkflowLocalRecords = (
+  definition: CompiledWorkflowDefinition,
+  stepsByName: Readonly<Record<string, NormalizedWorkflowStep>>,
+): readonly WorkflowLocalRecordDeclaration[] => {
+  const seen = new Set<string>();
+
+  return (definition.localRecords ?? []).map(({ step, localRecord }, index) => {
+    const path = `localRecords[${index}].step`;
+    const normalized = Object.prototype.hasOwnProperty.call(stepsByName, step)
+      ? stepsByName[step]
+      : undefined;
+
+    if (normalized === undefined) {
+      return failWorkflow('UNKNOWN_TARGET', path);
+    }
+
+    if (!carriesCustomerDataDelivery(normalized)) {
+      return failWorkflow('INVALID_VALUE', path);
+    }
+
+    if (seen.has(step)) {
+      failWorkflow('INVALID_VALUE', path);
+    }
+
+    seen.add(step);
+
+    return { step, localRecord };
+  });
 };
