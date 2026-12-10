@@ -1,4 +1,4 @@
-import { ValidateLocalRecordCheck0012 } from './migrations/0012_validate_local_record_check';
+import { ValidateLocalRecordCheck0013 } from './migrations/0013_validate_local_record_check';
 
 // Sits beside the migrations directory rather than in it: the migrations glob loads every file
 // there as a migration, and a spec is not one.
@@ -8,16 +8,16 @@ const normalize = (sql: string): string => sql.replace(/\s+/g, ' ').trim();
 const runMigration = async (direction: 'up' | 'down'): Promise<string[]> => {
   const query = jest.fn<Promise<unknown>, [string]>(async () => undefined);
 
-  await new ValidateLocalRecordCheck0012()[direction]({ query } as never);
+  await new ValidateLocalRecordCheck0013()[direction]({ query } as never);
 
   return query.mock.calls.map(([sql]) => normalize(sql));
 };
 
-describe('0012_validate_local_record_check', () => {
+describe('0013_validate_local_record_check', () => {
   it('is named for TypeORM to run it in sequence', () => {
-    expect(ValidateLocalRecordCheck0012.name).toBe('ValidateLocalRecordCheck0012');
-    expect(new ValidateLocalRecordCheck0012().name).toBe(
-      '0012_validate_local_record_check_2056838400000',
+    expect(ValidateLocalRecordCheck0013.name).toBe('ValidateLocalRecordCheck0013');
+    expect(new ValidateLocalRecordCheck0013().name).toBe(
+      '0013_validate_local_record_check_2056924800000',
     );
   });
 
