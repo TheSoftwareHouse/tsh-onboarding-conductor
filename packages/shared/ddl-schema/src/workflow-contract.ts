@@ -414,6 +414,27 @@ export type WorkflowCustomerDeclaration =
   | { readonly mode: typeof CUSTOMER_MODE.requiresExisting };
 
 /**
+ * How a workflow obtains the business an onboarding belongs to. Only a step creating it exists so far.
+ */
+export const BUSINESS_MODE = {
+  creates: 'creates',
+} as const;
+
+export type WorkflowBusinessMode = (typeof BUSINESS_MODE)[keyof typeof BUSINESS_MODE];
+
+/**
+ * The business an onboarding creates, declared at the root like the customer: the step whose accepted
+ * submit creates it is named rather than implied. A `create-business` step publishes the declaration,
+ * so an author seldom writes one; a compiled document carries it. A workflow declares a business or a
+ * customer, never both.
+ */
+export type WorkflowBusinessDeclaration = {
+  readonly mode: typeof BUSINESS_MODE.creates;
+  /** The step whose accepted submit creates the business. */
+  readonly step: string;
+};
+
+/**
  * One step as an author writes it: an instance of a step type. It compiles to one or more of the
  * runtime steps below — one for most types, named after this step; several for a type such as
  * `otp-verify`, whose extra steps are called `<step>_<key>` unless `substeps` renames them.
@@ -473,6 +494,8 @@ export type RawWorkflowDefinition = {
    * alone as `requires-existing`.
    */
   customer?: WorkflowCustomerDeclaration;
+  /** Published by a `create-business` step; a hand-written one must agree with it. */
+  business?: WorkflowBusinessDeclaration;
   meta?: RawWorkflowMeta;
   steps: RawWorkflowStep[];
 };
@@ -507,6 +530,8 @@ export type CompiledWorkflowDefinition = {
   customer?: WorkflowCustomerDeclaration;
   /** Published by `send-customer-data` steps that set `localRecord`; `step` names the compiled step. */
   localRecords?: WorkflowLocalRecordDeclaration[];
+  /** Carried through the compile with `step` naming the compiled entry step. */
+  business?: WorkflowBusinessDeclaration;
 };
 
 export type NormalizedWorkflowField = {
@@ -604,4 +629,6 @@ export type NormalizedWorkflowDefinition = {
   customer?: WorkflowCustomerDeclaration;
   /** Empty on a workflow declaring none, so every consumer reads one shape. */
   localRecords: readonly WorkflowLocalRecordDeclaration[];
+  /** Absent on a workflow that declares no business. */
+  business?: WorkflowBusinessDeclaration;
 };
