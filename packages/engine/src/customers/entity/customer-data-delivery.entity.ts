@@ -1,3 +1,4 @@
+import type { LocalRecord } from '@tsh/ddl-schema';
 import { Column, Entity, Index, JoinColumn, ManyToOne, PrimaryColumn } from 'typeorm';
 import { OnboardingEntity } from '../../onboardings/entity/onboarding.entity';
 import { OrganizationEntity } from '../../organizations/entity/organization.entity';
@@ -54,4 +55,7 @@ export class CustomerDataDeliveryEntity {
 
   @Column({ name: 'delivered_at', type: 'timestamptz' })
   deliveredAt!: Date;
+
+  @Column({ name: 'local_record', type: 'text', default: 'full' })
+  localRecord!: LocalRecord;
 }

@@ -529,6 +529,25 @@ describe('Workflow', () => {
         expect(new Workflow(declaring).findStepAgreements(null)).toEqual([]);
       });
     });
+
+    describe('findStepLocalRecord', () => {
+      const withChoice = new Workflow({
+        ...declaring,
+        localRecords: [{ step: 'accept_terms', localRecord: 'essentials' }],
+      });
+
+      it('returns the choice the given step declares', () => {
+        expect(withChoice.findStepLocalRecord('accept_terms')).toBe('essentials');
+      });
+
+      it('returns null for a step that declares none', () => {
+        expect(withChoice.findStepLocalRecord('approved')).toBeNull();
+      });
+
+      it('returns null for a terminal move, which applied no step', () => {
+        expect(withChoice.findStepLocalRecord(null)).toBeNull();
+      });
+    });
   });
 
   let workflow: Workflow;
