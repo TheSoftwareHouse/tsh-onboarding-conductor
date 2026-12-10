@@ -109,6 +109,9 @@ export class OnboardingEntity {
   @Column({ name: 'completed_at', type: 'timestamptz', nullable: true })
   completedAt!: Date | null;
 
+  @Column({ name: 'local_record_dropped_at', type: 'timestamptz', nullable: true })
+  localRecordDroppedAt!: Date | null;
+
   @Column({ name: 'rejection_reason', type: 'varchar', length: 100, nullable: true })
   rejectionReason!: ConnectorRejectionReason | null;
 
