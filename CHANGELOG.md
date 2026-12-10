@@ -77,9 +77,8 @@ One product version covers the whole monorepo. Every pull request adds its line 
 
 ### Changed
 
-- Contributor tooling — The shared Claude Code settings enable the `tsh-product-management` plugin
-  and the project's own plugin marketplace, and `CLAUDE.md` points agents to the project knowledge
-  base. The Husky pre-commit hook drops the two lines Husky 9 deprecates.
+- Contributor tooling — The shared Claude Code settings enable the `tsh-product-management` plugin.
+  The Husky pre-commit hook drops the two lines Husky 9 deprecates.
 - **Breaking:** Admin API — Publishing a workflow draft that declares an agreement `key` with no
   published version now answers `409 AGREEMENT_NOT_PUBLISHED` with the `key` and stores nothing;
   publish the agreement, then send the same request again. Do not retry it automatically. The admin panel's toast names the key, and the engine logs
