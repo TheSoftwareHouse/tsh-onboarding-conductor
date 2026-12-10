@@ -987,7 +987,7 @@ describe('Audit transaction slice (e2e)', () => {
     await app?.close();
   });
 
-  it('shows the audit_log schema and exactly the three explicit secondary indexes', async () => {
+  it('shows the audit_log schema and exactly the four explicit secondary indexes', async () => {
     const tableRows = (await dataSource().query(
       `SELECT to_regclass('public.audit_log') AS table_name`,
     )) as Array<{ table_name: string | null }>;
@@ -1038,7 +1038,7 @@ describe('Audit transaction slice (e2e)', () => {
        ORDER BY indexname`,
     )) as AuditLogIndexRow[];
 
-    expect(explicitIndexRows).toHaveLength(3);
+    expect(explicitIndexRows).toHaveLength(4);
     expect(explicitIndexRows).toEqual([
       // Partial: it carries only the rows an error listing reads, so the two thirds of writes
       // that are `success` or `observed` never maintain it.
@@ -1049,6 +1049,12 @@ describe('Audit transaction slice (e2e)', () => {
       expect.objectContaining({
         indexname: 'idx_audit_log_occurred_at',
         indexdef: expect.stringContaining('(occurred_at)'),
+      }),
+      // Partial: only rows whose payload is still plain, which the encryption sweep moves
+      // (migration 0008, record 0068). It empties once every row is sealed.
+      expect.objectContaining({
+        indexname: 'idx_audit_log_plaintext_payload',
+        indexdef: expect.stringContaining("WHERE (NOT (metadata ? '__tsh_enc'::text))"),
       }),
       expect.objectContaining({
         indexname: 'idx_audit_log_resource_type_resource_id',
