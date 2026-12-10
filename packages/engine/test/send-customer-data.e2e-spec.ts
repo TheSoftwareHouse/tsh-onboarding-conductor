@@ -585,17 +585,27 @@ describe('send-customer-data (e2e)', () => {
   });
 
   describe('local record', () => {
-    let savedLocalRecord: 'full' | 'essentials';
+    // The table exactly as found, so the suite leaves no settings row behind where there was none:
+    // a stray row blocks suites that delete every organization (default-organization.e2e-spec.ts).
+    let savedSettingsRows: { organization_id: string; local_record: string; updated_at: Date }[];
 
     beforeAll(async () => {
-      const response = await http().get(SETTINGS_URL).set('Cookie', orgAdmin.cookie).expect(200);
-
-      savedLocalRecord = response.body.localRecord;
+      savedSettingsRows = await query(
+        'SELECT organization_id, local_record, updated_at FROM organization_settings',
+        [],
+      );
       await setOrganizationLocalRecord('full');
     });
 
     afterAll(async () => {
-      await setOrganizationLocalRecord(savedLocalRecord);
+      await query('DELETE FROM organization_settings', []);
+
+      for (const row of savedSettingsRows) {
+        await query(
+          'INSERT INTO organization_settings (organization_id, local_record, updated_at) VALUES ($1, $2, $3)',
+          [row.organization_id, row.local_record, row.updated_at],
+        );
+      }
     });
 
     it('drops the context, the documents and the objects when an essentials send is followed by the finish', async () => {
