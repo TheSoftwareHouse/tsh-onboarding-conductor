@@ -9,7 +9,7 @@ import {
   type EncryptionKeyRotationInterval,
 } from './encryption-key-rotation';
 import { generateUuidV7 } from '../utils/uuid.util';
-import { resolveActiveKeyId, resolveLatestDeactivatedKeyId } from './encryption-key-activation';
+import { resolveActiveKeyId } from './encryption-key-activation';
 import { EncryptionKeysRepository } from './encryption-keys.repository';
 import type { EncryptionKeyEntity } from './entity/encryption-key.entity';
 import { EncryptionKeyNotConfiguredError } from './errors/encryption-key-not-configured.error';
@@ -81,7 +81,7 @@ export interface WrappedDataKey {
 }
 
 /**
- * What `activeKeyId`, `latestDeactivatedKeyId` and `isReencryptionRequested` need off a row —
+ * What `activeKeyId` and `isReencryptionRequested` need off a row —
  * never its wrapped material.
  */
 type ActivationRow = Pick<
@@ -119,8 +119,7 @@ export class EncryptionKeyRingService implements EncryptionKeyRing, OnModuleInit
    */
   private unwrappableKeyIds = new Set<string>();
   /**
-   * The activation windows of every row as of the last `reload()`. `activeKeyId` and
-   * `latestDeactivatedKeyId` resolve against these with the current time on every call, so the
+   * The activation windows of every row as of the last `reload()`. `activeKeyId` resolves against these with the current time on every call, so the
    * grace window `EncryptionAdminService` gives each change closes at exactly `activatedAt` /
    * `deletedAt` — not at whichever later moment this process happens to reload.
    */
@@ -195,15 +194,6 @@ export class EncryptionKeyRingService implements EncryptionKeyRing, OnModuleInit
 
   activeKeyId(): string | null {
     return resolveActiveKeyId(this.rows, new Date());
-  }
-
-  /**
-   * The key whose retirement most recently took effect, or `null` if none ever was — the key the
-   * sweep is moving rows off while encryption is off, and the resource its `decryption_*` audit
-   * rows are filed against. Resolved per call against the current time, like `activeKeyId`.
-   */
-  latestDeactivatedKeyId(): string | null {
-    return resolveLatestDeactivatedKeyId(this.rows, new Date());
   }
 
   /**

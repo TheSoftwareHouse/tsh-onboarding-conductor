@@ -1,11 +1,17 @@
 import { EntityManager, IsNull, Repository } from 'typeorm';
-import { EncryptionKeysRepository, isActiveKeyConflict } from './encryption-keys.repository';
+import {
+  AUDIT_LOG_SWEEP_SOURCE,
+  EncryptionKeysRepository,
+  isActiveKeyConflict,
+  ONBOARDINGS_SWEEP_SOURCE,
+  SWEEP_SOURCES,
+} from './encryption-keys.repository';
 import { EncryptionKeyEntity } from './entity/encryption-key.entity';
 
-// What `EncryptionSweepService.resolveTarget` actually produces while encryption is on:
-// no source key, because rotation is lazy and only plaintext rows are swept.
-const ENCRYPT_TARGET = { activeKeyId: 'key-2', sourceKeyIds: [] };
-const DECRYPT_TARGET = { activeKeyId: null, sourceKeyIds: ['key-1', 'key-2'] };
+// What `EncryptionSweepService.resolveTarget` produces: no source key in the steady state, because
+// rotation is lazy and only plaintext rows are swept; every other key while re-encrypting.
+const STEADY_TARGET = { activeKeyId: 'key-2', sourceKeyIds: [] };
+const REENCRYPT_TARGET = { activeKeyId: 'key-2', sourceKeyIds: ['key-1'] };
 const EXCLUDED = ['0192aaaa-0000-7000-8000-00000000000a'];
 
 describe('EncryptionKeysRepository', () => {
@@ -233,39 +239,45 @@ describe('EncryptionKeysRepository', () => {
   });
 
   describe('hasPendingSweep', () => {
-    it('probes plaintext rows alone, as one indexed EXISTS, while encryption is on', async () => {
+    it.each([
+      [ONBOARDINGS_SWEEP_SOURCE, 'onboardings', 'context'],
+      [AUDIT_LOG_SWEEP_SOURCE, 'audit_log', 'metadata'],
+    ])('probes plaintext rows of %#, as one indexed EXISTS', async (source, table, marker) => {
       const { sut, manager, query } = createHarness();
       query.mockResolvedValue([{ exists: false }]);
 
-      await sut.hasPendingSweep(manager, ENCRYPT_TARGET, EXCLUDED);
+      await sut.hasPendingSweep(manager, source, STEADY_TARGET, EXCLUDED);
 
       const [sql, params] = query.mock.calls[0];
       // Never a disjunction with the enveloped half: the planner answers `EXISTS` over `OR` with
       // a sequential scan, and with lazy rotation that half can never match anything anyway.
       expect(sql.match(/EXISTS \(/g)).toHaveLength(1);
-      expect(sql).toContain("NOT (context ? '__tsh_enc')");
-      expect(sql).not.toContain("context ->> 'k'");
+      expect(sql).toContain(`FROM ${table} WHERE`);
+      expect(sql).toContain(`NOT (${marker} ? '__tsh_enc')`);
+      expect(sql).not.toContain(`${marker} ->> 'k'`);
       expect(sql).toContain('NOT (id = ANY($1::uuid[]))');
       expect(params).toEqual([EXCLUDED]);
     });
 
-    it('probes only enveloped rows on source keys while encryption is off', async () => {
+    it('widens to enveloped rows on the source keys while a re-encryption stands', async () => {
       const { sut, manager, query } = createHarness();
       query.mockResolvedValue([{ exists: true }]);
 
-      await expect(sut.hasPendingSweep(manager, DECRYPT_TARGET, [])).resolves.toBe(true);
+      await expect(
+        sut.hasPendingSweep(manager, AUDIT_LOG_SWEEP_SOURCE, REENCRYPT_TARGET, []),
+      ).resolves.toBe(true);
 
       const [sql, params] = query.mock.calls[0];
-      expect(sql.match(/EXISTS \(/g)).toHaveLength(1);
-      expect(sql).not.toContain("NOT (context ? '__tsh_enc')");
-      expect(params).toEqual([['key-1', 'key-2'], []]);
+      expect(sql).toContain("metadata ? '__tsh_enc' AND metadata ->> 'k' = ANY($1::text[])");
+      expect(sql).toContain("NOT (metadata ? '__tsh_enc')");
+      expect(params).toEqual([['key-1'], []]);
     });
 
     it('never uses an inequality on the key id, which a btree cannot serve', async () => {
       const { sut, manager, query } = createHarness();
       query.mockResolvedValue([{ exists: false }]);
 
-      await sut.hasPendingSweep(manager, ENCRYPT_TARGET, []);
+      await sut.hasPendingSweep(manager, ONBOARDINGS_SWEEP_SOURCE, STEADY_TARGET, []);
 
       const [sql] = query.mock.calls[0];
       expect(sql).not.toContain('IS DISTINCT FROM');
@@ -276,53 +288,58 @@ describe('EncryptionKeysRepository', () => {
       const { sut, manager, query } = createHarness();
       query.mockResolvedValue([]);
 
-      await expect(sut.hasPendingSweep(manager, ENCRYPT_TARGET, [])).resolves.toBe(false);
+      await expect(
+        sut.hasPendingSweep(manager, ONBOARDINGS_SWEEP_SOURCE, STEADY_TARGET, []),
+      ).resolves.toBe(false);
     });
   });
 
   describe('countSweepStatus', () => {
-    it('counts only plaintext rows as pending while encryption is on, so a row on a superseded key never holds the count above zero', async () => {
+    it('counts plaintext rows of both tables as pending, so a row on a superseded key never holds the count above zero', async () => {
       const { sut, manager, query } = createHarness();
 
       await sut.countSweepStatus(manager, 'key-2');
 
-      const [sql, params] = query.mock.calls[0];
-      expect(sql).toContain('count(*) AS total');
-      expect(sql).toContain("count(*) FILTER (WHERE NOT (context ? '__tsh_enc')) AS pending");
-      expect(sql).not.toContain('IS DISTINCT FROM');
-      expect(params).toEqual([]);
+      expect(query).toHaveBeenCalledTimes(2);
+      const [onboardingsSql, onboardingsParams] = query.mock.calls[0];
+      const [auditSql, auditParams] = query.mock.calls[1];
+      expect(onboardingsSql).toContain('FROM onboardings');
+      expect(onboardingsSql).toContain(
+        "count(*) FILTER (WHERE NOT (context ? '__tsh_enc')) AS pending",
+      );
+      expect(auditSql).toContain('FROM audit_log');
+      expect(auditSql).toContain("count(*) FILTER (WHERE NOT (metadata ? '__tsh_enc')) AS pending");
+      expect(onboardingsSql).not.toContain('IS DISTINCT FROM');
+      expect(auditSql).not.toContain('IS DISTINCT FROM');
+      expect(onboardingsParams).toEqual([]);
+      expect(auditParams).toEqual([]);
     });
 
-    it('counts every enveloped row as pending while encryption is off', async () => {
+    it('counts rows off the active key as pending in both tables while a re-encryption stands', async () => {
       const { sut, manager, query } = createHarness();
 
-      await sut.countSweepStatus(manager, null);
-
-      const [sql, params] = query.mock.calls[0];
-      expect(sql).toContain("count(*) FILTER (WHERE context ? '__tsh_enc') AS pending");
-      expect(sql).not.toContain('IS DISTINCT FROM');
-      expect(params).toEqual([]);
-
-      // While a re-encryption stands, a row on a superseded key is work again — the one case the
-      // count must go back to asking which key each row names.
-      query.mockClear();
       await sut.countSweepStatus(manager, 'key-2', true);
-      const [reencryptSql, reencryptParams] = query.mock.calls[0];
-      expect(reencryptSql).toContain("context ->> 'k' IS DISTINCT FROM $1");
-      expect(reencryptParams).toEqual(['key-2']);
+
+      const [onboardingsSql, onboardingsParams] = query.mock.calls[0];
+      const [auditSql, auditParams] = query.mock.calls[1];
+      expect(onboardingsSql).toContain("context ->> 'k' IS DISTINCT FROM $1");
+      expect(auditSql).toContain("metadata ->> 'k' IS DISTINCT FROM $1");
+      expect(onboardingsParams).toEqual(['key-2']);
+      expect(auditParams).toEqual(['key-2']);
     });
 
-    it('coerces the counted rows to numbers', async () => {
+    it('sums the counted rows of both tables as numbers', async () => {
       const { sut, manager, query } = createHarness();
-      query.mockResolvedValue([{ total: '7', pending: '3' }]);
+      query.mockResolvedValueOnce([{ total: '7', pending: '3' }]);
+      query.mockResolvedValueOnce([{ total: '20', pending: '4' }]);
 
       await expect(sut.countSweepStatus(manager, 'key-2')).resolves.toEqual({
-        pending: 3,
-        total: 7,
+        pending: 7,
+        total: 27,
       });
     });
 
-    it('reports zero for both when the query returns no row', async () => {
+    it('reports zero for both when the queries return no row', async () => {
       const { sut, manager, query } = createHarness();
       query.mockResolvedValue([]);
 
@@ -334,65 +351,71 @@ describe('EncryptionKeysRepository', () => {
   });
 
   describe('claimPendingSweepIds', () => {
-    it('claims plaintext rows alone while encryption is on, skipping locked and excluded rows', async () => {
+    it.each([
+      [ONBOARDINGS_SWEEP_SOURCE, 'onboardings', 'context'],
+      [AUDIT_LOG_SWEEP_SOURCE, 'audit_log', 'metadata'],
+    ])(
+      'claims plaintext rows of %#, skipping locked and excluded rows',
+      async (source, table, marker) => {
+        const { sut, manager, query } = createHarness();
+        query.mockResolvedValue([]);
+
+        await sut.claimPendingSweepIds(manager, source, STEADY_TARGET, 10, EXCLUDED);
+
+        const [sql, params] = query.mock.calls[0];
+        expect(sql).toContain(`SELECT id FROM ${table}`);
+        expect(sql).toContain(`NOT (${marker} ? '__tsh_enc')`);
+        expect(sql).not.toContain(`${marker} ->> 'k'`);
+        expect(sql).toContain('NOT (id = ANY($1::uuid[]))');
+        expect(sql).toContain('LIMIT $2');
+        expect(sql).toContain('FOR UPDATE SKIP LOCKED');
+        expect(sql).not.toContain('ORDER BY');
+        expect(params).toEqual([EXCLUDED, 10]);
+      },
+    );
+
+    it('claims plaintext rows and rows on a source key while a re-encryption stands, in both tables', async () => {
       const { sut, manager, query } = createHarness();
       query.mockResolvedValue([]);
 
-      await sut.claimPendingSweepIds(manager, ENCRYPT_TARGET, 10, EXCLUDED);
+      for (const [source, marker] of [
+        [ONBOARDINGS_SWEEP_SOURCE, 'context'],
+        [AUDIT_LOG_SWEEP_SOURCE, 'metadata'],
+      ] as const) {
+        query.mockClear();
+        await sut.claimPendingSweepIds(manager, source, REENCRYPT_TARGET, 10, []);
 
-      const [sql, params] = query.mock.calls[0];
-      expect(sql).toContain("NOT (context ? '__tsh_enc')");
-      expect(sql).not.toContain("context ->> 'k'");
-      expect(sql).toContain('NOT (id = ANY($1::uuid[]))');
-      expect(sql).toContain('LIMIT $2');
-      expect(sql).toContain('FOR UPDATE SKIP LOCKED');
-      expect(sql).not.toContain('ORDER BY');
-      expect(params).toEqual([EXCLUDED, 10]);
-    });
-
-    it('claims only enveloped rows on source keys while encryption is off', async () => {
-      const { sut, manager, query } = createHarness();
-      query.mockResolvedValue([]);
-
-      await sut.claimPendingSweepIds(manager, DECRYPT_TARGET, 10, []);
-
-      const [sql, params] = query.mock.calls[0];
-      expect(sql).not.toContain("NOT (context ? '__tsh_enc')");
-      expect(sql).toContain("context ? '__tsh_enc' AND context ->> 'k' = ANY($1::text[])");
-      expect(params).toEqual([['key-1', 'key-2'], [], 10]);
+        const [sql, params] = query.mock.calls[0];
+        expect(sql).toContain(`NOT (${marker} ? '__tsh_enc')`);
+        expect(sql).toContain(`${marker} ? '__tsh_enc' AND ${marker} ->> 'k' = ANY($1::text[])`);
+        expect(params).toEqual([['key-1'], [], 10]);
+      }
     });
 
     it('shares its row predicates with hasPendingSweep, so the probe can never see work the claim would not', async () => {
       const { sut, manager, query } = createHarness();
-      query.mockResolvedValue([{ exists: false }]);
 
-      await sut.hasPendingSweep(manager, ENCRYPT_TARGET, []);
-      const [encryptProbeSql] = query.mock.calls[0];
-      query.mockClear();
-      query.mockResolvedValue([]);
-      await sut.claimPendingSweepIds(manager, ENCRYPT_TARGET, 10, []);
-      const [encryptClaimSql] = query.mock.calls[0];
+      for (const [source, marker] of [
+        [ONBOARDINGS_SWEEP_SOURCE, 'context'],
+        [AUDIT_LOG_SWEEP_SOURCE, 'metadata'],
+      ] as const) {
+        query.mockClear();
+        query.mockResolvedValue([{ exists: false }]);
+        await sut.hasPendingSweep(manager, source, REENCRYPT_TARGET, []);
+        const [probeSql] = query.mock.calls[0];
+        query.mockClear();
+        query.mockResolvedValue([]);
+        await sut.claimPendingSweepIds(manager, source, REENCRYPT_TARGET, 10, []);
+        const [claimSql] = query.mock.calls[0];
 
-      for (const fragment of ["NOT (context ? '__tsh_enc')", 'NOT (id = ANY($1::uuid[]))']) {
-        expect(encryptProbeSql).toContain(fragment);
-        expect(encryptClaimSql).toContain(fragment);
-      }
-
-      query.mockClear();
-      query.mockResolvedValue([{ exists: false }]);
-      await sut.hasPendingSweep(manager, DECRYPT_TARGET, []);
-      const [decryptProbeSql] = query.mock.calls[0];
-      query.mockClear();
-      query.mockResolvedValue([]);
-      await sut.claimPendingSweepIds(manager, DECRYPT_TARGET, 10, []);
-      const [decryptClaimSql] = query.mock.calls[0];
-
-      for (const fragment of [
-        "context ? '__tsh_enc' AND context ->> 'k' = ANY($1::text[])",
-        'NOT (id = ANY($2::uuid[]))',
-      ]) {
-        expect(decryptProbeSql).toContain(fragment);
-        expect(decryptClaimSql).toContain(fragment);
+        for (const fragment of [
+          `NOT (${marker} ? '__tsh_enc')`,
+          `${marker} ? '__tsh_enc' AND ${marker} ->> 'k' = ANY($1::text[])`,
+          'NOT (id = ANY($2::uuid[]))',
+        ]) {
+          expect(probeSql).toContain(fragment);
+          expect(claimSql).toContain(fragment);
+        }
       }
     });
 
@@ -400,10 +423,17 @@ describe('EncryptionKeysRepository', () => {
       const { sut, manager, query } = createHarness();
       query.mockResolvedValue([{ id: 'onboarding-1' }, { id: 'onboarding-2' }]);
 
-      await expect(sut.claimPendingSweepIds(manager, ENCRYPT_TARGET, 10, [])).resolves.toEqual([
-        'onboarding-1',
-        'onboarding-2',
-      ]);
+      await expect(
+        sut.claimPendingSweepIds(manager, ONBOARDINGS_SWEEP_SOURCE, STEADY_TARGET, 10, []),
+      ).resolves.toEqual(['onboarding-1', 'onboarding-2']);
+    });
+  });
+
+  describe('SWEEP_SOURCES', () => {
+    it('moves the three audit payload columns together, and keeps an onboarding updated_at as it was', () => {
+      expect(SWEEP_SOURCES).toEqual([ONBOARDINGS_SWEEP_SOURCE, AUDIT_LOG_SWEEP_SOURCE]);
+      expect(AUDIT_LOG_SWEEP_SOURCE.movedColumns).toEqual(['before', 'after', 'metadata']);
+      expect(ONBOARDINGS_SWEEP_SOURCE.movedColumns).toEqual(['context', 'updatedAt']);
     });
   });
 });

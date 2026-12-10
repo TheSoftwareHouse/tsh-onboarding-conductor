@@ -759,51 +759,12 @@ describe('EncryptionKeyRingService', () => {
 
       await sut.reload();
       expect(sut.activeKeyId()).toBe('outgoing');
-      expect(sut.latestDeactivatedKeyId()).toBeNull();
 
       // Fake timers drive `Date` too: this is the clock crossing the threshold, with no reload.
       jest.setSystemTime(threshold.getTime() + 1);
 
       expect(repository.findAll).toHaveBeenCalledTimes(1);
       expect(sut.activeKeyId()).toBe('incoming');
-      expect(sut.latestDeactivatedKeyId()).toBe('outgoing');
-    });
-  });
-
-  describe('latestDeactivatedKeyId', () => {
-    it('is null until some key has been retired', async () => {
-      const { sut, repository } = createHarness();
-      repository.findAll.mockResolvedValue([fakeRow({ deletedAt: null })]);
-
-      await sut.reload();
-
-      expect(sut.latestDeactivatedKeyId()).toBeNull();
-    });
-
-    it('names the key whose deletedAt most recently arrived, ignoring one still in the future', async () => {
-      const { sut, repository } = createHarness();
-      repository.findAll.mockResolvedValue([
-        fakeRow({
-          id: 'first',
-          deletedAt: past(60),
-          wrappedKey: wrap('first', Buffer.alloc(32, 1)),
-        }),
-        fakeRow({
-          id: 'second',
-          deletedAt: past(5),
-          wrappedKey: wrap('second', Buffer.alloc(32, 2)),
-        }),
-        fakeRow({
-          id: 'retiring',
-          deletedAt: future(15),
-          wrappedKey: wrap('retiring', Buffer.alloc(32, 3)),
-        }),
-      ]);
-
-      await sut.reload();
-
-      expect(sut.latestDeactivatedKeyId()).toBe('second');
-      expect(sut.activeKeyId()).toBe('retiring');
     });
   });
 

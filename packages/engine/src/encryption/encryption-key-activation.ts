@@ -40,28 +40,3 @@ export function resolveActiveKeyId(
 ): string | null {
   return rows.find((row) => isKeyActive(row, now))?.id ?? null;
 }
-
-/**
- * The id of the key whose `deletedAt` most recently arrived by `now`, or `null` if no key has
- * ever been retired. While encryption is off this names the key the sweep is moving rows off,
- * which is the resource its `decryption_*` audit rows are filed against; a key whose `deletedAt`
- * is still in the future is still active and does not qualify.
- */
-export function resolveLatestDeactivatedKeyId(
-  rows: readonly (ActivationFields & { id: string })[],
-  now: Date,
-): string | null {
-  let latest: (ActivationFields & { id: string; deletedAt: Date }) | null = null;
-
-  for (const row of rows) {
-    if (row.deletedAt === null || row.deletedAt.getTime() > now.getTime()) {
-      continue;
-    }
-
-    if (latest === null || row.deletedAt.getTime() > latest.deletedAt.getTime()) {
-      latest = { ...row, deletedAt: row.deletedAt };
-    }
-  }
-
-  return latest?.id ?? null;
-}

@@ -1,6 +1,6 @@
 import { Injectable, Logger, OnApplicationBootstrap, OnModuleDestroy } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { DataSource, EntityManager, Repository } from 'typeorm';
+import { DataSource, EntityManager, ObjectLiteral, Repository } from 'typeorm';
 import { AuditRepository } from '../audit/audit.repository';
 import { AuditService } from '../audit/audit.service';
 import {
@@ -10,9 +10,13 @@ import {
 } from '../audit/audit.types';
 import { AuditLogEntity } from '../audit/entity/audit-log.entity';
 import { AppConfig, AppMode } from '../config/app.config';
-import { OnboardingEntity } from '../onboardings/entity/onboarding.entity';
 import { EncryptionKeyRingService } from './encryption-key-ring.service';
-import { EncryptionKeysRepository, type SweepTarget } from './encryption-keys.repository';
+import {
+  EncryptionKeysRepository,
+  SWEEP_SOURCES,
+  type SweepSource,
+  type SweepTarget,
+} from './encryption-keys.repository';
 import { EncryptionFailedError } from './errors/encryption-failed.error';
 import { EncryptionKeyNotFoundError } from './errors/encryption-key-not-found.error';
 import { EncryptionKeyUnwrapFailedError } from './errors/encryption-key-unwrap-failed.error';
@@ -25,9 +29,9 @@ type SweepAuditActions = Readonly<{
 }>;
 
 /**
- * Moving plaintext rows onto the active key: turning encryption on. A rotation no longer sweeps
- * (0026), so this direction now only ever encrypts rows that were never encrypted. The action
- * names are the stored audit vocabulary and keep their original spelling.
+ * Moving rows onto the active key: plaintext rows the first time the sweep runs over them, and
+ * every row on another key while an operator's re-encryption request stands. The action names are
+ * the stored audit vocabulary and keep their original spelling.
  */
 const REENCRYPTION_AUDIT: SweepAuditActions = {
   started: 'encryption.reencryption_started',
@@ -35,15 +39,8 @@ const REENCRYPTION_AUDIT: SweepAuditActions = {
   failed: 'encryption.reencryption_failed',
 };
 
-/** Moving rows back to plain JSON after encryption was turned off. */
-const DECRYPTION_AUDIT: SweepAuditActions = {
-  started: 'encryption.decryption_started',
-  completed: 'encryption.decryption_completed',
-  failed: 'encryption.decryption_failed',
-};
-
 /**
- * How many unmovable onboarding ids one process remembers. Every probe and claim binds the whole
+ * How many unmovable row ids one process remembers, across both tables. Every probe and claim binds the whole
  * set as a `uuid[]`, so remembering without limit grows the bind parameter of a query that runs
  * every poll interval, at the one time the sweep is already making no progress. A thousand is well
  * past the point where the cause is a misconfiguration an operator has to fix — a wrong
@@ -51,19 +48,14 @@ const DECRYPTION_AUDIT: SweepAuditActions = {
  */
 export const MAX_REMEMBERED_UNMOVABLE_IDS = 1_000;
 
-/**
- * Filed against when encryption is off and no key was ever retired. Unreachable in practice —
- * a decrypt sweep only has work if some key once encrypted a row, and that key was retired to
- * get here — but the audit row needs a resource id even then.
- */
+/** Filed against when a tick failed before it resolved any target. */
 const UNKNOWN_KEY_RESOURCE = 'unknown';
 
 /**
  * What one tick works toward, resolved from the ring at the start of the tick. `resourceId` is
- * the key the tick's audit rows are filed against — the active key while encryption is on, the
- * key most recently retired while it is off — and `key` identifies the target across ticks for
- * the in-memory bookkeeping below: a new key, or a switch between the two directions, is a new
- * episode with its own `started`/`completed` pair.
+ * the key the tick's audit rows are filed against — always the active key — and `key` identifies
+ * the target across ticks for the in-memory bookkeeping below: a new key, or a re-encryption
+ * request starting or ending, is a new episode with its own `started`/`completed` pair.
  */
 type ResolvedTarget = Readonly<{
   key: string;
@@ -79,10 +71,12 @@ const isUnreadableStoredValue = (error: unknown): error is Error =>
   error instanceof EncryptionKeyUnwrapFailedError;
 
 /**
- * The background sweep that moves every `onboardings.context` row toward the state the operator
- * chose: plaintext rows onto the active key after encryption is turned on, every envelope back to
- * plain JSON after it is turned off. Adding a key sweeps nothing — rotation is lazy, and a row
- * moves to the current key only when it is next written (0026). Same poller shape as `RetryService`
+ * The background sweep that moves every encrypted row — `onboardings.context` and the three
+ * `audit_log` payload columns — onto the active key: plaintext rows left by a deployment that
+ * predates mandatory encryption or inserted with raw SQL, and, while an operator's re-encryption
+ * request stands, rows on any other key. It never decrypts a row to plain JSON. Adding a key
+ * sweeps nothing — rotation is lazy, and a row moves to the current key only when it is next
+ * written (0026). Same poller shape as `RetryService`
  * (`src/webhook/retry.service.ts`) —
  * skipped in `MODE=api-only`, one immediate poll then `setInterval`, every tick wrapped so a
  * failure is logged and audited but never kills the timer, `onModuleDestroy` clearing the timer
@@ -93,18 +87,19 @@ const isUnreadableStoredValue = (error: unknown): error is Error =>
  * bound the port the column transformer needs; `onApplicationBootstrap` runs only once every
  * module's `onModuleInit` has completed, so the first tick sees the loaded ring.
  *
- * Each tick resolves its target from the ring, claims up to `ENCRYPTION_SWEEP_BATCH_SIZE` rows
- * not yet there (`EncryptionKeysRepository.claimPendingSweepIds`, `FOR UPDATE SKIP LOCKED`),
- * loads each one through `OnboardingEntity` and writes it straight back with
- * `Repository.update(id, { context, updatedAt })` — never raw SQL — so the column transformer
- * does the actual work: decrypting under whichever key the row names, then encrypting under the
- * active key or, with none active, storing plain JSON. It must be `update`, not `save`: `save()`
+ * Each tick resolves its target from the ring and, for each `SweepSource` (a table and the
+ * entity that owns its encrypted columns), claims up to `ENCRYPTION_SWEEP_BATCH_SIZE` rows not yet
+ * there (`EncryptionKeysRepository.claimPendingSweepIds`, `FOR UPDATE SKIP LOCKED`), loads each
+ * one through its entity and writes the source's `movedColumns` straight back with
+ * `Repository.update` — never raw SQL — so the column transformers do the actual work: decrypting
+ * under whichever key the row names, then encrypting under the active key. It must be `update`,
+ * not `save`: `save()`
  * diffs the new value against a freshly reloaded copy (`SubjectChangedColumnsComputer`, TypeORM
  * 0.3.25), compares the two *decrypted* values, finds them equal — the plaintext never changes,
  * only its stored form — and silently issues no `UPDATE` at all, whereas `update()` runs the
- * transformer unconditionally for every property named. `updatedAt` is named with its current
- * value so `UpdateQueryBuilder` does not stamp `CURRENT_TIMESTAMP` over it: the column is
- * operator-facing, and a sweep must not make every row read as just-updated.
+ * transformer unconditionally for every property named. An onboarding's `updatedAt` is named with
+ * its current value so `UpdateQueryBuilder` does not stamp `CURRENT_TIMESTAMP` over it: the column
+ * is operator-facing, and a sweep must not make every row read as just-updated.
  *
  * Idempotent by construction: the claim's predicate is "not yet in the target state", so a row
  * already there — moved by this tick, by a peer, or written fresh after the change — is never
@@ -114,8 +109,8 @@ const isUnreadableStoredValue = (error: unknown): error is Error =>
  *
  * A stored value that fails to decrypt — tampered ciphertext, or a key that stopped resolving
  * between the claim and the load — is a property of that one row, not of the tick. It is skipped,
- * remembered in `unmovableOnboardingIds` so no later claim selects it again, audited once as
- * `*_failed` naming the row, and left for a peer or a restart to retry; the rest of the batch
+ * remembered in `unmovableIds` so no later claim selects it again, audited once as
+ * `*_failed` naming the table and the row, and left for a peer or a restart to retry; the rest of the batch
  * proceeds. Without this, one such row would head every batch forever and stall the whole sweep.
  * The claim also only ever selects rows on keys the ring can actually read
  * (`SweepTarget.sourceKeyIds`), so an envelope naming a key this process does not hold is never
@@ -181,8 +176,8 @@ export class EncryptionSweepService implements OnApplicationBootstrap, OnModuleD
   private idleForTargetKey: string | undefined;
 
   /**
-   * Onboarding ids this process could not move and has audited once; excluded from every later
-   * probe and claim so one such row never blocks the rest. Per process and never persisted: a
+   * Row ids, per table, this process could not move and has audited once; excluded from every
+   * later probe and claim so one such row never blocks the rest. Per process and never persisted: a
    * restart retries them, which is right, since the usual cause — a key-encryption key that
    * changed — is fixed by a restart with the right one.
    *
@@ -192,7 +187,9 @@ export class EncryptionSweepService implements OnApplicationBootstrap, OnModuleD
    * deliberate: a process that cannot read thousands of rows needs an operator, not a larger bind
    * parameter, and `lastReportedUnmovableCap` makes sure it is said once rather than per row.
    */
-  private readonly unmovableOnboardingIds = new Set<string>();
+  private readonly unmovableIds = new Map<SweepSource['table'], Set<string>>(
+    SWEEP_SOURCES.map((source) => [source.table, new Set<string>()]),
+  );
 
   /** Whether the cap has already been reported for the target this process is working toward. */
   private lastReportedUnmovableCap: string | undefined;
@@ -207,12 +204,6 @@ export class EncryptionSweepService implements OnApplicationBootstrap, OnModuleD
   ) {}
 
   onApplicationBootstrap(): void {
-    // Without the key-encryption key this process can neither encrypt nor decrypt a row, so there
-    // is nothing it could ever move; the ring already refused to boot if the table had keys.
-    if (!this.keyRing.isKeyEncryptionKeyConfigured()) {
-      return;
-    }
-
     const mode = this.configService.getOrThrow<AppMode>('MODE');
 
     if (mode === AppMode.API_ONLY) {
@@ -268,22 +259,23 @@ export class EncryptionSweepService implements OnApplicationBootstrap, OnModuleD
 
   private async sweepOnce(): Promise<void> {
     const resolved = this.resolveTarget();
+
+    // The ring provisions an active key at boot, so this is a window between a key retiring and
+    // the next reload: there is nothing to move rows onto, and nothing to fail about.
+    if (resolved === null) {
+      return;
+    }
+
     this.lastResolvedTarget = resolved;
 
     if (!this.hasWaitedLongEnoughSinceObserving(resolved.key)) {
       return;
     }
 
-    const excluded = [...this.unmovableOnboardingIds];
-
     // Steady state: the last claim for this target found nothing this process could move. Ask the
     // indexes whether that is still so before paying for the full count — see `idleForTargetKey`.
     if (this.idleForTargetKey === resolved.key) {
-      const hasPending = await this.repository.hasPendingSweep(
-        this.dataSource.manager,
-        resolved.target,
-        excluded,
-      );
+      const hasPending = await this.hasPendingInAnySource(resolved.target);
 
       if (!hasPending) {
         // The probe answers the same question the count does, so a target that drained while this
@@ -306,13 +298,12 @@ export class EncryptionSweepService implements OnApplicationBootstrap, OnModuleD
     // The observable signal both audit decisions are derived from. Read outside the claim's own
     // transaction: this is a plain count, not a lock, and it must reflect the true remaining total
     // even when this tick's claim comes back empty because a peer holds every pending row's lock.
-    // Sources are non-empty in two different situations: decrypting, where every readable key is a
-    // source, and re-encrypting, where they are every key but the active one. Only the second is a
-    // re-encryption, and the count must not be told otherwise.
+    // Summed over every table: one episode, one `started`/`completed` pair, whichever table the
+    // outstanding rows are in. Sources are non-empty only while re-encrypting.
     const { pending } = await this.repository.countSweepStatus(
       this.dataSource.manager,
       resolved.target.activeKeyId,
-      resolved.target.activeKeyId !== null && resolved.target.sourceKeyIds.length > 0,
+      resolved.target.sourceKeyIds.length > 0,
     );
     const previousPending = this.lastObservedPendingCount;
     this.lastObservedPendingCount = pending;
@@ -333,22 +324,28 @@ export class EncryptionSweepService implements OnApplicationBootstrap, OnModuleD
     const batchSize = this.configService.getOrThrow<number>('ENCRYPTION_SWEEP_BATCH_SIZE');
 
     const { claimed, moved } = await this.dataSource.transaction(async (manager) => {
-      const ids = await this.repository.claimPendingSweepIds(
-        manager,
-        resolved.target,
-        batchSize,
-        excluded,
-      );
-      const onboardingRepository = manager.getRepository(OnboardingEntity);
+      let claimedCount = 0;
       let movedCount = 0;
 
-      for (const id of ids) {
-        if (await this.moveOnboarding(onboardingRepository, id, resolved)) {
-          movedCount += 1;
+      for (const source of SWEEP_SOURCES) {
+        const ids = await this.repository.claimPendingSweepIds(
+          manager,
+          source,
+          resolved.target,
+          batchSize,
+          [...this.unmovableIdsOf(source)],
+        );
+        const entityRepository: Repository<ObjectLiteral> = manager.getRepository(source.entity);
+        claimedCount += ids.length;
+
+        for (const id of ids) {
+          if (await this.moveRow(entityRepository, source, id, resolved)) {
+            movedCount += 1;
+          }
         }
       }
 
-      return { claimed: ids.length, moved: movedCount };
+      return { claimed: claimedCount, moved: movedCount };
     });
 
     // Nothing this process can move right now — every pending row is locked by a peer or on its
@@ -370,11 +367,30 @@ export class EncryptionSweepService implements OnApplicationBootstrap, OnModuleD
    * this tick was actually working a re-encryption.
    */
   private async clearSatisfiedReencryption(resolved: ResolvedTarget): Promise<void> {
-    if (resolved.target.activeKeyId === null || resolved.target.sourceKeyIds.length === 0) {
+    if (resolved.target.sourceKeyIds.length === 0) {
       return;
     }
 
     await this.repository.setReencryptRequestedAt(this.dataSource.manager, null);
+  }
+
+  private unmovableIdsOf(source: SweepSource): ReadonlySet<string> {
+    return this.unmovableIds.get(source.table) ?? new Set();
+  }
+
+  /** Whether any table still holds a row this process could claim; one indexed probe per table. */
+  private async hasPendingInAnySource(target: SweepTarget): Promise<boolean> {
+    for (const source of SWEEP_SOURCES) {
+      if (
+        await this.repository.hasPendingSweep(this.dataSource.manager, source, target, [
+          ...this.unmovableIdsOf(source),
+        ])
+      ) {
+        return true;
+      }
+    }
+
+    return false;
   }
 
   /**
@@ -383,8 +399,10 @@ export class EncryptionSweepService implements OnApplicationBootstrap, OnModuleD
    * unreadable rows costs one error line per target rather than one warn and one audit row per
    * row per tick.
    */
-  private rememberUnmovable(id: string, resolved: ResolvedTarget): boolean {
-    if (this.unmovableOnboardingIds.size >= MAX_REMEMBERED_UNMOVABLE_IDS) {
+  private rememberUnmovable(source: SweepSource, id: string, resolved: ResolvedTarget): boolean {
+    const remembered = [...this.unmovableIds.values()].reduce((sum, ids) => sum + ids.size, 0);
+
+    if (remembered >= MAX_REMEMBERED_UNMOVABLE_IDS) {
       if (this.lastReportedUnmovableCap !== resolved.key) {
         this.lastReportedUnmovableCap = resolved.key;
         this.logger.error(
@@ -396,31 +414,34 @@ export class EncryptionSweepService implements OnApplicationBootstrap, OnModuleD
       return false;
     }
 
-    this.unmovableOnboardingIds.add(id);
+    this.unmovableIds.get(source.table)?.add(id);
 
     return true;
   }
 
   /**
-   * Loads one claimed row through the entity — so the column transformer decrypts it — and writes
-   * it straight back with `update`, so the transformer re-encrypts it under the active key or,
-   * with none, stores plain JSON. `false` for a row whose stored value this process cannot read:
-   * remembered, audited once, and left for a peer or a restart (see the class doc comment). Any
-   * other failure is not a property of one row and propagates, failing the tick as a whole.
+   * Loads one claimed row through its entity — so the column transformers decrypt it — and writes
+   * the source's `movedColumns` straight back with `update`, so they re-encrypt it under the active
+   * key. `false` for a row whose stored value this process cannot read: remembered, audited once,
+   * and left for a peer or a restart (see the class doc comment). Any other failure is not a
+   * property of one row and propagates, failing the tick as a whole.
    */
-  private async moveOnboarding(
-    onboardingRepository: Repository<OnboardingEntity>,
+  private async moveRow(
+    entityRepository: Repository<ObjectLiteral>,
+    source: SweepSource,
     id: string,
     resolved: ResolvedTarget,
   ): Promise<boolean> {
     try {
       // The claim holds this row's lock for the transaction, so it is there to be found.
-      const onboarding = await onboardingRepository.findOneByOrFail({ id });
+      const row = await entityRepository.findOneByOrFail({ id });
+      const values: ObjectLiteral = {};
 
-      await onboardingRepository.update(onboarding.id, {
-        context: onboarding.context,
-        updatedAt: onboarding.updatedAt,
-      });
+      for (const column of source.movedColumns) {
+        values[column] = row[column];
+      }
+
+      await entityRepository.update(id, values);
 
       return true;
     } catch (error) {
@@ -428,50 +449,42 @@ export class EncryptionSweepService implements OnApplicationBootstrap, OnModuleD
         throw error;
       }
 
-      if (!this.rememberUnmovable(id, resolved)) {
+      if (!this.rememberUnmovable(source, id, resolved)) {
         return false;
       }
 
-      this.logger.warn(`ENCRYPTION_SWEEP_ROW_UNREADABLE onboardingId=${id} reason=${error.name}`);
-      await this.recordRowFailed(resolved, id, error);
+      this.logger.warn(
+        `ENCRYPTION_SWEEP_ROW_UNREADABLE table=${source.table} rowId=${id} reason=${error.name}`,
+      );
+      await this.recordRowFailed(resolved, source, id, error);
 
       return false;
     }
   }
 
-  private resolveTarget(): ResolvedTarget {
+  private resolveTarget(): ResolvedTarget | null {
     const activeKeyId = this.keyRing.activeKeyId();
 
-    // Encryption on: only plaintext rows are pending. A row already carrying an envelope is in an
-    // acceptable state whichever key it names, so there is nothing to move it off and
-    // `sourceKeyIds` is empty — which is what makes a rotation generate no sweep work at all.
-    // Unless an operator has asked for a re-encryption, which is precisely the request to widen
-    // that back out; its own target key, so it opens an audit episode separate from the turn-on
-    // sweep that may have preceded it.
-    if (activeKeyId !== null) {
-      const reencrypting = this.keyRing.isReencryptionRequested();
-      const sourceKeyIds = reencrypting
-        ? this.keyRing.resolvableKeyIds().filter((id) => id !== activeKeyId)
-        : [];
-
-      return {
-        key: reencrypting ? `reencrypt:${activeKeyId}` : activeKeyId,
-        target: { activeKeyId, sourceKeyIds },
-        audit: REENCRYPTION_AUDIT,
-        resourceId: activeKeyId,
-      };
+    if (activeKeyId === null) {
+      return null;
     }
 
-    // Encryption off: every envelope this process can read must go back to plain JSON, so every
-    // resolvable key is a source. There is no active key to exclude.
-    const sourceKeyIds = this.keyRing.resolvableKeyIds();
-    const retiredKeyId = this.keyRing.latestDeactivatedKeyId() ?? UNKNOWN_KEY_RESOURCE;
+    // Only plaintext rows are pending in the steady state. A row already carrying an envelope is in
+    // an acceptable state whichever key it names, so there is nothing to move it off and
+    // `sourceKeyIds` is empty — which is what makes a rotation generate no sweep work at all.
+    // Unless an operator has asked for a re-encryption, which is precisely the request to widen
+    // that back out; its own target key, so it opens an audit episode separate from the sweep of
+    // plaintext rows that may have preceded it.
+    const reencrypting = this.keyRing.isReencryptionRequested();
+    const sourceKeyIds = reencrypting
+      ? this.keyRing.resolvableKeyIds().filter((id) => id !== activeKeyId)
+      : [];
 
     return {
-      key: `plaintext:${retiredKeyId}`,
-      target: { activeKeyId: null, sourceKeyIds },
-      audit: DECRYPTION_AUDIT,
-      resourceId: retiredKeyId,
+      key: reencrypting ? `reencrypt:${activeKeyId}` : activeKeyId,
+      target: { activeKeyId, sourceKeyIds },
+      audit: REENCRYPTION_AUDIT,
+      resourceId: activeKeyId,
     };
   }
 
@@ -615,10 +628,11 @@ export class EncryptionSweepService implements OnApplicationBootstrap, OnModuleD
     }
   }
 
-  /** One row per unreadable onboarding, per process lifetime — the skip set is what dedupes it. */
+  /** One row per unreadable row, per process lifetime — the skip set is what dedupes it. */
   private async recordRowFailed(
     resolved: ResolvedTarget,
-    onboardingId: string,
+    source: SweepSource,
+    rowId: string,
     error: Error,
   ): Promise<void> {
     try {
@@ -627,7 +641,13 @@ export class EncryptionSweepService implements OnApplicationBootstrap, OnModuleD
         actorType: 'system',
         actorId: 'engine',
         resourceId: resolved.resourceId,
-        metadata: { keyId: resolved.resourceId, onboardingId, reason: error.name },
+        metadata: {
+          keyId: resolved.resourceId,
+          // `EncryptionAuditMetadata` has no slot for a table, so a row outside `onboardings` is
+          // named `<table>:<id>` — the prefix is what tells the two tables' rows apart.
+          onboardingId: source.table === 'onboardings' ? rowId : `${source.table}:${rowId}`,
+          reason: error.name,
+        },
       });
     } catch (auditError) {
       this.logger.warn(
