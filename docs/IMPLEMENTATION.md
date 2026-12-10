@@ -4359,8 +4359,9 @@ document", its body the reason followed by " Fix it in the JSON tab." instead.
   A clicked step goes under the selected one, or mid-pane, and the canvas pans only when it lands
   out of view; a dropped step stays where it was dropped, and a drop never pans. A new step or
   section starts from its type's starter config (`authored-edits.ts`), made unique in the
-  workflow: a starter form field is named after the step, a starter consent takes the first free
-  key of `terms`, `terms2`, …. Dragging from a port wires it, the step panel and each port's `Select` rewire it, and Backspace or
+  workflow: a starter form field is named after the step, a starter consent takes the first
+  key of `terms`, `terms2`, … that no consent declares and whose field (`termsAccepted`) no step
+  already stores, a custom step's hand-written `data` included. Dragging from a port wires it, the step panel and each port's `Select` rewire it, and Backspace or
   Delete removes a step or edge; a `custom` step's transitions are its ports, so the panel's Ports
   band adds, removes, reorders and edits them (status, `when`, a rejection's `reason`, `webhook`,
   target) and its settings form leaves `transitions` out (`StepPanel/CustomTransitions.tsx`); deleting a step also drops the `agreements` that name it. A

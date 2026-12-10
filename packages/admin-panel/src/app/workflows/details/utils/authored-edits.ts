@@ -30,7 +30,12 @@ import {
   type CanvasPosition,
 } from './authored-document';
 import { HTTP_REQUEST_METHOD } from './http-request-schema';
-import { listIncludableTypes, projectDocument, type ProjectedStep } from './authored-projection';
+import {
+  listIncludableTypes,
+  listSections,
+  projectDocument,
+  type ProjectedStep,
+} from './authored-projection';
 import { isPlainObject } from './is-plain-object';
 
 type StepConfig = Record<string, unknown>;
@@ -598,35 +603,47 @@ const STARTER_CONFIGS: Partial<Record<StepTypeName, StepConfig>> = {
   [STEP_TYPE.terminal]: { outcome: WORKFLOW_STATUS.approved },
 };
 
-/** Every consent key the document's steps and their included sections declare. */
-function listConsentKeys(doc: AuthoredDocument): Set<string> {
-  const keys = new Set<string>();
+/**
+ * Every consent key the document declares, plus every field name it already stores — a custom
+ * step's hand-written `termsAccepted` included — so a starter consent can avoid both.
+ */
+function listTakenConsentNames(doc: AuthoredDocument): Set<string> {
+  const taken = new Set<string>();
   const collect = (config: StepConfig | undefined): void => {
     const consents = config?.consents;
     if (!Array.isArray(consents)) return;
     for (const consent of consents as unknown[]) {
       const key = (consent as { key?: unknown } | null)?.key;
-      if (typeof key === 'string') keys.add(key);
+      if (typeof key === 'string') taken.add(key);
     }
   };
   for (const step of doc.steps) {
     collect(step.config);
     for (const section of step.include ?? []) collect(section.config);
+    for (const section of listSections(step)) {
+      if (Array.isArray(section.fields)) for (const field of section.fields) taken.add(field.name);
+    }
   }
-  return keys;
+  return taken;
 }
 
-/** `base`, or `base2`, `base3`… — the first one `taken` lacks; digits keep it a valid agreement key and field-name prefix. */
-function pickFreeKey(base: string, taken: ReadonlySet<string>): string {
-  if (!taken.has(base)) return base;
+/** The field a consent stores its acknowledgement in, as the `consents` type names it: `terms` + `accepted` → `termsAccepted`. */
+function buildConsentFieldName(key: string, acknowledgement: string): string {
+  return `${key}${acknowledgement.charAt(0).toUpperCase()}${acknowledgement.slice(1)}`;
+}
+
+/** `base`, or `base2`, `base3`… — the first one `isFree` accepts; digits keep it a valid agreement key and field-name prefix. */
+function pickFreeKey(base: string, isFree: (key: string) => boolean): string {
+  if (isFree(base)) return base;
   let counter = 2;
-  while (taken.has(`${base}${counter}`)) counter += 1;
+  while (!isFree(`${base}${counter}`)) counter += 1;
   return `${base}${counter}`;
 }
 
 /**
  * A type's starter config. Field names are unique across the workflow, so a starter field is named
- * after `owner` and a starter consent takes a key no other consent in `doc` declares.
+ * after `owner` and a starter consent takes a key no other consent in `doc` declares and whose
+ * acknowledgement field no step already stores.
  */
 function buildStarterConfig(
   doc: AuthoredDocument,
@@ -641,12 +658,20 @@ function buildStarterConfig(
     config.fields = { [`${owner}_value`]: { type: FIELD_TYPE.text, required: true } };
   }
   if (type === STEP_TYPE.consents && Array.isArray(config.consents)) {
-    const taken = listConsentKeys(doc);
-    config.consents = (config.consents as { key: string }[]).map((consent) => {
-      const key = pickFreeKey(consent.key, taken);
-      taken.add(key);
-      return { ...consent, key };
-    });
+    const taken = listTakenConsentNames(doc);
+    config.consents = (config.consents as { key: string; acknowledgement: string }[]).map(
+      (consent) => {
+        const key = pickFreeKey(
+          consent.key,
+          (candidate) =>
+            !taken.has(candidate) &&
+            !taken.has(buildConsentFieldName(candidate, consent.acknowledgement)),
+        );
+        taken.add(key);
+        taken.add(buildConsentFieldName(key, consent.acknowledgement));
+        return { ...consent, key };
+      },
+    );
   }
   return config;
 }

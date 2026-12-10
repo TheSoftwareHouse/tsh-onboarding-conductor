@@ -822,6 +822,23 @@ describe('addStep', () => {
     expect(keys).toEqual(['terms', 'terms2']);
   });
 
+  it('skips a consent key whose field another step already stores by hand', () => {
+    const handWritten: AuthoredDocument = {
+      steps: [
+        {
+          name: 'collect_contact',
+          type: 'custom',
+          config: { data: { termsAccepted: { type: 'boolean', required: true } } },
+        },
+      ],
+    };
+    const { doc: next } = addStep(handWritten, 'consents', { x: 0, y: 0 });
+
+    expect(next.steps.at(-1)?.config).toEqual({
+      consents: [{ key: 'terms2', acknowledgement: 'accepted' }],
+    });
+  });
+
   it.each(listStepTypes().map((type) => type.type))('produces a resolvable %s step', (type) => {
     const { doc: next } = addStep(doc, type, { x: 0, y: 0 });
     const outcome = tryResolveStep(next.steps.at(-1)!, 0);
