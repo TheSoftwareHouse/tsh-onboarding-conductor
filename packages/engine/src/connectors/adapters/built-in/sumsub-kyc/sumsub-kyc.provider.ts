@@ -120,13 +120,10 @@ export interface SumsubCallbackEvent extends KycCallbackEvent {
   readonly providerReference: string;
 }
 
-// Sumsub review states in which the applicant is still being worked on: nothing is uploaded or moved.
-const IN_REVIEW_STATUSES: ReadonlySet<string> = new Set([
-  'pending',
-  'queued',
-  'prechecked',
-  'onHold',
-]);
+// Sumsub review states in which a new check cannot be requested: nothing is uploaded or moved.
+const IN_REVIEW_STATUSES: ReadonlySet<string> = new Set(['pending', 'queued', 'prechecked']);
+// Sumsub refuses `moveToLevel` in this state too, but takes documents and a new check (ADR 0063).
+const ON_HOLD_STATUS = 'onHold';
 const HINT_ON_HOLD = 'on_hold';
 const HINT_REVIEWED = 'reviewed';
 
@@ -370,8 +367,9 @@ export class SumsubKycProvider implements KycProvider<SumsubCallbackEvent> {
   /**
    * A reused applicant is read before any upload: one still in review is not touched, a final
    * rejection ends the customer's verification (ADR 0063 point 7), and another level is refused or
-   * moved as configured (point 6). `levelName` comes from the `/status` answer; a status without
-   * one cannot be compared, so the level check is skipped.
+   * moved as configured (point 6). An applicant on hold is used like a reviewed one, except that
+   * Sumsub cannot move it, so a move is refused as a level mismatch. `levelName` comes from the
+   * `/status` answer; a status without one cannot be compared, so the level check is skipped.
    */
   private async assertExistingApplicantUsable(
     credentials: SumsubCredentials,
@@ -407,6 +405,15 @@ export class SumsubKycProvider implements KycProvider<SumsubCallbackEvent> {
     }
 
     if (existingApplicantLevel === 'refuse') {
+      throw new KycApplicantLevelMismatchError(this.id, status.levelName, levelName);
+    }
+
+    if (status.reviewStatus === ON_HOLD_STATUS) {
+      this.logger.log(
+        `SUMSUB_APPLICANT_ON_HOLD_NOT_MOVED connectorId=${this.id} onboardingId=${onboardingId} ` +
+          `applicantId=${applicantId}`,
+      );
+
       throw new KycApplicantLevelMismatchError(this.id, status.levelName, levelName);
     }
 

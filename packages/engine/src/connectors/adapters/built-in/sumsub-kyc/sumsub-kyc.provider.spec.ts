@@ -326,7 +326,7 @@ describe('SumsubKycProvider', () => {
         expect(client.uploadIdDoc).toHaveBeenCalled();
       });
 
-      it.each(['pending', 'queued', 'prechecked', 'onHold'])(
+      it.each(['pending', 'queued', 'prechecked'])(
         'in review (%s) is refused before any upload or move',
         async (reviewStatus) => {
           const { client, provider } = withStatus({
@@ -397,6 +397,44 @@ describe('SumsubKycProvider', () => {
           'individual-standard-v2',
         );
         expect(order).toEqual(['moveToLevel', 'uploadIdDoc', 'uploadIdDoc']);
+      });
+
+      it('on hold on the same level is reused: Sumsub takes documents and a new check', async () => {
+        const { client, provider } = withStatus({
+          reviewStatus: 'onHold',
+          levelName: 'individual-standard-v2',
+        });
+
+        await expect(provider.submit(settings, CUSTOMER_SUBMISSION)).resolves.toEqual({
+          providerReference: 'applicant-1',
+        });
+        expect(client.uploadIdDoc).toHaveBeenCalled();
+      });
+
+      it('on hold on another level is refused as a mismatch even when the step says move', async () => {
+        const logSpy = jest.spyOn(Logger.prototype, 'log').mockImplementation(() => undefined);
+        const { client, provider } = withStatus({
+          reviewStatus: 'onHold',
+          levelName: 'other-level',
+        });
+
+        await expect(
+          provider.submit(settings, {
+            ...CUSTOMER_SUBMISSION,
+            providerConfig: {
+              ...CUSTOMER_SUBMISSION.providerConfig,
+              existingApplicantLevel: 'move',
+            },
+          }),
+        ).rejects.toEqual(
+          new KycApplicantLevelMismatchError('sumsub_kyc', 'other-level', 'individual-standard-v2'),
+        );
+        expect(client.moveToLevel).not.toHaveBeenCalled();
+        expect(client.uploadIdDoc).not.toHaveBeenCalled();
+        expect(logSpy).toHaveBeenCalledWith(
+          `SUMSUB_APPLICANT_ON_HOLD_NOT_MOVED connectorId=sumsub_kyc onboardingId=${ONBOARDING_ID} ` +
+            'applicantId=applicant-1',
+        );
       });
 
       it('finally rejected is refused before any upload, whatever its level', async () => {

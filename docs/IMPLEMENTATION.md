@@ -1924,8 +1924,10 @@ rejects it; automatic expiry is Story 4.13. The check reads `context` through th
 SQL, because `context` is encrypted when a key is configured. `OnboardingsService.submit` makes it
 race-free by taking `pg_advisory_xact_lock` on `customer-verification:<customerId>` right after
 `lockAndRefreshPreflight` (§3, step 2) when the onboarding has a customer, so two submits of one
-customer's onboardings cannot both pass; a park commits before the lock is released. An onboarding
-with no customer is untouched.
+customer's onboardings cannot both pass; a park commits before the lock is released, and the check
+reads committed rows on its own connection. `one-applicant-per-customer.e2e-spec.ts` (e) holds this
+against PostgreSQL: two simultaneous submits through a slow connector, one parked and one refused.
+An onboarding with no customer is untouched.
 
 Three errors `provider.submit` may throw before any upload are caught inside `execute()`, like
 `KycDocumentUnsupportedError`, so the executor never retries them or falls back. Each answers
@@ -2086,9 +2088,11 @@ reads its status (`GET /resources/applicants/{id}/status`) before any upload. A 
 an onboarding without a customer resubmitting to its own applicant after a retry, cost no extra call
 and behave as before:
 
-- review `pending`, `queued`, `prechecked` or `onHold` → `KycApplicantInReviewError`
+- review `pending`, `queued` or `prechecked` → `KycApplicantInReviewError`
   (`KYC_CUSTOMER_VERIFICATION_IN_PROGRESS`): the provider still reviews an earlier submission, for
-  example of an onboarding an operator has just rejected;
+  example of an onboarding an operator has just rejected. `onHold` is not among them: an operator
+  decides an on-hold verdict in the panel and nothing takes the applicant off hold at Sumsub, so the
+  applicant is used as a reviewed one (not yet checked against live Sumsub);
 
 - last review `RED` with `reviewRejectType` `FINAL` → `KycApplicantFinallyRejectedError`
   (`KYC_APPLICANT_FINALLY_REJECTED`): a finally rejected customer stays rejected, nothing is
@@ -2098,7 +2102,8 @@ and behave as before:
   step's own config refuses it), `"refuse"` (the default) throws
   `KycApplicantLevelMismatchError` (`KYC_APPLICANT_LEVEL_MISMATCH`), and `"move"` calls
   `SumsubClient.moveToLevel` (`POST /resources/applicants/{id}/moveToLevel?name=<levelName>`) and
-  continues. Moving is the consumer's choice, never imposed: a workflow meant to take a verified
+  continues; an applicant `onHold`, which Sumsub does not move, is refused as a mismatch instead and
+  logged as `SUMSUB_APPLICANT_ON_HOLD_NOT_MOVED`. Moving is the consumer's choice, never imposed: a workflow meant to take a verified
   customer to another level (enhanced due diligence, say) opts in, and the applicant then stays on
   that level for the customer's later onboardings (ADR 0063 point 6). A status without `levelName` skips
   this check and logs `SUMSUB_APPLICANT_LEVEL_UNKNOWN`. Any other value fails

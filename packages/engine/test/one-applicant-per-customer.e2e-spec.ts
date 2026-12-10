@@ -7,7 +7,15 @@ import { NestExpressApplication } from '@nestjs/platform-express';
 import { Test } from '@nestjs/testing';
 import request from 'supertest';
 import { DataSource } from 'typeorm';
-import { KYC_OUTCOME_FIELD } from '../src/connectors/adapters/built-in/kyc/kyc-contract';
+import {
+  KYC_CUSTOMER_VERIFICATION_IN_PROGRESS,
+  KYC_OUTCOME_FIELD,
+} from '../src/connectors/adapters/built-in/kyc/kyc-contract';
+import { MockAsyncCallbackConnector } from '../src/connectors/adapters/fixtures/mock-async-callback.connector';
+import {
+  ConnectorExecutionMetadataFlag,
+  ConnectorExecutionResult,
+} from '../src/connectors/ports/connector-execution-result';
 import { AwaitingCallbackConnectorResolver } from '../src/connectors/resolvers/awaiting-callback-connector.resolver';
 import { CustomerEntity } from '../src/customers/entity/customer.entity';
 import { OnboardingEntity } from '../src/onboardings/entity/onboarding.entity';
@@ -17,6 +25,9 @@ const WORKFLOW_ID = 'one-applicant-per-customer-e2e';
 const CONNECTOR_ID = 'mock_async_callback';
 const OTHER_CONNECTOR_ID = 'mock_async_callback_2';
 const INDEX_NAME = 'idx_onboardings_pending_connector_reference';
+// Long enough that, without the customer lock, both submits would pass the check before either parks.
+const SLOW_PROVIDER_MS = 1_000;
+const REFUSED_FIELD = 'document';
 
 const workflow = {
   id: WORKFLOW_ID,
@@ -298,6 +309,62 @@ describe('one applicant per customer: correlation and open verification (e2e)', 
 
     expect(found?.onboarding.id).toBe(onboardingId);
     expect(found?.pendingConnector.providerReference).toBe(applicantId);
+  });
+
+  it('parks only one of two simultaneous submits of one customer (e)', async () => {
+    const customer = await createCustomer('race');
+    const onboardingIds = [
+      await seedOnboarding({ customerId: customer.id }),
+      await seedOnboarding({ customerId: customer.id }),
+    ];
+    const connector = getApp().get(MockAsyncCallbackConnector);
+    const execute = connector.execute.bind(connector) as typeof connector.execute;
+    // Does what KycConnector.execute does before the provider call (its refusal is unit-tested),
+    // then a slow provider: the check must see the other submit's park, so the second submit has
+    // to wait for the first one's transaction to commit.
+    const executeSpy = jest.spyOn(connector, 'execute').mockImplementation(async (input) => {
+      const open = await resolver().hasOpenVerification({
+        customerId: customer.id,
+        connectorId: CONNECTOR_ID,
+        excludeOnboardingId: input.execution.onboardingId,
+      });
+
+      if (open) {
+        return ConnectorExecutionResult.invalidData(
+          { [REFUSED_FIELD]: [KYC_CUSTOMER_VERIFICATION_IN_PROGRESS] },
+          { [ConnectorExecutionMetadataFlag.RETRYABLE_INVALID_DATA]: true },
+        );
+      }
+
+      await new Promise((resolve) => setTimeout(resolve, SLOW_PROVIDER_MS));
+
+      return execute(input);
+    });
+
+    try {
+      const responses = await Promise.all(
+        onboardingIds.map((onboardingId) =>
+          request(getApp().getHttpServer()).post(`/v1/onboardings/${onboardingId}/submit`).send({}),
+        ),
+      );
+      const refused = responses.filter((response) => response.status === 400);
+
+      expect(responses.map((response) => response.status).sort()).toEqual([201, 400]);
+      expect(refused[0].body).toEqual({
+        code: 'INVALID_STEP_DATA',
+        message: 'INVALID_STEP_DATA',
+        errors: { [REFUSED_FIELD]: [KYC_CUSTOMER_VERIFICATION_IN_PROGRESS] },
+      });
+
+      const parked: Array<{ id: string }> = await dataSource().query(
+        'SELECT id FROM onboardings WHERE id = ANY($1::uuid[]) AND pending_connector IS NOT NULL',
+        [onboardingIds],
+      );
+
+      expect(parked).toHaveLength(1);
+    } finally {
+      executeSpy.mockRestore();
+    }
   });
 
   it('created the partial index on the park reference (d)', async () => {

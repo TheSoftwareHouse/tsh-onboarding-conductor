@@ -39,9 +39,14 @@ the onboarding's park, not through an identifier the provider echoes back.
    still lead to a step bound to a KYC connector, because a retry verdict clears the park while
    the person resubmits. Once the workflow has moved past every KYC step (for example a retry
    routed to manual review and approved), the retry no longer blocks (developer, 2026-12-08).
-   - A reused Sumsub applicant whose review is `pending`, `queued`, `prechecked` or `onHold` is
-     refused the same way, before any upload, so an operator rejecting the first onboarding
-     while the provider still reviews it does not lead to a failed upload.
+   - A reused Sumsub applicant whose review is `pending`, `queued` or `prechecked` is refused the
+     same way, before any upload, so an operator rejecting the first onboarding while the provider
+     still reviews it does not lead to a failed upload.
+   - An applicant `onHold` is not refused: Sumsub blocks only `moveToLevel` in that state, and an
+     operator decides an on-hold verdict in the admin panel without taking the applicant off hold
+     at Sumsub, so refusing it would block the customer with no open verification on the engine's
+     side. On the `"move"` path of point 6 it is refused as `KYC_APPLICANT_LEVEL_MISMATCH` before
+     `moveToLevel` (code review, 2026-12-10).
    - The submit answers `400 INVALID_STEP_DATA` and is rolled back, like any retryable invalid
      data. The reason `KYC_CUSTOMER_VERIFICATION_IN_PROGRESS` sits on the step's first document
      field, and nothing is sent to the provider.
@@ -119,6 +124,8 @@ Still to confirm in the sandbox:
   applicant's ID from its description.
 - Whether Veriff's `endUserId` groups sessions into the one record that Story 2.8's last
   criterion checks.
+- That an applicant `onHold` takes new documents and a new check. The documentation lists
+  `onHold` only among the states that refuse `moveToLevel`.
 
 ## Alternatives
 
