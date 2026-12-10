@@ -42,6 +42,7 @@ import { AuditService, RejectedAttemptOutcome } from '../audit/audit.service';
 import type { AuditOnboardingSnapshot } from '../audit/audit.types';
 import { markAuditRecorded } from '../audit/audit-recorded.marker';
 import { toPaginatedMeta } from '../pagination';
+import { OrganizationSettingsService } from '../organization-settings/organization-settings.service';
 import { OrganizationsRepository } from '../organizations/organizations.repository';
 import { OnboardingAgreementsRepository } from './onboarding-agreements.repository';
 import { OnboardingsRepository } from './onboardings.repository';
@@ -91,6 +92,7 @@ export class OnboardingsService {
     private readonly organizationsRepository: OrganizationsRepository,
     private readonly customersRepository: CustomersRepository,
     private readonly customerDataDeliveriesRepository: CustomerDataDeliveriesRepository,
+    private readonly organizationSettingsService: OrganizationSettingsService,
   ) {}
 
   async start(dto: CreateOnboardingDto): Promise<CreateOnboardingResponseDto> {
@@ -515,6 +517,7 @@ export class OnboardingsService {
 
         await this.recordCustomerDataDeliveries(
           manager,
+          workflow,
           evaluationResult.getCustomerDataDeliveries(),
           appliedStep ?? null,
           onboarding,
@@ -698,10 +701,12 @@ export class OnboardingsService {
 
   /**
    * Records each acknowledged delivery of the customer's data, in the transaction that applied
-   * the step, so a delivery is never on record for a move that rolled back.
+   * the step, so a delivery is never on record for a move that rolled back. What the local record
+   * keeps is frozen here: the step's own choice, else the organization's, read in this transaction.
    */
   private async recordCustomerDataDeliveries(
     manager: EntityManager,
+    workflow: Workflow,
     deliveries: readonly CustomerDataDelivery[],
     appliedStep: string | null,
     onboarding: OnboardingEntity,
@@ -717,6 +722,10 @@ export class OnboardingsService {
       );
     }
 
+    const localRecord =
+      workflow.findStepLocalRecord(appliedStep) ??
+      (await this.organizationSettingsService.getLocalRecord(manager, onboarding.organizationId));
+
     for (const delivery of deliveries) {
       await this.customerDataDeliveriesRepository.create(manager, {
         onboardingId: onboarding.id,
@@ -726,6 +735,7 @@ export class OnboardingsService {
         connectorId: delivery.connectorId,
         connectorName: delivery.connectorName,
         deliveredAt: delivery.deliveredAt,
+        localRecord,
       });
       await this.auditService.logCustomerDataDelivered(manager, {
         resourceId: onboarding.id,
@@ -733,6 +743,7 @@ export class OnboardingsService {
           stepName: appliedStep,
           connectorId: delivery.connectorId,
           connectorName: delivery.connectorName,
+          localRecord,
         },
       });
     }

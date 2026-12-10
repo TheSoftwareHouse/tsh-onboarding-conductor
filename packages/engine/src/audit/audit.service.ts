@@ -1261,6 +1261,7 @@ export class AuditService {
       stepName: metadata.stepName,
       connectorId: metadata.connectorId,
       connectorName: metadata.connectorName,
+      localRecord: metadata.localRecord,
     };
   }
 
