@@ -401,8 +401,14 @@ A step names a type, its config, the fragments merged into it, and a target step
 ```
 
 Most steps compile to exactly one runtime step of the same name; a few types — `otp-verify`, a
-two-sided `document-capture` — compile to several, named `<step>_<key>`. Five rules are worth
+two-sided `document-capture` — compile to several, named `<step>_<key>`. Six rules are worth
 knowing before you start:
+
+**A step type can publish a root declaration.** `publish` returns it, and the compiler assembles every
+step's before any `compile` runs. `create-customer` publishes the root `customer`; `send-customer-data`
+publishes its optional `localRecord` as a root `localRecords` entry naming the compiled step, which
+the engine reads with `Workflow.findStepLocalRecord` and freezes at send (decision record
+[0065](decisions/0065-local-record-per-send-step.md)).
 
 **An edge names a step, not a compiled step.** The compiler resolves it to that step's entry step,
 so you never have to know that `capture_id_card` starts at `capture_id_card_front`. Every
