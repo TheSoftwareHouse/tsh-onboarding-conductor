@@ -8,6 +8,7 @@ import {
   CONNECTOR_REJECTION_REASONS,
   CONNECTOR_RETRY_BOUNDS,
   CONNECTOR_TYPES,
+  BUSINESS_MODE,
   CUSTOMER_MODE,
   MAX_CONNECTOR_FALLBACK_CHAIN_LENGTH,
   UNSAFE_NAMES,
@@ -352,6 +353,15 @@ export const buildSharedDefinitions = (): Record<string, JsonSchemaFragment> => 
       },
     ],
   },
+  businessDeclaration: {
+    type: 'object',
+    additionalProperties: false,
+    required: ['mode', 'step'],
+    properties: {
+      mode: { const: BUSINESS_MODE.creates },
+      step: { type: 'string', minLength: 1 },
+    },
+  },
   agreementDeclaration: {
     type: 'object',
     additionalProperties: false,
@@ -449,6 +459,7 @@ export const buildCompiledWorkflowJsonSchema = (
         items: { $ref: '#/definitions/agreementDeclaration' },
       },
       customer: { $ref: '#/definitions/customerDeclaration' },
+      business: { $ref: '#/definitions/businessDeclaration' },
       steps: {
         type: 'array',
         minItems: 1,

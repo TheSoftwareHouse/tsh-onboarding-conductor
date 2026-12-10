@@ -2841,6 +2841,54 @@ describe('validateAndNormalizeWorkflow, given a document written as untyped step
     });
   });
 
+  describe('business', () => {
+    const businessWorkflow = (business: unknown, customer?: unknown): Record<string, unknown> => ({
+      ...workflow(),
+      business,
+      ...(customer === undefined ? {} : { customer }),
+    });
+
+    it('normalizes a declaration naming a step of the workflow', () => {
+      const normalized = validateAndNormalizeUntypedSteps(
+        businessWorkflow({ mode: 'creates', step: 'accept_terms' }),
+      );
+
+      expect(normalized.business).toEqual({ mode: 'creates', step: 'accept_terms' });
+    });
+
+    it('normalizes a document declaring no business to none', () => {
+      expect(validateAndNormalizeUntypedSteps(workflow()).business).toBeUndefined();
+    });
+
+    it('rejects a mode other than creates', () => {
+      expectInvalid(
+        businessWorkflow({ mode: 'either', step: 'accept_terms' }),
+        undefined,
+        undefined,
+      );
+    });
+
+    it('rejects a step naming no step of the workflow', () => {
+      expectInvalid(
+        businessWorkflow({ mode: 'creates', step: 'missing_step' }),
+        'UNKNOWN_TARGET',
+        'business.step',
+      );
+    });
+
+    it.each([
+      [{ mode: 'creates', step: 'collect_email' }],
+      [{ mode: 'either', step: 'collect_email' }],
+      [{ mode: 'requires-existing' }],
+    ])('rejects a business beside the customer %j', (customer) => {
+      expectInvalid(
+        businessWorkflow({ mode: 'creates', step: 'accept_terms' }, customer),
+        'INVALID_VALUE',
+        'business',
+      );
+    });
+  });
+
   describe('agreements', () => {
     /** `accept_terms` already carries the boolean marker; these are the fields the rules trip on. */
     const agreementWorkflow = (): Record<string, unknown> => {
