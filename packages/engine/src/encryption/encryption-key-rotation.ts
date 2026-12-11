@@ -50,7 +50,7 @@ type RotationFields = Pick<EncryptionKeyEntity, 'createdAt' | 'rotationInterval'
 
 /**
  * When the schedule `row` carries next falls due, or `null` when it carries none — automatic
- * rotation turned off, or no key at all because encryption is off.
+ * rotation turned off, or no key at all.
  *
  * Measured from the key's own `createdAt`, not from when the interval was chosen: the schedule
  * says how old the active key may get, so every new key — one an operator adds, and one this

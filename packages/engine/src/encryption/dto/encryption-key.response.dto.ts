@@ -16,9 +16,10 @@ export class EncryptionKeyResponseDto {
     type: String,
     nullable: true,
     description:
-      'The operator who turned encryption on or added this key, as the better-auth user id, ' +
-      'or the unknown-actor marker when admin authentication is off. Null only for a row ' +
-      'inserted outside the API; every key the engine creates records who asked for it.',
+      'Who created this key: the operator who added it, as the better-auth user id (or the ' +
+      'unknown-actor marker when admin authentication is off), or `engine` for the key the ' +
+      'engine creates at its first start and for scheduled rotations. Null only for a row ' +
+      'inserted outside the API.',
   })
   createdBy!: string | null;
 
@@ -36,8 +37,8 @@ export class EncryptionKeyResponseDto {
     format: 'date-time',
     nullable: true,
     description:
-      'When this key stops (or stopped) protecting new writes — superseded by a rotation or ' +
-      'retired by turning encryption off; null while it has not been. May be in the future: ' +
+      'When this key stops (or stopped) protecting new writes — superseded by a rotation; ' +
+      'null while it has not been. May be in the future: ' +
       'the key stays `active` until then.',
   })
   deletedAt!: string | null;

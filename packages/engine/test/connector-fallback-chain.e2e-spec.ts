@@ -124,7 +124,10 @@ describe('Connector fallback chain (e2e)', () => {
         order: { occurredAt: 'ASC', id: 'ASC' },
       });
 
-    return rows.map((row) => ({ action: row.action, metadata: row.metadata }));
+    return rows.map((row) => ({
+      action: row.action,
+      metadata: row.metadata as ConnectorAuditRow['metadata'],
+    }));
   };
 
   beforeAll(async () => {

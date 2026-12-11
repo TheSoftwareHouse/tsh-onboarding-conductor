@@ -2954,6 +2954,8 @@ recorded exactly once across replicas under an advisory lock; the `completed` ro
 whichever check first observes nothing pending, so a target that drains while this process holds no
 rows still closes its episode.
 
+**Known limits.** While the sweep has work, its progress is a full `count(*)` over `onboardings` and `audit_log` on every working tick and on every uncached `GET /v1/admin/encryption`, so the first sweep after an upgrade costs time that grows with the square of the table size. That is acceptable while no installation holds a large `audit_log`. `MODE=worker-only` runs no migrations, so a worker must start after the API has migrated; Compose enforces this with `engine-worker` depending on `engine: service_healthy`, and a worker started first fails with Postgres's "column kek_fingerprint does not exist". A process whose cached ring resolves no active key, for example during a stale ring window, writes plain JSON and the sweep encrypts those rows later; boot always provisions a key, so this is a transient window and not a way to switch encryption off.
+
 `POST /v1/admin/encryption/reencryption` is the one way to move stored rows off a key deliberately,
 for a data key whose material leaked. It stamps `encryption_keys.reencrypt_requested_at` on the
 active row and audits `encryption.reencryption_requested`; while that stands the sweep widens its

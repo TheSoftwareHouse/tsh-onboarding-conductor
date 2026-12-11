@@ -7,9 +7,8 @@ import { EncryptionKeyEntity } from './entity/encryption-key.entity';
 
 /**
  * What a caller supplies when storing a newly wrapped key; identity and timestamps are its own.
- * `createdBy` is always the operator behind the request, or the unknown-actor marker when admin
- * auth is off — never absent: every key is created on an operator's request. The column stays
- * nullable only for rows inserted outside the API.
+ * `createdBy` is the operator behind the request, or the engine's own actor id for the key boot
+ * provisions. The column stays nullable only for rows inserted outside the API.
  */
 export interface NewEncryptionKey {
   id: string;
@@ -77,9 +76,10 @@ const ACTIVE_KEY_CONSTRAINT = 'uq_encryption_keys_active';
 
 /**
  * Whether a failed write is the losing half of two transactions racing to claim the single
- * `deleted_at IS NULL` row — two operators turning encryption on, or two rotating, at the same
- * instant. `EncryptionAdminService` treats the first as "already on" and maps the second to a
- * named 409, instead of letting either surface as an unmapped 500.
+ * `deleted_at IS NULL` row — two replicas provisioning the first key at boot, or two operators
+ * rotating, at the same instant. Boot treats the first as "already provisioned" and
+ * `EncryptionAdminService` maps the second to a named 409, instead of letting either surface as an
+ * unmapped 500.
  */
 export function isActiveKeyConflict(error: unknown): boolean {
   return isUniqueViolation(error, ACTIVE_KEY_CONSTRAINT);
@@ -203,7 +203,7 @@ export class EncryptionKeysRepository {
 
   /**
    * The single row with `deleted_at IS NULL` — the key encryption is on with, or is about to be
-   * on with while its `activated_at` has not arrived — or `null` while encryption is off.
+   * on with while its `activated_at` has not arrived — or `null` before boot has provisioned one.
    */
   async findActive(manager: EntityManager): Promise<EncryptionKeyEntity | null> {
     return manager.getRepository(EncryptionKeyEntity).findOne({ where: { deletedAt: IsNull() } });
@@ -270,8 +270,7 @@ export class EncryptionKeysRepository {
   /**
    * Soft-deletes the currently active (`deleted_at IS NULL`) row, if any, setting `deleted_at` to
    * `deletedAt` — a caller-supplied instant, not `now()`. `EncryptionAdminService` passes a future
-   * instant here (the incoming key's `activatedAt` on a rotation; one refresh interval ahead when
-   * turning encryption off), so the outgoing key keeps protecting live writes until every replica
+   * instant here (the incoming key's `activatedAt` on a rotation; so the outgoing key keeps protecting live writes until every replica
    * has learned of the change. Returns how many rows it marked — `0` when the table is empty or
    * every row is already deleted — so a caller can tell a rotation that found nothing to
    * supersede from one that did. Never touches `wrapped_key`: the material a soft-deleted row

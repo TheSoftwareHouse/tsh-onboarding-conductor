@@ -146,6 +146,12 @@ envelope or the decrypted payload, and must say which.
 history, the rotation schedule and the re-encryption request. The OpenAPI document loses
 `PATCH /v1/admin/encryption`, which is a breaking change for any client that calls it.
 
+**The sweep's progress count is a full scan.** While the sweep has work, progress is a full `count(*)` over `onboardings` and `audit_log` on every working tick and on every uncached `GET /v1/admin/encryption`, so the first sweep after an upgrade costs time that grows with the square of the table size. That is acceptable while no installation holds a large `audit_log`.
+
+**A worker must start after the API has migrated.** `MODE=worker-only` runs no migrations. Compose enforces the order with `engine-worker` depending on `engine: service_healthy`; a worker started first fails with Postgres's "column kek_fingerprint does not exist".
+
+**A stale ring can write plain JSON.** A process whose cached ring resolves no active key, for example during a stale ring window, writes plain JSON, and the sweep encrypts those rows later. Boot always provisions a key, so this is a transient window and not a way to switch encryption off.
+
 Reversing this record is expensive. Making encryption optional again would bring back the
 decrypting sweep and the keyless boot path. Data encrypted in the meantime would stay readable,
 because every envelope names its key.

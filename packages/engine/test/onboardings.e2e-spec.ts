@@ -3868,6 +3868,7 @@ describe('OnboardingsController (e2e)', () => {
       { name: '0005_single_admin_role_and_superadmin_membership_2056233600000' },
       { name: '0006_customers_2056320000000' },
       { name: '0007_drop_agreements_workflow_id_2056406400000' },
+      { name: '0008_encryption_master_key_fingerprint_2056492800000' },
     ]);
 
     const tables = await dataSource.query(

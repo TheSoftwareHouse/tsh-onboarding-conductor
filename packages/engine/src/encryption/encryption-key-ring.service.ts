@@ -21,16 +21,16 @@ import type { MasterKeyProvider } from './master-key-provider.port';
 
 /**
  * The in-process view of `encryption_keys`, unwrapped and ready to use. `activeKeyId` names the
- * key `encrypt` must use, or `null` while encryption is off; `keyFor` resolves whichever key an
+ * key `encrypt` must use, or `null` while none resolves; `keyFor` resolves whichever key an
  * already-stored envelope names, including one this replica has not seen yet; `reload` re-reads
  * the table. Consumed (not replaced) by `AesGcmEncryptionService`, in this same module — this
  * interface is the seam between the two.
  */
 export interface EncryptionKeyRing {
   /**
-   * The key new writes are encrypted with, or `null` while no key is active — the steady state
-   * with encryption turned off, and also the window between an operator turning it on and the
-   * new key's `activatedAt` arriving. Resolved on every call from the rows loaded at the last
+   * The key new writes are encrypted with, or `null` while no key is active — boot always
+   * provisions one, so this is a transient window (a stale ring, a rotation's incoming key not yet
+   * at its `activatedAt`), never a steady state. Resolved on every call from the rows loaded at the last
    * `reload()` against the current time, so a scheduled activation or retirement takes effect at
    * the instant the table names, on every process alike, rather than at each process's next
    * reload; the rows themselves reach this within one `ENCRYPTION_KEY_RING_REFRESH_INTERVAL_MS`.
@@ -192,8 +192,8 @@ export class EncryptionKeyRingService implements EncryptionKeyRing, OnModuleInit
    * Whether an operator has asked for every stored onboarding to be moved onto the active key
    * (migration `0024`). Read per call from the rows of the last `reload()`, like activation, so a
    * request reaches every replica within one refresh interval and the sweep on each of them
-   * widens its sources for the same run. `false` while encryption is off: there is no active key
-   * to move anything onto, and the request travels on that key's row.
+   * widens its sources for the same run. `false` while no key is active: there is nothing to
+   * move anything onto, and the request travels on that key's row.
    */
   isReencryptionRequested(): boolean {
     const activeKeyId = resolveActiveKeyId(this.rows, new Date());
@@ -327,10 +327,9 @@ export class EncryptionKeyRingService implements EncryptionKeyRing, OnModuleInit
 
   /**
    * Stores a new data key as the one `deleted_at IS NULL` row, or does nothing and returns `null`
-   * when one already exists. Boot and the admin service's turn-on path both go through here, so a
-   * key is minted and recorded the same way whoever asks.
+   * when one already exists. Boot's provisioning is its only caller.
    */
-  async insertFirstKey(manager: EntityManager, key: NewFirstKey): Promise<string | null> {
+  private async insertFirstKey(manager: EntityManager, key: NewFirstKey): Promise<string | null> {
     if ((await this.repository.findActive(manager)) !== null) {
       return null;
     }

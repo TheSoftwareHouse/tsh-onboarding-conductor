@@ -101,9 +101,9 @@ const PROGRESS_COUNT_CACHE_TTL_MS = 2_000;
  * (`rotation_schedule_changed`, `key_added`, `key_superseded`, `reencryption_requested`); the sweep
  * writes its own.
  *
- * Every change to `encryption_keys` after the table was created goes through here. "Encryption
- * is on" means a row with `deleted_at IS NULL` exists — turning it on inserts one, turning it off
- * soft-deletes it, rotating does both in one transaction — so the state is derived from the same
+ * Every operator change to `encryption_keys` goes through here; boot provisions the first key. "The active
+ * key" is the row with `deleted_at IS NULL` — boot inserts the first, rotating soft-deletes it and
+ * inserts the next in one transaction — so the state is derived from the same
  * rows the ring loads rather than stored a second time. Each change reloads the local ring so
  * this process's own view is immediately current, then audits after the transaction has
  * committed, so a failed audit write can never roll back a change already made durable. The
@@ -135,7 +135,7 @@ const PROGRESS_COUNT_CACHE_TTL_MS = 2_000;
  *
  * A key's material is never removed once it stops being active — `EncryptionKeysRepository`
  * never deletes a row, only marks it — so `keyFor` keeps resolving it for as long as any row may
- * still name it, which is what lets the sweep decrypt rows after encryption is turned off.
+ * still name it, which is what lets the sweep re-encrypt rows still on a superseded key.
  *
  * ### Automatic rotation
  *
