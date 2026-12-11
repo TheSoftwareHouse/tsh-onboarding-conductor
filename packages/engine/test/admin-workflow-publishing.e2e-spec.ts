@@ -6,7 +6,8 @@ import { ValidationPipe } from '@nestjs/common';
 import { NestExpressApplication } from '@nestjs/platform-express';
 import { Test } from '@nestjs/testing';
 import request from 'supertest';
-import { DataSource } from 'typeorm';
+import { DataSource, Like } from 'typeorm';
+import { AuditLogEntity } from '../src/audit/entity/audit-log.entity';
 import { FIXTURE_WORKFLOWS_DIR } from '../src/workflows/workflow-roots';
 import { exceptionFactory } from '../src/validation/validation-exception.factory';
 import { startE2eServer } from './e2e-server';
@@ -135,16 +136,23 @@ describe('Admin workflow publishing (e2e)', () => {
       [id],
     );
 
-  const findAuditRows = (workflowVersionId: string) =>
-    dataSource.query<
-      Array<{ action: string; actor_id: string; entry_type: string; metadata: unknown }>
-    >(
-      `SELECT action, actor_id, entry_type, metadata
-         FROM audit_log
-        WHERE resource_type = 'workflow_version' AND resource_id = $1
-        ORDER BY occurred_at ASC, id ASC`,
-      [workflowVersionId],
-    );
+  const findAuditRows = async (
+    workflowVersionId: string,
+  ): Promise<
+    Array<{ action: string; actor_id: string; entry_type: string; metadata: unknown }>
+  > => {
+    const rows = await dataSource.getRepository(AuditLogEntity).find({
+      where: { resourceType: 'workflow_version', resourceId: workflowVersionId },
+      order: { occurredAt: 'ASC', id: 'ASC' },
+    });
+
+    return rows.map((row) => ({
+      action: row.action,
+      actor_id: row.actorId,
+      entry_type: row.entryType,
+      metadata: row.metadata,
+    }));
+  };
 
   /** Onboardings first (`ON DELETE RESTRICT`), then the audit rows, then the families. */
   const purgeFamilies = async (): Promise<void> => {
@@ -156,13 +164,17 @@ describe('Admin workflow publishing (e2e)', () => {
           AND w.key LIKE $1`,
       [`${FAMILY_PREFIX}%`],
     );
-    await dataSource.query(
-      `DELETE FROM audit_log
-        WHERE resource_type = 'workflow_version'
-          AND action LIKE 'workflow_draft.%'
-          AND metadata->>'workflowId' LIKE $1`,
-      [`${FAMILY_PREFIX}%`],
-    );
+    // `metadata` is encrypted at rest, so the family's audit rows are picked out through the entity.
+    const auditRepository = dataSource.getRepository(AuditLogEntity);
+    const draftRows = await auditRepository.find({
+      where: { resourceType: 'workflow_version', action: Like('workflow_draft.%') },
+    });
+    const familyRowIds = draftRows
+      .filter((row) => String(row.metadata.workflowId ?? '').startsWith(FAMILY_PREFIX))
+      .map((row) => row.id);
+    if (familyRowIds.length > 0) {
+      await auditRepository.delete(familyRowIds);
+    }
     await dataSource.query('DELETE FROM workflows WHERE key LIKE $1', [`${FAMILY_PREFIX}%`]);
   };
 

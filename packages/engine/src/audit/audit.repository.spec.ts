@@ -1,4 +1,4 @@
-import { EntityManager, Repository } from 'typeorm';
+import { EntityManager, Repository, getMetadataArgsStorage } from 'typeorm';
 import { AuditRepository } from './audit.repository';
 import { AuditLogEntity } from './entity/audit-log.entity';
 
@@ -324,4 +324,17 @@ describe('AuditRepository entry type', () => {
 
     expect(created[0].entryType).toBe('failed');
   });
+});
+
+describe('AuditLogEntity payload columns', () => {
+  it.each(['before', 'after', 'metadata'])(
+    'carries an encrypting transformer on %s',
+    (property) => {
+      const column = getMetadataArgsStorage().columns.find(
+        (candidate) => candidate.target === AuditLogEntity && candidate.propertyName === property,
+      );
+
+      expect(column?.options.transformer).toBeDefined();
+    },
+  );
 });

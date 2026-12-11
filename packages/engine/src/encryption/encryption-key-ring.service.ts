@@ -1,30 +1,36 @@
-import { createCipheriv, createDecipheriv, randomBytes } from 'node:crypto';
+import { randomBytes } from 'node:crypto';
 import { Injectable, Logger, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { DataSource } from 'typeorm';
+import { DataSource, EntityManager } from 'typeorm';
 import { AppConfig } from '../config/app.config';
 import { isEncryptionKeyConfigured, parseEncryptionKey } from '../config/encryption.config';
+import {
+  DEFAULT_ENCRYPTION_KEY_ROTATION_INTERVAL,
+  type EncryptionKeyRotationInterval,
+} from './encryption-key-rotation';
 import { generateUuidV7 } from '../utils/uuid.util';
-import { resolveActiveKeyId, resolveLatestDeactivatedKeyId } from './encryption-key-activation';
+import { resolveActiveKeyId } from './encryption-key-activation';
 import { EncryptionKeysRepository } from './encryption-keys.repository';
 import type { EncryptionKeyEntity } from './entity/encryption-key.entity';
-import { EncryptionFailedError } from './errors/encryption-failed.error';
 import { EncryptionKeyNotConfiguredError } from './errors/encryption-key-not-configured.error';
 import { EncryptionKeyNotFoundError } from './errors/encryption-key-not-found.error';
 import { EncryptionKeyUnwrapFailedError } from './errors/encryption-key-unwrap-failed.error';
+import { EncryptionMasterKeyMismatchError } from './errors/encryption-master-key-mismatch.error';
+import { LocalMasterKeyProvider } from './local-master-key.provider';
+import type { MasterKeyProvider } from './master-key-provider.port';
 
 /**
  * The in-process view of `encryption_keys`, unwrapped and ready to use. `activeKeyId` names the
- * key `encrypt` must use, or `null` while encryption is off; `keyFor` resolves whichever key an
+ * key `encrypt` must use, or `null` while none resolves; `keyFor` resolves whichever key an
  * already-stored envelope names, including one this replica has not seen yet; `reload` re-reads
  * the table. Consumed (not replaced) by `AesGcmEncryptionService`, in this same module — this
  * interface is the seam between the two.
  */
 export interface EncryptionKeyRing {
   /**
-   * The key new writes are encrypted with, or `null` while no key is active — the steady state
-   * with encryption turned off, and also the window between an operator turning it on and the
-   * new key's `activatedAt` arriving. Resolved on every call from the rows loaded at the last
+   * The key new writes are encrypted with, or `null` while no key is active — boot always
+   * provisions one, so this is a transient window (a stale ring, a rotation's incoming key not yet
+   * at its `activatedAt`), never a steady state. Resolved on every call from the rows loaded at the last
    * `reload()` against the current time, so a scheduled activation or retirement takes effect at
    * the instant the table names, on every process alike, rather than at each process's next
    * reload; the rows themselves reach this within one `ENCRYPTION_KEY_RING_REFRESH_INTERVAL_MS`.
@@ -55,13 +61,27 @@ export interface EncryptionKeyRing {
   reload(): Promise<void>;
 }
 
-const ALGORITHM = 'aes-256-gcm';
-const IV_BYTES = 12;
-const AUTH_TAG_BYTES = 16;
 const DATA_KEY_BYTES = 32;
 
+/** Who `encryption_keys.created_by` names for a key the engine mints itself, at boot. */
+export const ENGINE_ACTOR_ID = 'engine';
+
+/** What a caller decides about the first data key; the ring supplies its id, material and wrapping. */
+export interface NewFirstKey {
+  createdBy: string;
+  activatedAt: Date;
+  rotationInterval: EncryptionKeyRotationInterval | null;
+}
+
+/** A freshly generated data key, wrapped under the current master key and ready to store. */
+export interface WrappedDataKey {
+  id: string;
+  wrappedKey: string;
+  kekFingerprint: string;
+}
+
 /**
- * What `activeKeyId`, `latestDeactivatedKeyId` and `isReencryptionRequested` need off a row —
+ * What `activeKeyId` and `isReencryptionRequested` need off a row —
  * never its wrapped material.
  */
 type ActivationRow = Pick<
@@ -70,18 +90,22 @@ type ActivationRow = Pick<
 >;
 
 /**
- * Unwraps every stored key with the key-encryption key (`ENCRYPTION_KEY`) into an in-process map
- * and keeps it fresh: a full reload at boot, a periodic one every
- * `ENCRYPTION_KEY_RING_REFRESH_INTERVAL_MS`, and a deduped one on any miss. Never writes to the
- * table itself — `EncryptionAdminService` owns every change to `encryption_keys` — but it is the
- * one place the KEK is read from configuration and the wrap recipe lives, so `generateWrappedKey`
- * hands the admin service material it can store without knowing how it was sealed.
+ * Unwraps every stored key under the master key (`ENCRYPTION_KEY`, through a `MasterKeyProvider`)
+ * into an in-process map and keeps it fresh: a full reload at boot, a periodic one every
+ * `ENCRYPTION_KEY_RING_REFRESH_INTERVAL_MS`, and a deduped one on any miss.
  *
- * A process with no KEK configured cannot unwrap anything. It boots only if `encryption_keys` is
- * empty — encryption has never been turned on, so there is nothing to read — and then holds an
- * empty ring with no active key and no refresh timer; `EncryptionModule` binds
- * `UnconfiguredEncryptionService` beside it. A non-empty table without a KEK fails boot outright
- * (`EncryptionKeyNotConfiguredError`): every onboarding those keys protect would be unreadable.
+ * Boot (`onModuleInit`) runs in every mode and under one advisory lock, so replicas starting
+ * together agree: it re-wraps every row still under `ENCRYPTION_KEY_PREVIOUS` (retired rows
+ * included, because stored data can still name them), stamps the master key's fingerprint on rows
+ * from before it was recorded, inserts the first data key when none is unretired, and fails if a
+ * row ends up under a fingerprint it holds no key for. Only boot fails hard: once running, a
+ * reload that cannot unwrap a key a peer minted under another master key keeps the cached
+ * material and logs the fingerprint.
+ *
+ * Besides that boot sequence the ring never writes to the table — `EncryptionAdminService` owns
+ * every other change to `encryption_keys` — but it is the one place a master key is used, so
+ * `generateWrappedKey` hands the admin service material it can store without knowing how it was
+ * sealed.
  */
 @Injectable()
 export class EncryptionKeyRingService implements EncryptionKeyRing, OnModuleInit, OnModuleDestroy {
@@ -95,35 +119,50 @@ export class EncryptionKeyRingService implements EncryptionKeyRing, OnModuleInit
    */
   private unwrappableKeyIds = new Set<string>();
   /**
-   * The activation windows of every row as of the last `reload()`. `activeKeyId` and
-   * `latestDeactivatedKeyId` resolve against these with the current time on every call, so the
+   * The activation windows of every row as of the last `reload()`. `activeKeyId` resolves against these with the current time on every call, so the
    * grace window `EncryptionAdminService` gives each change closes at exactly `activatedAt` /
    * `deletedAt` — not at whichever later moment this process happens to reload.
    */
   private rows: readonly ActivationRow[] = [];
   private reloadInFlight: Promise<void> | null = null;
-  /** The decoded `ENCRYPTION_KEY`, resolved on first use; see `kek()`. */
-  private decodedKek: Buffer | undefined;
   private timer: NodeJS.Timeout | null = null;
+  /** The master key new data keys are wrapped under; built from `ENCRYPTION_KEY`. */
+  private readonly current: MasterKeyProvider;
+  /** The master key this deployment is rotating away from, or `null` when none is configured. */
+  private readonly previous: MasterKeyProvider | null;
 
   constructor(
     private readonly repository: EncryptionKeysRepository,
     private readonly dataSource: DataSource,
     private readonly configService: ConfigService<AppConfig, true>,
-  ) {}
+  ) {
+    const currentKey = this.configService.getOrThrow<string>('ENCRYPTION_KEY');
 
-  async onModuleInit(): Promise<void> {
-    if (!this.isKeyEncryptionKeyConfigured()) {
-      const rows = await this.repository.findAll(this.dataSource.manager);
-
-      if (rows.length > 0) {
-        throw new EncryptionKeyNotConfiguredError(rows.length);
-      }
-
-      return;
+    if (currentKey.trim().length === 0) {
+      throw new EncryptionKeyNotConfiguredError();
     }
 
+    this.current = new LocalMasterKeyProvider(parseEncryptionKey(currentKey));
+
+    const previousKey = this.configService.get('ENCRYPTION_KEY_PREVIOUS', { infer: true });
+
+    this.previous = isEncryptionKeyConfigured(previousKey)
+      ? new LocalMasterKeyProvider(parseEncryptionKey(previousKey, 'ENCRYPTION_KEY_PREVIOUS'))
+      : null;
+  }
+
+  async onModuleInit(): Promise<void> {
+    await this.provisionKeys();
     await this.reload();
+
+    // `reload` tolerates a row it cannot unwrap when that row is not the active key, which is what
+    // a running process needs; boot is stricter, because a row nothing can read means data nothing
+    // can read.
+    const [unwrappableKeyId] = this.unwrappableKeyIds;
+
+    if (unwrappableKeyId !== undefined) {
+      throw new EncryptionKeyUnwrapFailedError(unwrappableKeyId);
+    }
 
     // `engine` and `engine-worker` run as separate containers (see docker-compose.yml), so the
     // process serving reads is never the one that served the admin request changing the ring.
@@ -145,34 +184,16 @@ export class EncryptionKeyRingService implements EncryptionKeyRing, OnModuleInit
     await this.reloadInFlight;
   }
 
-  /**
-   * Whether this process holds the key-encryption key at all. Decides which `EncryptionPort`
-   * `EncryptionModule` binds, whether the sweep runs, and whether an operator may turn encryption
-   * on or rotate a key from this process.
-   */
-  isKeyEncryptionKeyConfigured(): boolean {
-    return isEncryptionKeyConfigured(this.configService.get('ENCRYPTION_KEY', { infer: true }));
-  }
-
   activeKeyId(): string | null {
     return resolveActiveKeyId(this.rows, new Date());
-  }
-
-  /**
-   * The key whose retirement most recently took effect, or `null` if none ever was — the key the
-   * sweep is moving rows off while encryption is off, and the resource its `decryption_*` audit
-   * rows are filed against. Resolved per call against the current time, like `activeKeyId`.
-   */
-  latestDeactivatedKeyId(): string | null {
-    return resolveLatestDeactivatedKeyId(this.rows, new Date());
   }
 
   /**
    * Whether an operator has asked for every stored onboarding to be moved onto the active key
    * (migration `0024`). Read per call from the rows of the last `reload()`, like activation, so a
    * request reaches every replica within one refresh interval and the sweep on each of them
-   * widens its sources for the same run. `false` while encryption is off: there is no active key
-   * to move anything onto, and the request travels on that key's row.
+   * widens its sources for the same run. `false` while no key is active: there is nothing to
+   * move anything onto, and the request travels on that key's row.
    */
   isReencryptionRequested(): boolean {
     const activeKeyId = resolveActiveKeyId(this.rows, new Date());
@@ -241,19 +262,21 @@ export class EncryptionKeyRingService implements EncryptionKeyRing, OnModuleInit
 
     for (const row of rows) {
       try {
-        nextKeys.set(row.id, this.unwrap(row.id, row.wrappedKey));
+        nextKeys.set(row.id, await this.current.unwrap(row.wrappedKey, row.id));
       } catch (error) {
+        this.logger.warn(
+          `Encryption key "${row.id}" (master key fingerprint ${row.kekFingerprint ?? 'unrecorded'}) ` +
+            `could not be unwrapped under the configured ENCRYPTION_KEY (fingerprint ` +
+            `${this.current.fingerprint}).`,
+        );
+
+        // A peer may have rotated the master key or minted a key this process cannot open. A
+        // failure on the active key leaves the cached ring in place, because nothing below runs.
         if (row.id === activeKeyId) {
           throw error;
         }
 
         nextUnwrappableKeyIds.add(row.id);
-        this.logger.warn(
-          `Encryption key "${row.id}" could not be unwrapped with the configured ` +
-            'ENCRYPTION_KEY and was excluded from the ring. It is not the active key, so this ' +
-            'is not fatal, but keyFor() will throw EncryptionKeyUnwrapFailedError for it until ' +
-            'the key-encryption key is restored.',
-        );
       }
     }
 
@@ -289,75 +312,123 @@ export class EncryptionKeyRingService implements EncryptionKeyRing, OnModuleInit
   }
 
   /**
-   * Generates a new 32-byte data key and wraps it under the KEK (AAD = the new key's own id),
-   * without touching the table or the ring. `EncryptionAdminService` persists the result as part
-   * of its own transaction and calls `reload()` once that transaction commits. Wrapping stays
-   * here because this is the one place the KEK is read from configuration and the AES-GCM recipe
-   * is implemented — duplicating it at the call site would risk the two silently drifting apart.
+   * Generates a new 32-byte data key and wraps it under the current master key (AAD = the new
+   * key's own id), without touching the table or the ring. `EncryptionAdminService` persists the
+   * result as part of its own transaction and calls `reload()` once that transaction commits.
+   * `kekFingerprint` names the master key that wrapped it, so a later boot knows which one to
+   * ask.
    */
-  generateWrappedKey(): { id: string; wrappedKey: string } {
+  async generateWrappedKey(): Promise<WrappedDataKey> {
     const id = generateUuidV7();
+    const wrappedKey = await this.current.wrap(randomBytes(DATA_KEY_BYTES), id);
 
-    return { id, wrappedKey: this.wrap(id, randomBytes(DATA_KEY_BYTES)) };
-  }
-
-  /** Wraps a 32-byte data key under the KEK, with the key's own id as AAD. */
-  private wrap(keyId: string, dataKey: Buffer): string {
-    const kek = this.kek();
-    const iv = randomBytes(IV_BYTES);
-    const cipher = createCipheriv(ALGORITHM, kek, iv);
-    cipher.setAAD(Buffer.from(keyId, 'utf8'));
-
-    const ciphertext = Buffer.concat([cipher.update(dataKey), cipher.final()]);
-    const authTag = cipher.getAuthTag();
-
-    return Buffer.concat([iv, authTag, ciphertext]).toString('base64');
+    return { id, wrappedKey, kekFingerprint: this.current.fingerprint };
   }
 
   /**
-   * Unwraps a stored key under the KEK, with the key's own id as AAD — so a wrapped value copied
-   * onto a different row's id fails to unwrap rather than silently returning the wrong material.
+   * Stores a new data key as the one `deleted_at IS NULL` row, or does nothing and returns `null`
+   * when one already exists. Boot's provisioning is its only caller.
    */
-  private unwrap(keyId: string, wrappedKey: string): Buffer {
-    const kek = this.kek();
-    const raw = Buffer.from(wrappedKey, 'base64');
-
-    if (raw.length < IV_BYTES + AUTH_TAG_BYTES) {
-      throw new EncryptionFailedError(
-        `wrapped key "${keyId}" is too short to contain an IV and auth tag`,
-      );
+  private async insertFirstKey(manager: EntityManager, key: NewFirstKey): Promise<string | null> {
+    if ((await this.repository.findActive(manager)) !== null) {
+      return null;
     }
 
-    const iv = raw.subarray(0, IV_BYTES);
-    const authTag = raw.subarray(IV_BYTES, IV_BYTES + AUTH_TAG_BYTES);
-    const ciphertext = raw.subarray(IV_BYTES + AUTH_TAG_BYTES);
+    const { id, wrappedKey, kekFingerprint } = await this.generateWrappedKey();
 
+    await this.repository.insert(manager, { id, wrappedKey, kekFingerprint, ...key });
+
+    return id;
+  }
+
+  /**
+   * The write half of boot, in one transaction under an advisory lock so every replica starting at
+   * once sees the work done by the first. Any failure rolls the whole thing back: a deployment
+   * missing a master key is left exactly as it was.
+   */
+  private async provisionKeys(): Promise<void> {
+    await this.dataSource.transaction(async (manager) => {
+      await this.repository.lockKeyProvisioning(manager);
+
+      const rows = await this.repository.findAll(manager);
+
+      await this.rewrapFromPreviousKey(manager, rows);
+      await this.stampUnrecordedFingerprints(manager, rows);
+      this.assertEveryRowUnderCurrentKey(rows);
+
+      await this.insertFirstKey(manager, {
+        createdBy: ENGINE_ACTOR_ID,
+        activatedAt: new Date(),
+        rotationInterval: DEFAULT_ENCRYPTION_KEY_ROTATION_INTERVAL,
+      });
+    });
+  }
+
+  /** Moves every row wrapped under `ENCRYPTION_KEY_PREVIOUS` — retired ones too — onto the current key. */
+  private async rewrapFromPreviousKey(
+    manager: EntityManager,
+    rows: EncryptionKeyEntity[],
+  ): Promise<void> {
+    const previous = this.previous;
+
+    if (previous === null) {
+      return;
+    }
+
+    for (const row of rows.filter(
+      (candidate) => candidate.kekFingerprint === previous.fingerprint,
+    )) {
+      await this.rewrapUnderCurrentKey(manager, row, previous);
+    }
+  }
+
+  private async rewrapUnderCurrentKey(
+    manager: EntityManager,
+    row: EncryptionKeyEntity,
+    from: MasterKeyProvider,
+  ): Promise<void> {
+    const dataKey = await from.unwrap(row.wrappedKey, row.id);
+
+    row.wrappedKey = await this.current.wrap(dataKey, row.id);
+    row.kekFingerprint = this.current.fingerprint;
+    await this.repository.updateWrapping(manager, row.id, row.wrappedKey, row.kekFingerprint);
+  }
+
+  /**
+   * Rows written before the fingerprint column existed carry none. The ones the current key opens
+   * are stamped. One it does not open is tried with the previous key, which covers an upgrade and a
+   * master-key rotation in the same restart, and re-wrapped under the current one. A row neither
+   * opens stays unrecorded and fails the check that follows.
+   */
+  private async stampUnrecordedFingerprints(
+    manager: EntityManager,
+    rows: EncryptionKeyEntity[],
+  ): Promise<void> {
+    for (const row of rows.filter((candidate) => candidate.kekFingerprint === null)) {
+      if (await this.opens(this.current, row)) {
+        row.kekFingerprint = this.current.fingerprint;
+        await this.repository.updateWrapping(manager, row.id, row.wrappedKey, row.kekFingerprint);
+      } else if (this.previous !== null && (await this.opens(this.previous, row))) {
+        await this.rewrapUnderCurrentKey(manager, row, this.previous);
+      }
+    }
+  }
+
+  private async opens(provider: MasterKeyProvider, row: EncryptionKeyEntity): Promise<boolean> {
     try {
-      const decipher = createDecipheriv(ALGORITHM, kek, iv);
-      decipher.setAAD(Buffer.from(keyId, 'utf8'));
-      decipher.setAuthTag(authTag);
+      await provider.unwrap(row.wrappedKey, row.id);
 
-      return Buffer.concat([decipher.update(ciphertext), decipher.final()]);
+      return true;
     } catch {
-      // Never surface the underlying node:crypto error: it can include buffer contents, and the
-      // caller only needs to know unwrapping failed, never why at the byte level.
-      throw new EncryptionFailedError(`wrapped key "${keyId}" failed to unwrap`);
+      return false;
     }
   }
 
-  /**
-   * Decoded once and held, rather than re-parsed per wrap and unwrap: `reload()` unwraps every
-   * stored key, so parsing per call runs the regex and the base64 round trip N times per refresh
-   * on every replica. It also scattered N short-lived copies of the raw key-encryption key across
-   * the heap per reload — more copies to reach a core dump or a swapped page — where this keeps
-   * one. The value cannot change under a running process: `validateConfig` decodes it at boot, and
-   * nothing rewrites configuration afterwards.
-   */
-  private kek(): Buffer {
-    this.decodedKek ??= parseEncryptionKey(
-      this.configService.get('ENCRYPTION_KEY', { infer: true }),
-    );
+  private assertEveryRowUnderCurrentKey(rows: readonly EncryptionKeyEntity[]): void {
+    const stray = rows.find((row) => row.kekFingerprint !== this.current.fingerprint);
 
-    return this.decodedKek;
+    if (stray) {
+      throw new EncryptionMasterKeyMismatchError(stray.id, stray.kekFingerprint);
+    }
   }
 }

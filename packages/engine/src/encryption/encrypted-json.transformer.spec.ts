@@ -7,7 +7,6 @@ import {
 } from './encrypted-json.transformer';
 import { setEncryptionPort } from './encryption.registry';
 import { EncryptionFailedError } from './errors/encryption-failed.error';
-import { UnconfiguredEncryptionService } from './unconfigured-encryption.service';
 
 const AAD = 'onboardings.context';
 const KEY_A_ID = 'key-a';
@@ -186,47 +185,6 @@ describe('createEncryptedJsonTransformer', () => {
 
       ring.activate(KEY_A_ID);
       expect(isEnvelope(transformer.to(representativeValue))).toBe(true);
-    });
-  });
-
-  describe('with no key-encryption key configured', () => {
-    beforeEach(() => {
-      setEncryptionPort(new UnconfiguredEncryptionService());
-    });
-
-    it('to(null) and to(undefined) pass through untouched', () => {
-      expect(transformer.to(null)).toBeNull();
-      expect(transformer.to(undefined)).toBeUndefined();
-    });
-
-    it('to(value) returns the value unchanged (plain JSON)', () => {
-      expect(transformer.to(representativeValue)).toBe(representativeValue);
-    });
-
-    it('passes the representative context object through unchanged', () => {
-      const stored = transformer.to(representativeValue);
-      const loaded = transformer.from(stored);
-
-      expect(loaded).toBe(representativeValue);
-    });
-
-    it('from(value) that is not an envelope passes through unchanged', () => {
-      expect(transformer.from(representativeValue)).toEqual(representativeValue);
-    });
-
-    it('from(null) and from(undefined) pass through untouched', () => {
-      expect(transformer.from(null)).toBeNull();
-      expect(transformer.from(undefined)).toBeUndefined();
-    });
-
-    it('from(envelope) throws because this process cannot read a stored envelope', () => {
-      const envelope: EncryptedJsonEnvelope = {
-        __tsh_enc: 'aes-256-gcm.v1',
-        k: KEY_A_ID,
-        d: 'irrelevant',
-      };
-
-      expect(() => transformer.from(envelope)).toThrow(EncryptionFailedError);
     });
   });
 

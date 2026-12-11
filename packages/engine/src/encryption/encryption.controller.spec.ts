@@ -11,7 +11,7 @@ import { EncryptionController } from './encryption.controller';
 const createServiceStub = (): jest.Mocked<EncryptionAdminService> =>
   ({
     getState: jest.fn(),
-    setEnabled: jest.fn(),
+    requestReencryption: jest.fn(),
     setRotationInterval: jest.fn(),
     addKey: jest.fn(),
   }) as unknown as jest.Mocked<EncryptionAdminService>;
@@ -20,8 +20,6 @@ const createRequest = (session?: { userId: string }) =>
   ({ adminSession: session }) as unknown as AdminAuthenticatedRequest;
 
 const buildView = (overrides: Partial<EncryptionStateView> = {}): EncryptionStateView => ({
-  enabled: true,
-  keyConfigured: true,
   keys: [
     {
       id: 'key-1',
@@ -40,8 +38,6 @@ const buildView = (overrides: Partial<EncryptionStateView> = {}): EncryptionStat
 });
 
 const serializedView = {
-  enabled: true,
-  keyConfigured: true,
   keys: [
     {
       id: 'key-1',
@@ -61,7 +57,6 @@ const serializedView = {
 describe('EncryptionController', () => {
   it.each([
     ['getState', 'read'],
-    ['setEnabled', 'write'],
     ['setRotation', 'write'],
     ['addKey', 'write'],
   ] as const)('guards %s with the encryption:%s permission', (method, action) => {
@@ -90,32 +85,6 @@ describe('EncryptionController', () => {
       const response = await controller.getState();
 
       expect(JSON.stringify(response)).not.toContain('wrapped');
-    });
-  });
-
-  describe('setEnabled', () => {
-    it('passes the requested state and the operator behind the token, and returns the new state', async () => {
-      const service = createServiceStub();
-      service.setEnabled.mockResolvedValue(buildView({ enabled: false }));
-      const controller = new EncryptionController(service);
-
-      const response = await controller.setEnabled(
-        { enabled: false },
-        createRequest({ userId: 'operator-oid' }),
-      );
-
-      expect(service.setEnabled).toHaveBeenCalledWith(false, 'operator-oid');
-      expect(response).toEqual({ ...serializedView, enabled: false });
-    });
-
-    it('falls back to the unknown-actor constant with no admin session', async () => {
-      const service = createServiceStub();
-      service.setEnabled.mockResolvedValue(buildView());
-      const controller = new EncryptionController(service);
-
-      await controller.setEnabled({ enabled: true }, createRequest(undefined));
-
-      expect(service.setEnabled).toHaveBeenCalledWith(true, ADMIN_ACCESS_UNKNOWN_ACTOR);
     });
   });
 
@@ -153,6 +122,10 @@ describe('EncryptionController', () => {
       expect(service.setRotationInterval).toHaveBeenCalledWith(null, ADMIN_ACCESS_UNKNOWN_ACTOR);
       expect(response.rotation).toEqual({ interval: null, nextRotationAt: null });
     });
+  });
+
+  it('has no route that turns encryption on or off', () => {
+    expect(EncryptionController.prototype).not.toHaveProperty('setEnabled');
   });
 
   describe('addKey', () => {

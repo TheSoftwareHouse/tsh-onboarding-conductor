@@ -10,7 +10,7 @@ export interface EncryptionKeyListProps {
 }
 
 const EMPTY_TITLE = 'No encryption keys yet';
-const EMPTY_BODY = 'Turn encryption on to create the first one.';
+const EMPTY_BODY = 'The engine creates the first one when it starts.';
 
 /** The key history under its own heading: one card per key, or the empty message. */
 export function EncryptionKeyList({ keys }: EncryptionKeyListProps): ReactElement {

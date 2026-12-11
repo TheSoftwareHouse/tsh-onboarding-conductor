@@ -238,6 +238,8 @@ export type PendingConnectorAuditAction = (typeof PENDING_CONNECTOR_ACTIONS)[num
  * whoever asked for it.
  */
 export const ENCRYPTION_ACTIONS = [
+  // Only historical rows carry `enabled`, `disabled` and `decryption_*`: encryption is mandatory
+  // (record 0068), so nothing emits them any more. They stay declared so those rows still read.
   'encryption.enabled',
   'encryption.disabled',
   'encryption.key_added',
@@ -924,7 +926,10 @@ export type EncryptionAuditMetadata = {
   keyId?: string;
   supersededKeyId?: string;
   rowsMoved?: number;
+  /** The table a sweep row failure names; `onboardingId` for `onboardings`, `rowId` for `audit_log`. */
+  table?: 'onboardings' | 'audit_log';
   onboardingId?: string;
+  rowId?: string;
   reason?: string;
   rotationInterval?: EncryptionKeyRotationInterval | null;
 };

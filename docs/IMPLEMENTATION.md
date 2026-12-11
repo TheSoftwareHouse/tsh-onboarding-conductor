@@ -1665,7 +1665,7 @@ Declared schemas:
 Stored values are one flat `Record<string, string>` per connector, held as plaintext JSON in the
 `connectors` table (`id` primary key, `type`, `settings jsonb`, `updated_at`, `updated_by`) — see
 §9. **Confidentiality of credentials at rest is the database's responsibility, not the
-engine's**: the encryption layer of §9 covers `onboardings.context` only, so a dump, a replica or
+engine's**: the encryption layer of §9 does not cover `connectors.settings` (Story 4.4), so a dump, a replica or
 any `psql` session exposes every connector credential in clear (see decision records 0024 and
 0025). There is no cache: every execution re-reads the row, so a credential submitted over the admin API takes
 effect on the next call on every instance without a restart.
@@ -2593,6 +2593,14 @@ Actions are a closed set (`audit.types.ts`) and every write goes through an allo
 _Reasoning:_ the audit log's value is that its vocabulary is fixed; an allowlist makes an
 unreviewed action name a test failure rather than a new row shape in production.
 
+The payload columns are encrypted at rest. `audit_log.before`, `audit_log.after` and
+`audit_log.metadata` carry the same envelope as `onboardings.context` (§9), written by a column
+transformer on `AuditLogEntity`, so every write through the entity is sealed and a raw-SQL read of
+those columns returns ciphertext. Read a payload through the entity or `GET /v1/admin/audit`. The
+background sweep seals rows stored before the upgrade, in place. `actor_id`, `action`,
+`resource_type`, `resource_id` and the timestamps stay plain, so the filters above keep working;
+nothing in `src` queries inside the payload columns.
+
 `AuditLifecycleMetadata` carries `fromScores` / `toScores` (`null` `fromScores` on
 `onboarding.started`, since there is no prior state), filled from the onboarding's `scores` column
 and passed through `filterLifecycleMetadata` like every other lifecycle field. This is what puts an
@@ -2799,7 +2807,7 @@ so a version is a row rather than half of a composite key — decision record
 | `customers`                     | uuid `id` primary key, `organization_id` (NOT NULL FK to `auth."organization"`, `ON DELETE RESTRICT`, indexed), nullable `external_id` VARCHAR(255), `created_at`. A partial unique index `uq_customers_organization_external_id` on `(organization_id, external_id) WHERE external_id IS NOT NULL` makes an `externalId` unique within an organization. Migration `0006_customers`; nothing to backfill (decision record [0057](decisions/0057-customers-created-by-a-root-declaration.md))                                                                                                                                                                                                           |
 | `onboarding_documents`          | reservation lifecycle: staging/final keys, requested vs verified content type/size/etag, expiry                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
 | `client_webhook_outbox`         | delivery state, payload, endpoint, retry policy, lease                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
-| `audit_log`                     | occurred_at, actor, action, entry_type, resource, before/after jsonb, metadata jsonb, unused hash columns                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
+| `audit_log`                     | occurred_at, actor, action, entry_type, resource, before/after jsonb, metadata jsonb (the three payload columns encrypted, §9), unused hash columns                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
 | `otp_challenges`                | one live code per `(onboarding_id, channel)` (`UNIQUE`): `code_hash` (hex SHA-256 of salt and code — never the code), `code_salt`, `expires_at`, `attempts`, `send_count`, timestamps; `onboarding_id` FK `fk_otp_challenges_onboarding` `ON DELETE CASCADE`                                                                                                                                                                                                                                                                                                                                                                                                                                           |
 | `connectors`                    | `id` primary key, `type` (the class it belongs to), `settings jsonb` (plaintext — confidentiality at rest is the database's), `updated_at`, `updated_by`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
 | `workflows`                     | the identity row: uuid `workflow_id` primary key, `key` unique (the document's `id`), nullable `name` (the root `name` of the highest stored version that declares one), `scope` (`built-in` \| `fixtures` \| `users`, fixed by the file that created the family), timestamps. No `version`, `status` or `definition` — those live below, `organization_id` (same)                                                                                                                                                                                                                                                                                                                                     |
@@ -2808,7 +2816,7 @@ so a version is a row rather than half of a composite key — decision record
 | `agreements`                    | the family row: uuid `id` primary key, `key` unique, `type`, `current_version_id` FK, `created_at`. No `name`, `organization_id` (same)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
 | `agreement_versions`            | one row per published version: uuid `agreement_version_id` primary key, `agreement_id` FK, `version`, `published_at`, `created_at`; `UNIQUE (agreement_id, version)`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
 | `onboarding_agreements`         | the links: composite PK `(onboarding_id, agreement_version_id)`, `status` (`pending` \| `accepted`), `accepted_at`, `created_at`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
-| `encryption_keys`               | history of data keys that have wrapped `onboardings.context`: `id`, `wrapped_key`, `created_at`, `created_by`, `activated_at`, `deleted_at`, `rotation_interval` — `deleted_at IS NULL` marks the single active key, enforced by a partial unique index, and carries the automatic-rotation schedule                                                                                                                                                                                                                                                                                                                                                                                                   |
+| `encryption_keys`               | history of data keys that have wrapped `onboardings.context` and the `audit_log` payloads: `id`, `wrapped_key`, `kek_fingerprint` (the master key that wrapped it; null before migration `0014`), `created_at`, `created_by`, `activated_at`, `deleted_at`, `rotation_interval` — `deleted_at IS NULL` marks the single active key, enforced by a partial unique index, and carries the automatic-rotation schedule                                                                                                                                                                                                                                                                                    |
 | `_engine_alive`                 | trivial table from `0001_initial_schema` proving migrations run                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
 
 Only `agreements` carries a `current_version_id`. An agreement version is created only by
@@ -2887,7 +2895,7 @@ provider.
 No migration has ever run against a deployed environment, so the incremental history (fifteen
 files, `0001_init` to `0033_add_onboardings_created_at_index`) was folded into this one: it states
 the schema as it is, not how it got there. It creates the tables in dependency order, each followed
-by its own indexes — among them the two partial `onboardings` indexes the encryption sweep reads,
+by its own indexes — among them the partial `onboardings` index the encryption sweep reads (`audit_log`'s own arrives in `0014`),
 `idx_onboardings_in_progress_version` behind the admin workflows list's in-progress count
 ([0032](decisions/0032-admin-workflows-list.md)), `idx_onboardings_created_at_id` on
 `onboardings (created_at DESC, id DESC)`, the order of the admin list and of the CSV export's keyset
@@ -2906,125 +2914,184 @@ create tables that already exist and exits at boot. Such a stack is thrown away 
 throws on values outside the JS safe-integer range, rather than silently returning a lossy number
 from `BIGINT`.
 
-Application-level encryption of the data a user submits during onboarding is turned on and off
-by an operator from the admin panel's Encryption page (`PATCH /v1/admin/encryption`, §11) — never
-from configuration and never per workflow. While it is on, a TypeORM `ValueTransformer`
-(`encryption/encrypted-json.transformer.ts`) wraps `onboardings.context` in an envelope — `{
-"__tsh_enc": "aes-256-gcm.v1", "k": "<key id>", "d": "<base64 iv||authTag||ciphertext>" }` —
-stored as the column's existing `jsonb` value rather than a new column or type, so
-`chk_onboardings_context_object`'s `jsonb_typeof(context) = 'object'` still holds. The column label
-(`onboardings.context`) is authenticated as additional data, so ciphertext copied into a different
-column fails to decrypt. Reading never depends on the current state: an envelope decrypts whether
-or not encryption is on, because the key ring retains every key, and plain JSON reads back as is.
+Application-level encryption is always on, and nobody can switch it off. A TypeORM
+`ValueTransformer` (`encryption/encrypted-json.transformer.ts`) wraps four `jsonb` columns in an
+envelope — `{ "__tsh_enc": "aes-256-gcm.v1", "k": "<key id>", "d": "<base64 iv||authTag||ciphertext>"
+}`: `onboardings.context` (everything a person submits during an onboarding) and the audit log's
+payloads, `audit_log.before`, `audit_log.after` and `audit_log.metadata`. The envelope is stored as
+the column's existing `jsonb` value rather than a new column or type, so
+`chk_onboardings_context_object`'s `jsonb_typeof(context) = 'object'` still holds. Each column's
+label (`onboardings.context`, `audit_log.metadata`, …) is authenticated as additional data, so
+ciphertext copied into a different column fails to decrypt. Reading never depends on a setting: an
+envelope decrypts under the key it names, because the key ring retains every key, and plain JSON
+reads back as is — which is what lets rows written before the upgrade stay readable until the
+sweep reaches them. Record [0068](decisions/0068-mandatory-encryption-under-an-operator-supplied-master-key.md)
+states the decision and supersedes 0024 and 0026.
 
-`ENCRYPTION_KEY` (§10) never encrypts data directly. It is the key-encryption key (KEK) that wraps
-each data key stored in `encryption_keys`, one row per key ever created, unwrapped by
-`EncryptionKeyRingService` into an in-process ring keyed by id. Whether encryption is on is derived
-from that table — "on" means a row with `deleted_at IS NULL` exists — rather than stored a second
-time: turning it on inserts a key, turning it off soft-deletes the active one, rotating
-(`POST /v1/admin/encryption/keys`) does both in one transaction. The partial unique index
-`uq_encryption_keys_active` (migration `0001_initial_schema`) makes "at most one unretired row" a database
-invariant. Nothing self-provisions: a fresh deployment has no key until an operator turns
-encryption on, and the engine refuses to boot when the table holds keys but the process has no
-KEK, since every row those keys protect would be unreadable.
+**The master key.** `ENCRYPTION_KEY` (§10) never encrypts data directly. It is the master key: it
+wraps each data key stored in `encryption_keys`, one row per key ever created, and
+`EncryptionKeyRingService` unwraps them into an in-process ring keyed by id. The ring reaches the
+master key through the `MasterKeyProvider` port (`encryption/master-key-provider.port.ts`), which
+exposes a `fingerprint` and async `wrap`/`unwrap` and never the key's bytes, so a provider that
+cannot export its key — AWS KMS, Story 4.8 — fits without changing the ring. The only adapter is
+`LocalMasterKeyProvider`, built from the 32 decoded bytes of `ENCRYPTION_KEY`; its fingerprint is
+the first 16 bytes, in hex, of an HMAC-SHA256 of a fixed label keyed by the master key, so it
+identifies the key and reveals nothing about it. Each `encryption_keys` row records the fingerprint
+of the master key that wrapped it (`kek_fingerprint VARCHAR(32)`, migration
+`0014_encryption_master_key_fingerprint`, null on rows from before it). The ring holds a `current`
+provider and, while a rotation is under way, a `previous` one built from `ENCRYPTION_KEY_PREVIOUS`.
 
-Every change takes effect one `ENCRYPTION_KEY_RING_REFRESH_INTERVAL_MS` after it is made: an
-incoming key's `activated_at` and an outgoing key's `deleted_at` are set to that future instant,
-not `now()`, so `engine` and `engine-worker` — separate processes, each refreshing its ring on that
-interval — have all learned of the change before any write depends on it. A key is active from its
+**Boot.** `EncryptionKeyRingService.onModuleInit` runs in every `MODE` and under every `NODE_ENV`.
+A missing `ENCRYPTION_KEY` already fails `validateConfig`, so the engine refuses to start without
+one (`EncryptionKeyNotConfiguredError` guards the ring's own constructor). The ring then does all
+of this in one transaction under the `encryption.key_provisioning` advisory lock, so replicas
+starting together each see the work of the first and a failure leaves the table as it was:
+
+1. Re-wraps every row whose fingerprint is `previous`'s under `current`, retired rows included,
+   because stored data can still name them.
+2. Stamps `current`'s fingerprint on any row with none that `current` unwraps. A row `current`
+   does not open but `previous` does is re-wrapped under `current`, so an upgrade and a master-key
+   rotation can share one restart.
+3. Fails with `EncryptionMasterKeyMismatchError`, naming the key id and the fingerprint the row
+   carries, if any row is still not under `current`'s fingerprint. The message says to supply that
+   key as `ENCRYPTION_KEY_PREVIOUS`, or as `ENCRYPTION_KEY` if it is still the current one.
+4. Inserts the first data key, activated at once, when no row has `deleted_at IS NULL`
+   (`created_by` `engine`, no rotation schedule). `uq_encryption_keys_active` (migration
+   `0001_initial_schema`) makes "at most one unretired row" a database invariant and backs this up
+   if two processes still race.
+
+After the transaction the ring reloads, and boot fails with `EncryptionKeyUnwrapFailedError` if any
+row cannot be unwrapped. `EncryptionModule.onModuleInit` then binds `AesGcmEncryptionService`;
+there is no unconfigured variant, so no process serves traffic before it holds a ring with an
+active key. `EncryptionModule` stays first in `AppModule.imports`, because an audit write before
+the port is bound throws `EncryptionUnavailableError`.
+
+Only boot fails hard. `engine` and `engine-worker` are separate processes, so a peer may rotate the
+master key or mint a data key this process cannot unwrap. When an interval `reload()` meets such a
+key, the ring keeps the material it cached and logs the key id and both fingerprints, instead of
+crashing a running process.
+
+**Data-key changes** (`POST /v1/admin/encryption/keys` and the schedule below) keep their
+grace window. Every change takes effect one `ENCRYPTION_KEY_RING_REFRESH_INTERVAL_MS` after it is
+made: an incoming key's `activated_at` and an outgoing key's `deleted_at` are set to that future
+instant, not `now()`, so `engine` and `engine-worker` — each refreshing its ring on that interval —
+have all learned of the change before any write depends on it. A key is active from its
 `activated_at` until its `deleted_at`; on a rotation the two flip together, so there is never an
-instant with two active keys, and turning encryption off leaves none. `GET /v1/admin/encryption`
-reports each key's `active` and `pendingActivation` flags from those timestamps, and `enabled` from
-the table, so the panel can show "turning on" and "turning off" during the window. The ring
-resolves "which key is active" from those timestamps on every call, against the current time,
-rather than once per reload, so the window closes at exactly the instant the table names on every
-process alike. The admin request reloads the local ring after its commit as a best-effort
-shortcut — a failure there is logged, never surfaced, since the periodic refresh makes the change
-correct without it and the audit row must still be written. A rotation's own two audit rows are
-best effort for the same reason taken one step further: turning encryption on or off is
-idempotent, so a `500` over a missed audit row costs nothing but the row, whereas `POST /keys`
-rotates on every call — reporting a committed rotation as failed would invite a retry that
-supersedes the key a second time.
+instant with two active keys. `GET /v1/admin/encryption` reports each key's `active` and
+`pendingActivation` flags from those timestamps. The ring resolves "which key is active" from those
+timestamps on every call, against the current time, rather than once per reload, so the window
+closes at exactly the instant the table names on every process alike. The admin request reloads
+the local ring after its commit as a best-effort shortcut — a failure there is logged, never
+surfaced, since the periodic refresh makes the change correct without it and the audit row must
+still be written. A rotation's own two audit rows are best effort for the same reason:
+`POST /keys` rotates on every call, so reporting a committed rotation as failed would invite a
+retry that supersedes the key a second time. The first key a fresh deployment mints at boot is the
+exception to the grace window, because nothing has served a request before it exists.
 
 Soft delete never destroys material — the row and its wrapped key are retained, both because rows
 written under that key keep naming it until they are next written and as permanent history. A
 superseded key is therefore read-only but live, not transitional: it may be the key a row names
 indefinitely. The honest consequence: a database dump still yields every key that ever protected
-`onboardings.context`, so rotation limits future exposure rather than past exposure.
+stored data, though only wrapped, so rotation limits future exposure rather than past exposure.
 
-`EncryptionSweepService` (running only under `MODE=worker-only`/`MODE=all` and only on a process
-holding the KEK; `MODE=api-only` starts no sweep) polls every `ENCRYPTION_SWEEP_POLL_INTERVAL_MS`
-and moves up to `ENCRYPTION_SWEEP_BATCH_SIZE` rows per tick toward whatever the table says: plain
-JSON rows onto the active key while encryption is on, every envelope back to plain JSON while it is
-off. It serves the on/off toggle alone. **A rotation sweeps nothing** (record 0026): the sweep
-names no source key while encryption is on, so a row already carrying an envelope stays on
-whichever key it names and moves onto the current key only when it is next written. `progress`
-counts to match — a row on a superseded key is not pending, or the count would never reach zero
-after a rotation. Each row is loaded through `OnboardingEntity` and written back with
-`Repository.update`, so the transformer performs the actual decrypt and re-encrypt rather than a
-raw SQL write that would store plaintext, and `updated_at` is passed through unchanged. Rows are
-found by index, never by an inequality a btree cannot serve: an equality against the key ids the
-ring can read (`idx_onboardings_encryption_key`) plus the partial index over plaintext rows
-(`idx_onboardings_plaintext_context`, migration `0001_initial_schema`); a row the sweep cannot read — tampered
-ciphertext, or a key this process cannot unwrap — is skipped, audited once as
-`encryption.reencryption_failed`/`decryption_failed` naming the onboarding, and left for a peer or a
-restart, so one such row never stalls the rest. The `reencryption_*` audit actions keep their names
-as stored vocabulary, though that direction now only ever encrypts rows that were never encrypted. Every change is therefore asynchronous: the admin
-request returns immediately, and a row the sweep has not reached yet still carries its previous
-form and reads normally. Progress is a count against the target state, derived from the rows
+**Rotating the master key.** The operator restarts every engine process together with the new key
+in `ENCRYPTION_KEY` and the old one in `ENCRYPTION_KEY_PREVIOUS`; boot re-wraps the key table
+(above) and no data row is rewritten. Once no row names the old fingerprint the operator removes
+`ENCRYPTION_KEY_PREVIOUS`, and a later restart with the new key alone reads every row. All processes
+restart together because a process still holding only the old key cannot unwrap a row the first one
+re-wrapped. Rotation does not reach backups: one taken earlier still opens with the old master key,
+which must be kept as long as those backups are.
+
+**The sweep.** `EncryptionSweepService` (running only under `MODE=worker-only`/`MODE=all`;
+`MODE=api-only` starts no sweep) polls every `ENCRYPTION_SWEEP_POLL_INTERVAL_MS` and moves up to
+`ENCRYPTION_SWEEP_BATCH_SIZE` rows per tick onto the active key, and it only ever encrypts: no code
+path writes an envelope back to plain JSON. It walks `SWEEP_SOURCES`
+(`encryption-keys.repository.ts`), each naming a table, the column whose envelope marker stands for
+the row, the entity that owns the encrypted columns and the columns it re-writes:
+
+| Source        | Marker column | Columns moved                 | Plaintext index                                             |
+| ------------- | ------------- | ----------------------------- | ----------------------------------------------------------- |
+| `onboardings` | `context`     | `context`, `updated_at`       | `idx_onboardings_plaintext_context` (`0001_initial_schema`) |
+| `audit_log`   | `metadata`    | `before`, `after`, `metadata` | `idx_audit_log_plaintext_payload` (`0014`)                  |
+
+Plaintext rows are what the sweep seals: rows left by a deployment that predates mandatory
+encryption, and rows inserted with raw SQL. **A rotation of the data key sweeps nothing** (record
+0026, kept by 0068): a row already carrying an envelope stays on the key it names and moves onto
+the current key only when it is next written, and `progress` counts to match — a row on a
+superseded key is not pending, or the count would never reach zero. Each row is loaded through its
+entity and written back with `Repository.update`, so the transformer performs the actual
+decrypt-and-encrypt rather than a raw SQL write that would store plaintext; it is `update`, not
+`save`, because `save` diffs the decrypted values, finds them equal and writes nothing.
+`onboardings.updated_at` is passed through unchanged. The sweep re-writes `audit_log` rows in place
+— the one place anything updates that table; the hash columns are null today, so no chain breaks,
+and a tamper-evident log built later has to hash the stored envelope or the decrypted payload and
+say which. The sweep's own `encryption.*` audit rows are encrypted like any other.
+
+Rows are found by index, never by an inequality a btree cannot serve. On `onboardings` the claim
+uses `idx_onboardings_encryption_key` and the plaintext index; `audit_log` has no key-id index, so
+a re-encryption there is a scan. A row the sweep cannot read — tampered ciphertext, or a key this
+process cannot unwrap — is skipped, audited once as `encryption.reencryption_failed` with metadata
+`{ table, onboardingId }` or `{ table, rowId }`, and left for a peer or a restart, so one such row
+never stalls the rest. Every change is asynchronous, and a row the sweep has not reached still
+reads normally. Progress is the sum of the pending counts over both sources, derived from the rows
 themselves — never a stored counter — and `GET /v1/admin/encryption` reports it as
-`progress.pending`/`total`, and `GET /v1/admin/encryption` reuses one count for two seconds so the
-panel's poll — every few seconds, from every open tab, for the whole of a sweep — does not scan
-`onboardings` once per reader; every committed change drops it. Each change of target is its own
-audit episode (`encryption.reencryption_started`/`completed` toward a key,
-`encryption.decryption_started`/`completed` toward plain JSON), recorded exactly once across
-replicas under an advisory lock. The `completed` row is written by whichever check first observes
-nothing pending — the full count, or the cheap steady-state probe on a tick that was idling — so a
-target that drains while this process holds no rows still closes its episode.
+`progress.pending`/`total` (every onboarding and audit-log row); it reuses one count for two
+seconds so the panel's poll from every open tab does not scan both tables once per reader, and
+every committed change drops it. The sweep waits longer than one ring refresh interval after first
+observing a target before it moves a row, so no row is written under a key a reading process has
+not yet loaded. Each target is its own audit episode (`encryption.reencryption_started`/`completed`),
+recorded exactly once across replicas under an advisory lock; the `completed` row is written by
+whichever check first observes nothing pending, so a target that drains while this process holds no
+rows still closes its episode.
+
+**Known limits.** While the sweep has work, its progress is a full `count(*)` over `onboardings` and `audit_log` on every working tick and on every uncached `GET /v1/admin/encryption`, so the first sweep after an upgrade costs time that grows with the square of the table size. That is acceptable while no installation holds a large `audit_log`. `MODE=worker-only` runs no migrations, so a worker must start after the API has migrated; Compose enforces this with `engine-worker` depending on `engine: service_healthy`, and a worker started first fails with Postgres's "column kek_fingerprint does not exist". A process whose cached ring resolves no active key, for example during a stale ring window, writes plain JSON and the sweep encrypts those rows later; boot always provisions a key, so this is a transient window and not a way to switch encryption off.
 
 `POST /v1/admin/encryption/reencryption` is the one way to move stored rows off a key deliberately,
 for a data key whose material leaked. It stamps `encryption_keys.reencrypt_requested_at` on the
-active row (migration `0001_initial_schema`) and audits `encryption.reencryption_requested`; while that stands the
-sweep widens its sources back to every key it can read, `progress.pending` counts rows not yet on
-the active key, and the sweep clears the column once none are left — so the request is
-self-retiring and a replica restarting mid-run resumes from the table. Each row is decrypted and
-re-encrypted inside one transaction, so nothing is ever stored as plain JSON on the way, which is
-what separates this from turning encryption off and on again.
+active row and audits `encryption.reencryption_requested`; while that stands the sweep widens its
+sources to every key it can read in both tables, `progress.pending` counts rows not yet on the
+active key, and the sweep clears the column once none are left — so the request is self-retiring
+and a replica restarting mid-run resumes from the table. Each row is decrypted and re-encrypted
+inside one transaction, so nothing is stored as plain JSON on the way.
 
 A row the sweep cannot read is skipped, audited once and remembered so no later claim selects it
-again, up to `MAX_REMEMBERED_UNMOVABLE_IDS` (1000) per process; the whole set is bound into every
-probe and claim, so past that cap a row is still skipped but no longer remembered, warned about or
-audited, and the process logs `ENCRYPTION_SWEEP_UNMOVABLE_LIMIT_REACHED` once per target. Reaching
-it means a misconfiguration only an operator can fix, usually a key-encryption key that changed.
+again, up to `MAX_REMEMBERED_UNMOVABLE_IDS` (1000) per process, counted across both tables; the
+whole set is bound into every probe and claim, so past that cap a row is still skipped but no
+longer remembered, warned about or audited, and the process logs
+`ENCRYPTION_SWEEP_UNMOVABLE_LIMIT_REACHED` once per target. Reaching it means a misconfiguration
+only an operator can fix, usually a master key that changed.
 
-Rotation is both manual and scheduled. `POST /v1/admin/encryption/keys` rotates now; the active
-key additionally carries how often the engine should rotate it on its own (`rotation_interval`,
-migration `0001_initial_schema`: `48h`, `96h`, `1w`, `2w` or `1mo`, or `NULL` for never), so the one row with
-`deleted_at IS NULL` holds both "encryption is on" and "this is when it next rotates" rather than a
-settings row beside it. Turning encryption on schedules nothing — a rotation moves no rows, so a
-cadence only accumulates keys; `PATCH /v1/admin/encryption/rotation`
-changes or clears it (`encryption.rotation_schedule_changed`), and a key with `NULL` there rotates
-on no schedule until an operator chooses one. That write returns the id it landed on
+Data-key rotation is both manual and scheduled. `POST /v1/admin/encryption/keys` rotates now; the
+active key additionally carries how often the engine should rotate it on its own
+(`rotation_interval`, migration `0001_initial_schema`: `48h`, `96h`, `1w`, `2w` or `1mo`, or
+`NULL` for never). The key minted at boot carries `NULL`: a rotation moves no rows, so a cadence
+only accumulates keys, and an operator chooses one with `PATCH /v1/admin/encryption/rotation`
+(`encryption.rotation_schedule_changed`). That write returns the id it landed on
 (`UPDATE … RETURNING id`) and the audit row names that key rather than the one the request read
-first, so a rotation committing mid-request — which moves `deleted_at IS NULL` onto the incoming
-key, where the schedule then lands — is recorded against the key actually carrying it. The next rotation is the active key's
-`created_at` plus that interval, so every rotation — scheduled or manual — restarts the countdown
-by creating a row, and an interval shorter than the active key's current age falls due at once.
-`EncryptionKeyRotationService` (the same gating as the sweep: `MODE=worker-only`/`MODE=all`, KEK
-held) checks every `ENCRYPTION_KEY_ROTATION_CHECK_INTERVAL_MS` and hands the decision to
-`EncryptionAdminService.rotateIfDue`, which re-reads the key and re-checks due-ness inside one
-transaction under the `lockKeyRotation` advisory lock, so concurrent replicas cannot each rotate
-the same due key. A scheduled rotation writes the same `encryption.key_added`/`key_superseded`
-pair a manual one does, with `actor_type` `system` rather than `operator`, and moves no rows — a
-scheduled rotation is as lazy as a manual one.
+first, so a rotation committing mid-request is recorded against the key actually carrying the
+schedule. The next rotation is the active key's `created_at` plus that interval, so every
+rotation — scheduled or manual — restarts the countdown by creating a row, and an interval shorter
+than the active key's current age falls due at once. `EncryptionKeyRotationService`
+(`MODE=worker-only`/`MODE=all`) checks every `ENCRYPTION_KEY_ROTATION_CHECK_INTERVAL_MS` and hands
+the decision to `EncryptionAdminService.rotateIfDue`, which re-reads the key and re-checks
+due-ness inside one transaction under the `lockKeyRotation` advisory lock, so concurrent replicas
+cannot each rotate the same due key. A scheduled rotation writes the same
+`encryption.key_added`/`key_superseded` pair a manual one does, with `actor_type` `system`.
 
-**Not covered**: connector credentials (`connectors.settings`) are operator-supplied
-configuration, not onboarding input, and stay plaintext regardless of this setting; the same
-holds for the `audit_log` payload columns. Uploaded documents never pass through the engine as
-plaintext bytes to begin with (§7). **Losing `ENCRYPTION_KEY` (the
-KEK) makes every wrapped data key, and therefore every row any of them ever encrypted,
-unrecoverable** — there is no escrow, and destroying a retired key's material once it protects
-zero rows is a deliberate follow-up, not something this version does.
+`PATCH /v1/admin/encryption` and its `enabled`/`keyConfigured` response fields no longer exist.
+`encryption.enabled`, `encryption.disabled` and `encryption.decryption_*` stay declared in
+`audit.types.ts` because historical rows carry them; nothing emits them.
+
+**What stays readable in a dump.** `connector_applicant_references.applicantId`,
+`customers.external_id` and `onboardings.customer_external_id` (looked up by equality, record
+0061), `onboardings.scores`, `onboardings.pending_connector`, `client_webhook_outbox.payload`,
+staff identifiers (`audit_log.actor_id`, `*.created_by`, `*.updated_by` and the admin users'
+tables) and `connectors.settings` — connector credentials stay plain until Story 4.4. Uploaded
+documents never pass through the engine as plaintext bytes (§7), and they stay unencrypted at
+rest until Story 4.7. **Losing `ENCRYPTION_KEY` makes every wrapped data key, and therefore every
+row any of them ever encrypted, unrecoverable** — there is no escrow, and destroying a retired
+key's material once it protects zero rows is a deliberate follow-up, not something this version
+does.
 
 ---
 
@@ -3055,21 +3122,24 @@ cannot express:
   exclusive; **plaintext is permitted only when the host is `mailhog`**, so a production SMTP
   target cannot be configured unencrypted by omission.
 - `WEBHOOK_OUTBOX_WORKER_LEASE_MS >= CLIENT_WEBHOOK_TIMEOUT_MS + 5000`.
-- `ENCRYPTION_KEY` — the key-encryption key (§9) — is optional, but when set it must be a
-  base64-encoded string that decodes to exactly 32 bytes (`config/encryption.config.ts`'s
-  `parseEncryptionKey`); non-base64 or the wrong decoded length throws a named error and the engine
-  refuses to start. An empty value counts as unset, which is how `docker-compose.yml` forwards an
-  absent `.env` entry. Whether encryption is on is not configuration at all: it is decided from the
-  admin panel and derived from `encryption_keys`. A process without the key boots only while that
-  table is empty, and can neither turn encryption on nor rotate a key
-  (`ENCRYPTION_KEY_NOT_CONFIGURED`).
+- `ENCRYPTION_KEY` — the master key (§9) — is required in every `MODE` and under every `NODE_ENV`,
+  and must be a base64-encoded string that decodes to exactly 32 bytes
+  (`config/encryption.config.ts`'s `parseEncryptionKey`); a missing, non-base64 or wrong-length
+  value throws a named error and the engine refuses to start. `.env.dist` ships
+  `DEVELOPMENT_ENCRYPTION_KEY`, which is public, so `validateConfig` refuses it under
+  `NODE_ENV=production`, following the `ADMIN_AUTH_ENABLED` check. Encryption is not configuration
+  at all: it is always on, and there is no setting that turns it off.
+- `ENCRYPTION_KEY_PREVIOUS` (optional) — the master key a rotation is moving away from (§9). It is
+  validated like `ENCRYPTION_KEY`, must differ from it, and an empty value counts as unset, which is
+  how `docker-compose.yml` forwards an absent `.env` entry. Remove it once boot has re-wrapped every
+  row.
 - `ENCRYPTION_KEY_RING_REFRESH_INTERVAL_MS` (default 15000, minimum 1000) — how often
   `EncryptionKeyRingService` re-reads `encryption_keys` in the background, and therefore how long
   every change to the ring waits before it takes effect, so a change made on one process reaches
   every other process before any write depends on it.
 - `ENCRYPTION_SWEEP_POLL_INTERVAL_MS` (default 5000, minimum 500) and
   `ENCRYPTION_SWEEP_BATCH_SIZE` (default 100, minimum 1, maximum 1000) — how often
-  `EncryptionSweepService` polls for `onboardings.context` rows not yet in the chosen state and how
+  `EncryptionSweepService` polls for `onboardings.context` and `audit_log` rows not yet encrypted and how
   many it moves per tick; both apply only under `MODE=worker-only`/`MODE=all`, since
   `MODE=api-only` starts no sweep.
 - `ENCRYPTION_KEY_ROTATION_CHECK_INTERVAL_MS` (default 60000, minimum 1000) — how often
@@ -3098,10 +3168,9 @@ DB-backed.
 **No connector credential is declared in `AppConfig` any more.** `SENDGRID_API_KEY`, `SENDGRID_FROM`,
 `SMTP_USERNAME` and `SMTP_PASSWORD` are all deleted outright. `HTTP_CONNECTOR_SECRETS` stays,
 because `http_request` is not an operator-configurable connector (§4). `ENCRYPTION_KEY` is the
-one setting the encryption of `onboardings.context` (§9) needs — the key-encryption key, absent by
-default so a fresh deployment behaves exactly as it did before this existed — while turning
-encryption on, off, rotating its data key and choosing how often it rotates on its own all happen
-in the admin panel, never by editing `.env` again. The engine boots with no connector credential configured anywhere; a
+one setting the encryption of `onboardings.context` and the audit payloads (§9) needs — the master
+key, required in every mode — while rotating the data key and choosing how often it rotates on its
+own happen in the admin panel, never by editing `.env` again. The engine boots with no connector credential configured anywhere; a
 workflow that reaches a connector whose required credential has no `connectors` row gets
 `503 CONNECTOR_NOT_CONFIGURED` at execution time. Every real connector must be configured through
 `/v1/admin/connectors` before it can run — nothing is read from `.env` on its behalf.
@@ -3164,8 +3233,7 @@ values; it renders them into the panel's `/config.js` (§12).
 | PUT    | `/v1/admin/connectors/:connectorId` — body `{ settings: Record<string, string> }`, replaces wholesale; `?replace=true` opts into dropping a currently stored key that the body omits                                                                                                                                                                                                                                                                                                      |
 | PATCH  | `/v1/admin/connectors/:connectorId` — body `{ settings: Record<string, string \| null> }`, merges the submitted keys; `null` deletes one                                                                                                                                                                                                                                                                                                                                                  |
 | DELETE | `/v1/admin/connectors/:connectorId`                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
-| GET    | `/v1/admin/encryption` — `{ enabled, keyConfigured, keys, rotation: { interval, nextRotationAt }, progress: { pending, total } }`: the chosen state, whether this process holds the KEK, the full key history, the automatic-rotation schedule, derived sweep progress                                                                                                                                                                                                                    |
-| PATCH  | `/v1/admin/encryption` — body `{ enabled }`, turns encryption on (creating a key) or off (retiring the active key); idempotent; `200` with the same shape as `GET`                                                                                                                                                                                                                                                                                                                        |
+| GET    | `/v1/admin/encryption` — `{ keys, rotation: { interval, nextRotationAt }, progress: { pending, total }, reencrypting }`: the full key history, the automatic-rotation schedule, derived sweep progress across `onboardings` and `audit_log`, and whether a re-encryption request stands                                                                                                                                                                                                   |
 | POST   | `/v1/admin/encryption/reencryption` — moves every stored onboarding onto the active key, for a leaked data key; idempotent; `200` with the same shape as `GET`                                                                                                                                                                                                                                                                                                                            |
 | PATCH  | `/v1/admin/encryption/rotation` — body `{ interval }` (`48h`/`96h`/`1w`/`2w`/`1mo`, or `null` to stop rotating automatically), measured from the active key's creation; idempotent; `200` with the same shape as `GET`                                                                                                                                                                                                                                                                    |
 | POST   | `/v1/admin/encryption/keys` — rotates the key now; `201` with only the new key's id, never material                                                                                                                                                                                                                                                                                                                                                                                       |
@@ -3221,8 +3289,8 @@ before a lowercase letter, and each word is lowercased unless it is two or more 
 first letter is capitalised, and a name with no words keeps its raw key. Labels are not made unique:
 a score and a field sharing a name give `Risk score` and `Risk`, and two names can collapse to one
 label (`first_name`, `firstName`), so a reader must go by column position. The score and data
-columns come from the workflow definitions, not from the stored data, because `context` may be
-encrypted (ADR 0024) and SQL cannot list its keys: one query lists the distinct
+columns come from the workflow definitions, not from the stored data, because `context` is
+encrypted (ADR 0068) and SQL cannot list its keys: one query lists the distinct
 `(workflow key, version)` pairs in the filtered set, `WorkflowRegistryService.getDefinitionForAdmin`
 resolves each — **`retired` revisions included**, since an export is a historical read — and the
 fields are the union over definitions ordered by workflow key then version, in step order, the
@@ -3296,8 +3364,7 @@ enum:
 | `WORKFLOW_SOURCE_KEY_CONFLICT` (carries `sourceKey` and `conflictingWorkflowId`), `WORKFLOW_VERSION_EXISTS` (carries `workflowId` and `version`), `WORKFLOW_DRAFT_EXISTS` (carries `workflowId` and `draftVersion`), `WORKFLOW_SCOPE_CONFLICT` (carries `workflowId` and `scope`), `WORKFLOW_DRAFT_IN_USE` (carries `workflowId` and `version`), `WORKFLOW_VERSION_NOT_DRAFT` (carries `workflowId`, `version` and `status`), `WORKFLOW_VERSION_NOT_LATEST` (carries `workflowId`, `version` and `latestPublishedVersion`), `WORKFLOW_VERSION_NOT_PUBLISHED` (carries `workflowId` and `version`; reached by no route yet) | 409       |
 | `ONBOARDING_COMPLETED`, `MANUAL_TRANSITION_NOT_AVAILABLE`, `UNKNOWN_WORKFLOW_EVALUATION`, `DOCUMENT_UPLOAD_CONFLICT`, `DOCUMENT_UPLOAD_EXPIRED`, `AGREEMENT_VERSION_CONFLICT` (two concurrent publishes on one family; the `UNIQUE (key, version)` loser), `AGREEMENT_VERSION_MISMATCH` (a publish's `expectedVersion` is not the next version; carries `key`, `expectedVersion` and `currentVersion`, `null` when the key has none), `CUSTOMER_EXTERNAL_ID_TAKEN` (the organization already holds the external ID: at start, when the step creates the customer, or on `PATCH /v1/admin/customers/:id`)                   | 409       |
 | `ONBOARDING_AWAITING_CONNECTOR` — a client submit while the row is parked; carries `pendingConnector` (`connectorId`, `connectorName`, `connectorOrder`, never the provider reference) (§3); `ONBOARDING_NOT_AWAITING_CONNECTOR` — a reconcile of a row with no park; `PENDING_CONNECTOR_RECONCILE_UNSUPPORTED` — carries `connectorId` and `reason` (`adapter` \| `reference_missing`) (§5)                                                                                                                                                                                                                               | 409       |
-| `ENCRYPTION_DISABLED` — `POST /v1/admin/encryption/keys` or `PATCH /v1/admin/encryption/rotation` while encryption is turned off; `ENCRYPTION_KEY_RING_CONFLICT` — two rotations at the same instant (the `uq_encryption_keys_active` loser); two operators turning encryption on at once is not a conflict, the loser is answered with the resulting state                                                                                                                                                                                                                                                                | 409       |
-| `ENCRYPTION_KEY_NOT_CONFIGURED` — turning encryption on or rotating from a process with no `ENCRYPTION_KEY`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                | 503       |
+| `ENCRYPTION_KEY_RING_CONFLICT` — two rotations at the same instant (the `uq_encryption_keys_active` loser)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 | 409       |
 | `ASYNC_CALLBACK_RAW_BODY_REQUIRED`, `ASYNC_CALLBACK_PROVIDER_KEY_INVALID`, `ASYNC_CALLBACK_AUTHENTICATION_FAILED` (§5)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     | 400       |
 | `ASYNC_CALLBACK_SIGNATURE_INVALID` — `503` for a configuration-gap reason (missing `callbackAuth`, missing signing secret), `401` otherwise (§5)                                                                                                                                                                                                                                                                                                                                                                                                                                                                           | 401 / 503 |
 | `WORKFLOW_RETIRED`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         | 410       |
@@ -3447,7 +3514,7 @@ state it:
 | `connector:read`    | `GET /v1/admin/connectors`, `GET /v1/admin/connectors/:connectorId`                                                                                                                    |
 | `connector:write`   | `PUT`, `PATCH`, `DELETE /v1/admin/connectors/:connectorId`                                                                                                                             |
 | `encryption:read`   | `GET /v1/admin/encryption`                                                                                                                                                             |
-| `encryption:write`  | `PATCH /v1/admin/encryption`, `PATCH …/rotation`, `POST …/keys`, `POST …/reencryption`                                                                                                 |
+| `encryption:write`  | `PATCH /v1/admin/encryption/rotation`, `POST …/keys`, `POST …/reencryption`                                                                                                            |
 | `audit:read`        | `GET /v1/admin/audit`                                                                                                                                                                  |
 | `agreement:read`    | `GET /v1/admin/agreements`, `GET /v1/admin/agreements/:key/versions`; with `workflow:read`, `/:key/workflows`, which returns workflow data                                             |
 | `agreement:write`   | `POST /v1/admin/agreements`                                                                                                                                                            |
@@ -3785,7 +3852,7 @@ registered as TanStack Query's `defaultError`
 Each fetch and write function converts failures with `toApiError(cause, resourceLabel,
 describeCode?)`, and a 2xx body that fails its Zod schema with `invalidPayloadError`. A domain with
 detail properties reads them through its own reader, `readDraftError` or
-`readConnectorSettingsIssues`, which re-validates `body`; encryption maps its 409 and 503 codes to
+`readConnectorSettingsIssues`, which re-validates `body`; encryption maps its error codes to
 messages at construction through `describeCode`.
 
 Every signed-in page renders inside `AdminLayout` (`src/app/layout/`): a fixed sidebar —
@@ -4694,7 +4761,7 @@ Decisions worth keeping:
   data still shown. For an operator tool looking at regulated data, a silent
   background refresh that moves rows under a cursor is a defect, not a feature. The one bounded
   exception is the Encryption page: while a change is in flight — a key pending activation or
-  retirement, or rows the sweep has yet to move — `useEncryption` polls the state every few seconds
+  retirement, rows the sweep has yet to move, or a re-encryption request standing — `useEncryption` polls the state every few seconds
   so the operator can watch the sweep converge, and stops the moment it settles. That page shows
   counts and a key history, not rows under a cursor, so the concern above does not apply. Its
   automatic-rotation select is the one control there applied on the first change rather than behind
@@ -4803,7 +4870,7 @@ Decisions worth keeping:
   success) — progress marks a write the engine has accepted but finishes later in the background.
   A connector save or clear, each of Approve / Reject / Mark invalid, and a provider check raise
   exactly one toast on completion — the check's a progress toast when the provider has not decided
-  yet, success otherwise. The Encryption page's toggle and re-encrypt each raise a progress toast the
+  yet, success otherwise. The Encryption page's re-encrypt raises a progress toast the
   instant the engine accepts the write, then a second, success toast once the route's own
   `useSettledChangeToast` hook sees `isEncryptionChangeInFlight` turn `false` for that write —
   never for a change settling with no pending write started from this page, and not once the page

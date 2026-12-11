@@ -10,8 +10,6 @@ vi.mock('./admin-encryption', async (importOriginal) => ({
 const mockedFetchEncryptionState = vi.mocked(fetchEncryptionState);
 
 const STATE: EncryptionState = {
-  enabled: false,
-  keyConfigured: true,
   keys: [],
   rotation: { interval: null, nextRotationAt: null },
   progress: { pending: 0, total: 0 },

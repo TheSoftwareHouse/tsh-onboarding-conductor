@@ -2665,7 +2665,16 @@ describe('AuditService', () => {
       ['encryption.decryption_completed', { keyId: KEY_ID }],
       [
         'encryption.decryption_failed',
-        { keyId: KEY_ID, onboardingId: ONBOARDING_ID, reason: 'EncryptionFailedError' },
+        {
+          keyId: KEY_ID,
+          table: 'onboardings',
+          onboardingId: ONBOARDING_ID,
+          reason: 'EncryptionFailedError',
+        },
+      ],
+      [
+        'encryption.reencryption_failed',
+        { keyId: KEY_ID, table: 'audit_log', rowId: 'audit-1', reason: 'EncryptionFailedError' },
       ],
     ] as const)('writes a %s row as the engine', async (action, metadata) => {
       const { sut, repository, dataSource } = createSut();

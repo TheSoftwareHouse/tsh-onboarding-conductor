@@ -9,6 +9,7 @@ import { Test } from '@nestjs/testing';
 import { HeadObjectCommand, GetObjectCommand, S3Client } from '@aws-sdk/client-s3';
 import request from 'supertest';
 import { DataSource } from 'typeorm';
+import { OnboardingEntity } from '../src/onboardings/entity/onboarding.entity';
 import { WebhookEventType } from '../src/webhook/webhook-event';
 import { WebhookOutboxStatus } from '../src/webhook/entity/webhook-outbox.entity';
 import { WebhookService } from '../src/webhook/webhook.service';
@@ -749,7 +750,7 @@ describe('OnboardingsController (e2e)', () => {
       .get(DataSource)
       .query(
         `SELECT w.key AS workflow_id, wv.version AS workflow_version, o.status, o.current_step,
-                o.context, o.completed_at
+                o.completed_at
        FROM onboardings o
        JOIN workflow_versions wv ON wv.workflow_version_id = o.workflow_version_id
        JOIN workflows w ON w.workflow_id = wv.workflow_id
@@ -757,7 +758,17 @@ describe('OnboardingsController (e2e)', () => {
         [id],
       );
 
-    return rows[0];
+    if (rows.length === 0) {
+      return undefined;
+    }
+
+    // `context` is encrypted at rest, so it is read through the entity rather than selected.
+    const { context } = await getApp()
+      .get(DataSource)
+      .getRepository(OnboardingEntity)
+      .findOneByOrFail({ id });
+
+    return { ...rows[0], context };
   };
 
   const readOutboxRowsForOnboarding = async (onboardingId: string) => {
@@ -3858,6 +3869,7 @@ describe('OnboardingsController (e2e)', () => {
       { name: '0006_customers_2056320000000' },
       { name: '0007_drop_agreements_workflow_id_2056406400000' },
       { name: '0008_index_onboardings_pending_connector_reference_2056492800000' },
+      { name: '0014_encryption_master_key_fingerprint_2057011200000' },
     ]);
 
     const tables = await dataSource.query(

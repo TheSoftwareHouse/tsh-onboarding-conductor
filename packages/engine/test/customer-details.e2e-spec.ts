@@ -1,4 +1,4 @@
-import { createHash, randomUUID } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -7,18 +7,12 @@ import { NestExpressApplication } from '@nestjs/platform-express';
 import { Test } from '@nestjs/testing';
 import request from 'supertest';
 import { DataSource } from 'typeorm';
+import { AuditLogEntity } from '../src/audit/entity/audit-log.entity';
 import { OnboardingEntity } from '../src/onboardings/entity/onboarding.entity';
 import { createOperator, deleteOperators, type Operator } from './admin-session.support';
 import { startE2eServer } from './e2e-server';
 
-// Same deterministic key-encryption key as `encryption.e2e-spec.ts`, so a key this suite leaves
-// behind after a crash is one the next run (or the preflight) can unwrap.
-const ORIGINAL_ENCRYPTION_KEY = process.env.ENCRYPTION_KEY;
 const ORIGINAL_KEY_RING_REFRESH_INTERVAL_MS = process.env.ENCRYPTION_KEY_RING_REFRESH_INTERVAL_MS;
-const E2E_KEY_ENCRYPTION_KEY = createHash('sha256')
-  .update('tsh-onboarding-conductor e2e key-encryption key')
-  .digest('base64');
-process.env.ENCRYPTION_KEY = process.env.ENCRYPTION_KEY ?? E2E_KEY_ENCRYPTION_KEY;
 process.env.ENCRYPTION_KEY_RING_REFRESH_INTERVAL_MS = '1000';
 
 const ENVELOPE_MARKER = '__tsh_enc';
@@ -217,22 +211,21 @@ describe('admin customer details (e2e)', () => {
     throw new Error(`Timed out after ${WAIT_TIMEOUT_MS}ms waiting for ${what}`);
   };
 
-  const countEnvelopes = async (): Promise<number> => {
-    const [row] = await query<{ count: string }>(
-      `SELECT count(*) FROM onboardings WHERE context ? '${ENVELOPE_MARKER}'`,
-      [],
-    );
+  const dataReadRows = async (customerId: string): Promise<AuditRow[]> => {
+    const rows = await getApp()
+      .get(DataSource)
+      .getRepository(AuditLogEntity)
+      .find({
+        where: { action: 'customer.data_read', resourceId: customerId },
+        order: { occurredAt: 'ASC' },
+      });
 
-    return Number(row.count);
+    return rows.map((row) => ({
+      actor_id: row.actorId,
+      resource_type: row.resourceType,
+      metadata: row.metadata,
+    }));
   };
-
-  const dataReadRows = (customerId: string): Promise<AuditRow[]> =>
-    query<AuditRow>(
-      `SELECT actor_id, resource_type, metadata FROM audit_log
-        WHERE action = 'customer.data_read' AND resource_id = $1
-        ORDER BY occurred_at ASC`,
-      [customerId],
-    );
 
   beforeAll(async () => {
     workflowsDir = mkdtempSync(path.join(tmpdir(), 'engine-customer-details-workflows-'));
@@ -279,21 +272,6 @@ describe('admin customer details (e2e)', () => {
           await dataSource.query('DELETE FROM onboardings WHERE id = ANY($1::uuid[])', [ids]);
         }
 
-        // Encryption goes off and the keys go only once no row is an envelope: a key still named
-        // by data is never deleted. It runs before the operators go, for it needs a session.
-        if (admin) {
-          await http()
-            .patch('/v1/admin/encryption')
-            .set('Cookie', admin.cookie)
-            .send({ enabled: false });
-        }
-
-        if ((await countEnvelopes()) === 0) {
-          await dataSource.query('DELETE FROM encryption_keys');
-        } else {
-          throw new Error('Encrypted rows remain, so encryption_keys was left in place.');
-        }
-
         await dataSource.query('DELETE FROM agreements WHERE id = ANY($1::uuid[])', [
           Array.from(createdAgreementIds),
         ]);
@@ -326,7 +304,6 @@ describe('admin customer details (e2e)', () => {
     }
 
     for (const [name, original] of [
-      ['ENCRYPTION_KEY', ORIGINAL_ENCRYPTION_KEY],
       ['ENCRYPTION_KEY_RING_REFRESH_INTERVAL_MS', ORIGINAL_KEY_RING_REFRESH_INTERVAL_MS],
     ] as const) {
       if (original === undefined) {
@@ -529,11 +506,6 @@ describe('admin customer details (e2e)', () => {
   it(
     'returns the plaintext value while encryption is on, with the stored context encrypted',
     async () => {
-      await http()
-        .patch('/v1/admin/encryption')
-        .set('Cookie', admin.cookie)
-        .send({ enabled: true })
-        .expect(200);
       await waitUntil(async () => {
         const state = (await asAdmin('/v1/admin/encryption')).body as {
           keys: Array<{ active: boolean }>;

@@ -5,12 +5,13 @@ import { NestExpressApplication } from '@nestjs/platform-express';
 import { Test } from '@nestjs/testing';
 import request from 'supertest';
 import { DataSource } from 'typeorm';
+import { AuditLogEntity } from '../src/audit/entity/audit-log.entity';
 import { AppMode } from '../src/config/app.config';
-import {
-  MockKyc1Connector,
-  MockKyc2Connector,
-} from '../src/connectors/adapters/fixtures/mock-kyc.connector';
-import { ConnectorExecutionResult } from '../src/connectors/ports/connector-execution.port';
+import { parseEncryptionKey } from '../src/config/encryption.config';
+import { EncryptionKeyRingService } from '../src/encryption/encryption-key-ring.service';
+import { EncryptionKeysRepository } from '../src/encryption/encryption-keys.repository';
+import { LocalMasterKeyProvider } from '../src/encryption/local-master-key.provider';
+import { OnboardingEntity } from '../src/onboardings/entity/onboarding.entity';
 import { WebhookOutboxStatus } from '../src/webhook/entity/webhook-outbox.entity';
 import {
   BASE_WORKFLOW_AGREEMENT_KEY,
@@ -22,23 +23,12 @@ import { startE2eServer } from './e2e-server';
 // Genuinely per-test configuration, captured so whatever `.env` had — including "unset" — is
 // restored once this file is done, leaving nothing behind for a spec that runs after it in the
 // same `--runInBand` process.
-const ORIGINAL_ENCRYPTION_KEY = process.env.ENCRYPTION_KEY;
 const ORIGINAL_MODE = process.env.MODE;
 const ORIGINAL_KEY_RING_REFRESH_INTERVAL_MS = process.env.ENCRYPTION_KEY_RING_REFRESH_INTERVAL_MS;
 const ORIGINAL_SWEEP_POLL_INTERVAL_MS = process.env.ENCRYPTION_SWEEP_POLL_INTERVAL_MS;
 const ORIGINAL_KEY_ROTATION_CHECK_INTERVAL_MS =
   process.env.ENCRYPTION_KEY_ROTATION_CHECK_INTERVAL_MS;
 
-// The key-encryption key this suite boots with. Deterministic and obviously test-only, rather than
-// random per run: the sweep this suite exercises rewrites *every* onboarding row in the shared
-// Compose database, so a run that dies mid-way leaves rows encrypted under whatever key it created.
-// A random key would strand them — the next run could not unwrap that key and would refuse to boot
-// — whereas this one lets the next run's `beforeAll` open them, turn encryption off, and decrypt
-// them back. A key exported in the shell wins, for a database whose rows were wrapped under it.
-const E2E_KEY_ENCRYPTION_KEY = createHash('sha256')
-  .update('tsh-onboarding-conductor e2e key-encryption key')
-  .digest('base64');
-process.env.ENCRYPTION_KEY = process.env.ENCRYPTION_KEY ?? E2E_KEY_ENCRYPTION_KEY;
 // `test/setup-e2e-env.cjs` sets `MODE=api-only` for every suite, and `stack:integration:up` (what
 // `pnpm test:e2e` brings up) deliberately runs `engine` without `engine-worker` — so with no
 // override here, nothing anywhere would ever run `EncryptionSweepService` and this scenario could
@@ -60,10 +50,32 @@ process.env.ENCRYPTION_KEY_ROTATION_CHECK_INTERVAL_MS = '1000';
 /** Long enough for several rotation checks to have run and found nothing to do. */
 const ROTATION_CHECKS_WINDOW_MS = 4000;
 
+/**
+ * The two other master keys this suite boots with, deterministic and obviously test-only. The
+ * shipped development key is whatever `.env` carries and is read from the booted engine. The
+ * master-key scenario wraps every data key in the shared Compose database under `SECOND`, so a run
+ * that dies mid-way must be recoverable by the next one: `beforeAll` and `afterAll` both boot with
+ * `SECOND` as `ENCRYPTION_KEY_PREVIOUS`, which re-wraps anything still under it and touches nothing
+ * else.
+ */
+const SECOND_MASTER_KEY = createHash('sha256')
+  .update('tsh-onboarding-conductor e2e second master key')
+  .digest('base64');
+const UNRELATED_MASTER_KEY = createHash('sha256')
+  .update('tsh-onboarding-conductor e2e unrelated master key')
+  .digest('base64');
+
+const fingerprintOf = (masterKey: string): string =>
+  new LocalMasterKeyProvider(parseEncryptionKey(masterKey)).fingerprint;
+
+/** The master-key settings one boot overrides; a name left out is read from `.env` as usual. */
+type MasterKeyOverrides = {
+  ENCRYPTION_KEY?: string;
+  ENCRYPTION_KEY_PREVIOUS?: string;
+};
+
 /** What `GET /v1/admin/encryption` answers with, as far as this suite reads it. */
 type EncryptionStateResponse = {
-  enabled: boolean;
-  keyConfigured: boolean;
   keys: Array<{
     id: string;
     deletedAt: string | null;
@@ -72,6 +84,7 @@ type EncryptionStateResponse = {
   }>;
   rotation: { interval: string | null; nextRotationAt: string | null };
   progress: { pending: number; total: number };
+  reencrypting: boolean;
 };
 
 /** How long any one background step may take before this suite calls it a failure. */
@@ -82,29 +95,41 @@ const ENVELOPE_MARKER = '__tsh_enc';
 
 /**
  * Proves the encryption feature end to end against the real Compose Postgres, through the admin
- * API an operator actually uses: turning encryption on encrypts every stored onboarding and every
- * new write; rotating moves nothing, and a stored row migrates onto the new key only when it is
- * next written; turning it off decrypts every row back to plain JSON, including rows left on a
- * superseded key — with every onboarding readable through the HTTP API at every step, `updated_at`
- * untouched by the sweep, and the whole story in the audit log. Nothing here mocks TypeORM or the
- * sweep's SQL: raw `SELECT`s read exactly what Postgres holds, so a regression in the transformer,
- * the claim predicates or the sweep's write path fails this spec rather than passing it.
+ * API an operator actually uses. Encryption is mandatory: boot provisions one active data key under
+ * the master key (`ENCRYPTION_KEY`), the sweep encrypts every plaintext row of `onboardings` and
+ * `audit_log` that raw SQL puts there, a re-encryption request moves both tables onto the active
+ * key, and rotating moves nothing by itself — with `PATCH /v1/admin/encryption` gone. The master
+ * key itself is rotated with a boot under `ENCRYPTION_KEY_PREVIOUS`, a boot under the new key alone
+ * reads every row, and a boot under an unrelated key fails naming the fingerprint it could not
+ * open. Nothing here mocks TypeORM or the sweep's SQL: raw `SELECT`s read exactly what Postgres
+ * holds, so a regression in the transformer, the claim predicates or the sweep's write path fails
+ * this spec rather than passing it.
  *
  * Also proves, against the live database rather than a simulation of its semantics, that
  * `uq_encryption_keys_active` really is enforced by Postgres.
  *
- * Every onboarding this spec writes is scoped to this run (a fresh uuid) and cleaned up in
- * `afterAll`. Because the sweep touches every row in the table, `afterAll` also turns encryption
- * back off and waits until no row is an envelope before emptying `encryption_keys` — a key row is
- * deleted only once no data can possibly still name it; if that wait fails, the keys are left in
- * place and the failure surfaced, never the other way round.
+ * Every onboarding and audit row this spec writes is scoped to this run (a fresh uuid) and cleaned
+ * up in `afterAll`. Key rows are never deleted: stored data names them, and every suite reads that
+ * data under the shipped key. The master-key scenario ends by rotating back to the shipped key.
  *
  * Requires the local stack (`pnpm test:e2e` / `pnpm stack:integration:up`).
  */
 describe('Data encryption (e2e)', () => {
   let app: NestExpressApplication | undefined;
+  let shippedMasterKey: string | undefined;
 
   const createdOnboardingIds: string[] = [];
+  const createdAuditIds: string[] = [];
+
+  /** The rows the sweep scenario seeds in plaintext, which later scenarios read back. */
+  let seeded:
+    | {
+        onboardingId: string;
+        email: string;
+        auditId: string;
+        auditMetadata: Record<string, unknown>;
+      }
+    | undefined;
 
   const getApp = (): NestExpressApplication => {
     if (!app) {
@@ -114,19 +139,75 @@ describe('Data encryption (e2e)', () => {
     return app;
   };
 
+  const getShippedMasterKey = (): string => {
+    if (shippedMasterKey === undefined) {
+      throw new Error('No app has booted yet, so the shipped master key is unknown');
+    }
+
+    return shippedMasterKey;
+  };
+
+  const getSeeded = (): NonNullable<typeof seeded> => {
+    if (!seeded) {
+      throw new Error('The sweep scenario did not seed its rows');
+    }
+
+    return seeded;
+  };
+
   const dataSource = (): DataSource => getApp().get(DataSource);
   const http = () => request(getApp().getHttpServer());
 
-  const openApp = async (mode: AppMode): Promise<void> => {
+  /**
+   * Boots the whole engine. `overrides` reaches the key ring only: config is read when the ring is
+   * constructed, which happens while the module compiles, so a value set on `ConfigService`
+   * afterwards — the way other suites override per boot — is too late for it. The ring gets a
+   * config view that answers the overridden names itself and defers the rest to the real one.
+   * A boot that throws (`app.init()` rejecting) closes what it opened and leaves `app` unset.
+   */
+  const openApp = async (mode: AppMode, overrides: MasterKeyOverrides = {}): Promise<void> => {
     process.env.MODE = mode;
 
     const { AppModule } = await import('../src/app.module');
-    const moduleFixture = await Test.createTestingModule({ imports: [AppModule] }).compile();
+    const moduleFixture = await Test.createTestingModule({ imports: [AppModule] })
+      .overrideProvider(EncryptionKeyRingService)
+      .useFactory({
+        inject: [EncryptionKeysRepository, DataSource, ConfigService],
+        factory: (
+          repository: EncryptionKeysRepository,
+          source: DataSource,
+          config: ConfigService,
+        ) => {
+          shippedMasterKey ??= config.getOrThrow<string>('ENCRYPTION_KEY');
+
+          const read = (name: string, fallback: () => unknown): unknown =>
+            name in overrides ? overrides[name as keyof MasterKeyOverrides] : fallback();
+          const scopedConfig = {
+            get: (name: string, ...rest: unknown[]) =>
+              read(name, () => (config.get as (...args: unknown[]) => unknown)(name, ...rest)),
+            getOrThrow: (name: string, ...rest: unknown[]) =>
+              read(name, () =>
+                (config.getOrThrow as (...args: unknown[]) => unknown).call(config, name, ...rest),
+              ),
+          } as unknown as ConstructorParameters<typeof EncryptionKeyRingService>[2];
+
+          return new EncryptionKeyRingService(repository, source, scopedConfig);
+        },
+      })
+      .compile();
     moduleFixture.get(ConfigService).set('MODE', mode);
 
-    app = moduleFixture.createNestApplication<NestExpressApplication>();
-    app.useGlobalPipes(new ValidationPipe({ whitelist: true, transform: true }));
-    await startE2eServer(app);
+    const candidate = moduleFixture.createNestApplication<NestExpressApplication>();
+    candidate.useGlobalPipes(new ValidationPipe({ whitelist: true, transform: true }));
+
+    try {
+      await startE2eServer(candidate);
+    } catch (error) {
+      await candidate.close().catch(() => undefined);
+      throw error;
+    }
+
+    app = candidate;
   };
 
   const closeApp = async (): Promise<void> => {
@@ -161,6 +242,25 @@ describe('Data encryption (e2e)', () => {
     return rows[0].context;
   };
 
+  const readRawAuditPayload = async (
+    auditId: string,
+  ): Promise<{
+    before: Record<string, unknown> | null;
+    after: Record<string, unknown> | null;
+    metadata: Record<string, unknown>;
+  }> => {
+    const rows = await dataSource().query<
+      Array<{
+        before: Record<string, unknown> | null;
+        after: Record<string, unknown> | null;
+        metadata: Record<string, unknown>;
+      }>
+    >('SELECT before, after, metadata FROM audit_log WHERE id = $1', [auditId]);
+    expect(rows).toHaveLength(1);
+
+    return rows[0];
+  };
+
   const readRawUpdatedAt = async (onboardingId: string): Promise<string> => {
     const rows = await dataSource().query<Array<{ updated_at: Date }>>(
       'SELECT updated_at FROM onboardings WHERE id = $1',
@@ -170,15 +270,16 @@ describe('Data encryption (e2e)', () => {
     return new Date(rows[0].updated_at).toISOString();
   };
 
-  const countEnvelopes = async (): Promise<number> => {
-    const [row] = await dataSource().query<Array<{ count: string }>>(
-      `SELECT count(*) FROM onboardings WHERE context ? '${ENVELOPE_MARKER}'`,
+  const readKekFingerprints = async (): Promise<string[]> => {
+    const rows = await dataSource().query<Array<{ kek_fingerprint: string | null }>>(
+      'SELECT DISTINCT kek_fingerprint FROM encryption_keys ORDER BY kek_fingerprint',
     );
 
-    return Number(row.count);
+    return rows.map((row) => row.kek_fingerprint ?? '<unrecorded>');
   };
 
-  const isEnvelope = (value: Record<string, unknown>): boolean => ENVELOPE_MARKER in value;
+  const isEnvelope = (value: Record<string, unknown> | null): boolean =>
+    value !== null && ENVELOPE_MARKER in value;
 
   const expectEnvelope = (value: Record<string, unknown>, keyId: string): void => {
     expect(Object.keys(value).sort()).toEqual([ENVELOPE_MARKER, 'd', 'k']);
@@ -196,22 +297,23 @@ describe('Data encryption (e2e)', () => {
     return response.body as EncryptionStateResponse;
   };
 
-  /**
-   * Turns encryption off and waits until the sweep has decrypted every row, so no row can still
-   * name a key. Used by `afterAll` for cleanup and by `beforeAll` to recover from a run that died
-   * with encryption on.
-   */
-  const turnOffAndDecryptEverything = async (): Promise<void> => {
-    await http().patch('/v1/admin/encryption').send({ enabled: false }).expect(200);
-    await waitUntil(async () => (await countEnvelopes()) === 0, 'every row to be decrypted');
+  /** The unretired key, once it has activated: what new writes are sealed under. */
+  const readActiveKeyId = async (): Promise<string> => {
+    const state = await readState();
+    const target = state.keys.find((key) => key.deletedAt === null);
+
+    expect(target).toMatchObject({ active: true, pendingActivation: false });
+
+    return (target as { id: string }).id;
   };
 
   beforeAll(async () => {
     // This suite runs the engine in a worker role, and the outbox worker polls the whole outbox
     // rather than the rows this suite created — see `.claude/rules/testing.md`. Park what earlier
     // suites left pending past the end of the run, through a plain api-only app, before the
-    // worker-role app opens.
-    await openApp(AppMode.API_ONLY);
+    // worker-role app opens. That app also recovers a database a previous run of this suite left
+    // wrapped under `SECOND_MASTER_KEY`.
+    await openApp(AppMode.API_ONLY, { ENCRYPTION_KEY_PREVIOUS: SECOND_MASTER_KEY });
     await dataSource().query(
       `UPDATE client_webhook_outbox
           SET next_delivery_at = NOW() + INTERVAL '1 day'
@@ -230,40 +332,38 @@ describe('Data encryption (e2e)', () => {
       BASE_WORKFLOW_AGREEMENT_KEY,
       BASE_WORKFLOW_AGREEMENT_TYPE,
     );
-
-    // A previous run that died mid-way may have left encryption on; the deterministic KEK above
-    // is what makes recovering from that possible here rather than by hand.
-    if ((await readState()).enabled) {
-      await turnOffAndDecryptEverything();
-    }
   }, TEST_TIMEOUT_MS);
 
   afterAll(async () => {
     let cleanupFailure: unknown;
 
-    if (app) {
-      try {
-        await turnOffAndDecryptEverything();
+    try {
+      // A scenario that failed between boots leaves no app and possibly a database wrapped under
+      // the second master key; every other suite reads it under the shipped one.
+      if (!app && shippedMasterKey !== undefined) {
+        await openApp(AppMode.API_ONLY, { ENCRYPTION_KEY_PREVIOUS: SECOND_MASTER_KEY });
+      }
 
+      if (app) {
         if (createdOnboardingIds.length > 0) {
           await dataSource().query('DELETE FROM onboardings WHERE id = ANY($1::uuid[])', [
             createdOnboardingIds,
           ]);
         }
 
-        // Safe by construction, not by assumption: the wait above proved no row is an envelope,
-        // so no key protects any data. Deleting a key that still did would make that data
-        // unreadable forever, which is why this runs only after that wait and never on its failure.
-        await dataSource().query('DELETE FROM encryption_keys');
-      } catch (error) {
-        cleanupFailure = error;
-      } finally {
-        await closeApp();
+        if (createdAuditIds.length > 0) {
+          await dataSource().query('DELETE FROM audit_log WHERE id = ANY($1::uuid[])', [
+            createdAuditIds,
+          ]);
+        }
       }
+    } catch (error) {
+      cleanupFailure = error;
+    } finally {
+      await closeApp();
     }
 
     for (const [name, original] of [
-      ['ENCRYPTION_KEY', ORIGINAL_ENCRYPTION_KEY],
       ['MODE', ORIGINAL_MODE],
       ['ENCRYPTION_KEY_RING_REFRESH_INTERVAL_MS', ORIGINAL_KEY_RING_REFRESH_INTERVAL_MS],
       ['ENCRYPTION_SWEEP_POLL_INTERVAL_MS', ORIGINAL_SWEEP_POLL_INTERVAL_MS],
@@ -297,323 +397,344 @@ describe('Data encryption (e2e)', () => {
     return onboardingId;
   };
 
-  it('reports encryption off, no keys, and the key-encryption key configured, before anything is turned on', async () => {
-    const state = await readState();
+  it('provisions exactly one active data key at boot and reports no on/off switch', async () => {
+    const response = await http().get('/v1/admin/encryption').expect(200);
+    const state = response.body as EncryptionStateResponse;
 
-    expect(state.enabled).toBe(false);
-    expect(state.keyConfigured).toBe(true);
-    expect(state.keys).toEqual([]);
-    expect(state.progress.pending).toBe(0);
+    expect(Object.keys(response.body).sort()).toEqual([
+      'keys',
+      'progress',
+      'reencrypting',
+      'rotation',
+    ]);
+    expect(state.keys.filter((key) => key.deletedAt === null)).toHaveLength(1);
+    expect(state.keys.find((key) => key.deletedAt === null)).toMatchObject({
+      active: true,
+      pendingActivation: false,
+    });
+    expect(await readKekFingerprints()).toEqual([fingerprintOf(getShippedMasterKey())]);
   });
 
-  it('refuses to rotate while encryption is off', async () => {
-    await http()
-      .post('/v1/admin/encryption/keys')
-      .send({})
-      .expect(409)
-      .expect((response) => expect(response.body).toMatchObject({ code: 'ENCRYPTION_DISABLED' }));
+  it('no longer offers PATCH /v1/admin/encryption', async () => {
+    await http().patch('/v1/admin/encryption').send({ enabled: true }).expect(404);
+    await http().patch('/v1/admin/encryption').send({ enabled: false }).expect(404);
   });
 
   it(
-    'turns encryption on, encrypts stored and new onboardings, rotates them onto a new key, then turns off and decrypts every row — all readable throughout',
+    'encrypts a new write, then sweeps plaintext onboardings.context and audit_log rows inserted with raw SQL',
     async () => {
-      const firstConnector = getApp().get(MockKyc1Connector);
-      const secondConnector = getApp().get(MockKyc2Connector);
-      // The fixture connectors always accept, but only after a 5s deliberate delay; mocking their
-      // `execute` keeps this spec's own submits fast — the delays this test cannot avoid are the
-      // grace windows and the sweep's, not the connectors'.
-      jest.spyOn(firstConnector, 'execute').mockResolvedValue(ConnectorExecutionResult.accepted());
-      const secondExecuteSpy = jest
-        .spyOn(secondConnector, 'execute')
-        .mockResolvedValue(ConnectorExecutionResult.accepted());
+      const activeKeyId = await readActiveKeyId();
 
-      // 1. A row written while encryption is off is plain JSON.
-      const storedEmail = `encryption-e2e-stored-${randomUUID()}@example.com`;
-      const storedId = await startOnboarding(storedEmail);
-      expect(await readRawContext(storedId)).toEqual({ email: storedEmail });
-      const storedUpdatedAtBefore = await readRawUpdatedAt(storedId);
+      // A write through the API is sealed on the way in.
+      const email = `encryption-e2e-stored-${randomUUID()}@example.com`;
+      const onboardingId = await startOnboarding(email);
+      expectEnvelope(await readRawContext(onboardingId), activeKeyId);
 
-      // 2. Turning encryption on creates a key that is not active yet, and reports every row as
-      //    pending — including the one above and everything else already in the table.
-      const enableResponse = await http()
-        .patch('/v1/admin/encryption')
-        .send({ enabled: true })
-        .expect(200);
-      expect(enableResponse.body.enabled).toBe(true);
-      expect(enableResponse.body.keys).toHaveLength(1);
-      const firstKeyId = enableResponse.body.keys[0].id as string;
-      expect(enableResponse.body.keys[0]).toMatchObject({ active: false, pendingActivation: true });
-      expect(enableResponse.body.progress.pending).toBeGreaterThanOrEqual(1);
-      expect(enableResponse.body.progress.pending).toBe(enableResponse.body.progress.total);
+      // Put plaintext back in both tables, the way rows from before encryption was mandatory — or
+      // a restored backup — look. `updated_at` is read after this write: the sweep must not move it.
+      await dataSource().query('UPDATE onboardings SET context = $2::jsonb WHERE id = $1', [
+        onboardingId,
+        JSON.stringify({ email }),
+      ]);
+      expect(await readRawContext(onboardingId)).toEqual({ email });
+      const updatedAtBefore = await readRawUpdatedAt(onboardingId);
 
-      // Idempotent: asking again neither adds a key nor fails.
-      const repeatResponse = await http()
-        .patch('/v1/admin/encryption')
-        .send({ enabled: true })
-        .expect(200);
-      expect(repeatResponse.body.keys).toHaveLength(1);
+      const auditId = randomUUID();
+      const auditMetadata = { note: `encryption-e2e-${randomUUID()}` };
+      const auditBefore = { status: 'awaiting_user' };
+      const auditAfter = { status: 'completed' };
+      createdAuditIds.push(auditId);
+      await dataSource().query(
+        `INSERT INTO audit_log
+           (id, occurred_at, actor_type, actor_id, action, resource_type, resource_id,
+            before, after, metadata)
+         VALUES ($1, now(), 'system', 'encryption-e2e', 'onboarding.started', 'onboarding', $2,
+                 $3::jsonb, $4::jsonb, $5::jsonb)`,
+        [
+          auditId,
+          onboardingId,
+          JSON.stringify(auditBefore),
+          JSON.stringify(auditAfter),
+          JSON.stringify(auditMetadata),
+        ],
+      );
+      expect(await readRawAuditPayload(auditId)).toEqual({
+        before: auditBefore,
+        after: auditAfter,
+        metadata: auditMetadata,
+      });
 
-      // 3. The sweep encrypts the stored row onto the new key without touching updated_at, and only
-      //    after the key has activated on this process (the grace window) plus its own delay.
       await waitUntil(async () => {
-        const context = await readRawContext(storedId);
-        return isEnvelope(context) && context.k === firstKeyId;
-      }, 'the stored onboarding to be encrypted');
-      expectEnvelope(await readRawContext(storedId), firstKeyId);
-      expect(JSON.stringify(await readRawContext(storedId))).not.toContain(storedEmail);
-      expect(await readRawUpdatedAt(storedId)).toBe(storedUpdatedAtBefore);
+        const context = await readRawContext(onboardingId);
+        const payload = await readRawAuditPayload(auditId);
+
+        return (
+          isEnvelope(context) &&
+          isEnvelope(payload.before) &&
+          isEnvelope(payload.after) &&
+          isEnvelope(payload.metadata)
+        );
+      }, 'the sweep to encrypt both plaintext rows');
+
+      expectEnvelope(await readRawContext(onboardingId), activeKeyId);
+      expect(JSON.stringify(await readRawContext(onboardingId))).not.toContain(email);
+      expect(await readRawUpdatedAt(onboardingId)).toBe(updatedAtBefore);
+
+      const payload = await readRawAuditPayload(auditId);
+      expectEnvelope(payload.before as Record<string, unknown>, activeKeyId);
+      expectEnvelope(payload.after as Record<string, unknown>, activeKeyId);
+      expectEnvelope(payload.metadata, activeKeyId);
+      expect(JSON.stringify(payload)).not.toContain(auditMetadata.note);
+
+      // Both read back through their entities, which is what every API read goes through.
+      const stored = await dataSource().getRepository(OnboardingEntity).findOneByOrFail({
+        id: onboardingId,
+      });
+      expect(stored.context).toEqual({ email });
+      const audit = await dataSource().getRepository(AuditLogEntity).findOneByOrFail({
+        id: auditId,
+      });
+      expect(audit).toMatchObject({
+        before: auditBefore,
+        after: auditAfter,
+        metadata: auditMetadata,
+      });
+
       await waitUntil(
         async () => (await readState()).progress.pending === 0,
         'the sweep to catch up',
       );
-      expect((await readState()).keys[0]).toMatchObject({ active: true, pendingActivation: false });
 
-      // 4. A row written now is encrypted on the way in.
-      const freshEmail = `encryption-e2e-fresh-${randomUUID()}@example.com`;
-      const freshId = await startOnboarding(freshEmail);
-      expectEnvelope(await readRawContext(freshId), firstKeyId);
+      seeded = { onboardingId, email, auditId, auditMetadata };
+    },
+    TEST_TIMEOUT_MS,
+  );
 
-      // 5. Encrypted rows read back correctly through the API: a further submit makes
-      //    `OnboardingsService` decrypt the stored row, merge the new field in, and hand the whole
-      //    context to the next connector.
-      await http()
-        .post(`/v1/onboardings/${storedId}/submit`)
-        .send({ acceptedTerms: true })
-        .expect((response) => expect([200, 201]).toContain(response.status));
-      expect(secondExecuteSpy).toHaveBeenCalledWith(
-        expect.objectContaining({ context: { email: storedEmail, acceptedTerms: true } }),
-      );
+  it(
+    'rotates onto a new key without moving stored rows, then re-encrypts both tables onto it on request',
+    async () => {
+      const { onboardingId, email, auditId, auditMetadata } = getSeeded();
+      const firstKeyId = await readActiveKeyId();
+      expectEnvelope(await readRawContext(onboardingId), firstKeyId);
 
-      // 6. Rotation: the new key is pending, the old one still active until the threshold — and
-      //    then nothing moves. Rotation is lazy (record 0026), so both stored rows keep naming the
-      //    first key until something writes them, and writing one is what migrates it.
+      // Rotation: the new key is pending, the old one stays active until the threshold.
       const rotateResponse = await http().post('/v1/admin/encryption/keys').send({}).expect(201);
       const secondKeyId = rotateResponse.body.id as string;
       expect(secondKeyId).not.toBe(firstKeyId);
-      const afterRotation = await readState();
-      expect(afterRotation.enabled).toBe(true);
-      expect(afterRotation.keys.map((key) => key.id)).toEqual([secondKeyId, firstKeyId]);
-      expect(afterRotation.keys[0]).toMatchObject({ active: false, pendingActivation: true });
-      expect(afterRotation.keys[1]).toMatchObject({ active: true, pendingActivation: false });
-      expect(afterRotation.keys[1].deletedAt).not.toBeNull();
-
       await waitUntil(
-        async () => (await readState()).keys[0].active,
+        async () => findTargetKeyId(await readState()) === secondKeyId,
+        'the rotated key to be the unretired one',
+      );
+      await waitUntil(
+        async () => (await readState()).keys.find((key) => key.id === secondKeyId)?.active === true,
         'the rotated key to activate',
       );
 
-      // The sweep names no source key while encryption is on, so it has no work to do here and
-      // never will: both rows written before the rotation still name the first key. Waiting on the
-      // old eager behaviour is what this assertion replaces — it would now wait forever.
-      expectEnvelope(await readRawContext(storedId), firstKeyId);
-      expectEnvelope(await readRawContext(freshId), firstKeyId);
+      // Rotation is lazy (record 0026): nothing moved, in either table, and nothing is pending.
+      expectEnvelope(await readRawContext(onboardingId), firstKeyId);
+      expectEnvelope((await readRawAuditPayload(auditId)).metadata, firstKeyId);
       expect((await readState()).progress.pending).toBe(0);
 
-      // Writing a row is what moves it across. `freshId` goes to the new key on this submit; the
-      // untouched `storedId` stays on the first one, and step 7 proves the decrypt sweep still
-      // drains a table split across both.
-      await http()
-        .post(`/v1/onboardings/${freshId}/submit`)
-        .send({ acceptedTerms: true })
-        .expect((response) => expect([200, 201]).toContain(response.status));
-      expectEnvelope(await readRawContext(freshId), secondKeyId);
-      expectEnvelope(await readRawContext(storedId), firstKeyId);
-
-      // 7. Turning encryption off retires the key and reports every envelope as pending; the sweep
-      //    then decrypts every row back to the plain JSON it started from.
-      const disableResponse = await http()
-        .patch('/v1/admin/encryption')
-        .send({ enabled: false })
-        .expect(200);
-      expect(disableResponse.body.enabled).toBe(false);
-      expect(
-        disableResponse.body.keys.every(
-          (key: { deletedAt: string | null }) => key.deletedAt !== null,
-        ),
-      ).toBe(true);
-      expect(disableResponse.body.progress.pending).toBe(disableResponse.body.progress.total);
-
-      await waitUntil(async () => (await countEnvelopes()) === 0, 'every row to be decrypted');
-      expect(await readRawContext(storedId)).toEqual({ email: storedEmail, acceptedTerms: true });
-      expect(await readRawContext(freshId)).toEqual({ email: freshEmail, acceptedTerms: true });
-      expect((await readState()).progress.pending).toBe(0);
-
-      // 8. Rotating is refused again now that encryption is off, and the retained keys still show.
-      await http().post('/v1/admin/encryption/keys').send({}).expect(409);
-      expect((await readState()).keys.map((key) => key.id)).toEqual([secondKeyId, firstKeyId]);
-
-      // 9. The audit trail tells the whole story, filed against the keys it concerns. A sweep's
-      //    `*_completed` row is written by the tick *after* the one that moved the last row — the
-      //    tick that observes nothing pending — so it can land up to one poll interval after the
-      //    data itself is in its final state; wait for it rather than asserting it at once.
-      const readAuditActions = async (): Promise<Map<string, string[]>> => {
-        const rows = await dataSource().query<Array<{ action: string; resource_id: string }>>(
-          `SELECT action, resource_id FROM audit_log
-            WHERE resource_type = 'encryption_key' AND resource_id = ANY($1::text[])
-            ORDER BY occurred_at, id`,
-          [[firstKeyId, secondKeyId]],
-        );
-        const byKey = new Map<string, string[]>([
-          [firstKeyId, []],
-          [secondKeyId, []],
-        ]);
-
-        for (const row of rows) {
-          byKey.get(row.resource_id)?.push(row.action);
-        }
-
-        return byKey;
-      };
-      const expectedFirstKeyActions = [
-        'encryption.enabled',
-        'encryption.reencryption_started',
-        'encryption.reencryption_completed',
-        'encryption.key_superseded',
-      ];
-      // No `reencryption_*` pair for the second key: a rotation opens no sweep episode, because
-      // the sweep finds nothing pending once the new key activates.
-      const expectedSecondKeyActions = [
-        'encryption.key_added',
-        'encryption.disabled',
-        'encryption.decryption_started',
-        'encryption.decryption_completed',
-      ];
-      const hasEvery = (actions: string[] | undefined, expected: string[]): boolean =>
-        expected.every((action) => actions?.includes(action));
+      // The request is recorded, widens `pending` to every row off the active key, and is
+      // idempotent.
+      const requested = await http().post('/v1/admin/encryption/reencryption').expect(200);
+      expect(requested.body.reencrypting).toBe(true);
+      await http().post('/v1/admin/encryption/reencryption').expect(200);
 
       await waitUntil(async () => {
-        const actions = await readAuditActions();
-        return (
-          hasEvery(actions.get(firstKeyId), expectedFirstKeyActions) &&
-          hasEvery(actions.get(secondKeyId), expectedSecondKeyActions)
-        );
-      }, 'the audit trail to record both sweeps as started and completed');
+        const context = await readRawContext(onboardingId);
+        const { before, after, metadata } = await readRawAuditPayload(auditId);
 
-      const auditActions = await readAuditActions();
-      expect(auditActions.get(firstKeyId)).toEqual(expect.arrayContaining(expectedFirstKeyActions));
-      expect(auditActions.get(secondKeyId)).toEqual(
-        expect.arrayContaining(expectedSecondKeyActions),
+        return [context, before, after, metadata].every((value) => value?.k === secondKeyId);
+      }, 'the sweep to move both tables onto the new key');
+      await waitUntil(async () => {
+        const state = await readState();
+
+        return state.progress.pending === 0 && !state.reencrypting;
+      }, 'the re-encryption to complete');
+
+      // Moved, not lost: both rows still read back whole.
+      const stored = await dataSource().getRepository(OnboardingEntity).findOneByOrFail({
+        id: onboardingId,
+      });
+      expect(stored.context).toEqual({ email });
+      const audit = await dataSource().getRepository(AuditLogEntity).findOneByOrFail({
+        id: auditId,
+      });
+      expect(audit.metadata).toEqual(auditMetadata);
+
+      const actions = await dataSource().query<Array<{ action: string }>>(
+        `SELECT action FROM audit_log
+          WHERE resource_type = 'encryption_key' AND resource_id = ANY($1::text[])`,
+        [[firstKeyId, secondKeyId]],
       );
-      const everyAction = [...auditActions.values()].flat();
-      expect(everyAction).not.toContain('encryption.reencryption_failed');
-      expect(everyAction).not.toContain('encryption.decryption_failed');
+      expect(actions.map((row) => row.action)).toEqual(
+        expect.arrayContaining(['encryption.key_added', 'encryption.reencryption_requested']),
+      );
+      expect(actions.map((row) => row.action)).not.toContain('encryption.reencryption_failed');
     },
     TEST_TIMEOUT_MS,
   );
 
   it('rejects a second row naming deleted_at IS NULL with a unique violation, in Postgres itself', async () => {
-    // Encryption is off by now (the test above turned it off), so a row of this suite's own is what
-    // holds `deleted_at IS NULL` for the check. Its `activated_at` is an hour out, so the ring
-    // treats it as pending rather than active, and `wrapped_key` never needs to be real material:
-    // the unique index rejects the second `INSERT` before any value is read back out of the column.
-    const [{ id: placeholderId }] = await dataSource().query<Array<{ id: string }>>(
-      `INSERT INTO encryption_keys (id, wrapped_key, activated_at, deleted_at)
-       VALUES (gen_random_uuid(), 'not-a-real-wrapped-key', now() + INTERVAL '1 hour', NULL)
-       RETURNING id`,
-    );
-
-    try {
-      await expect(
-        dataSource().query(
-          `INSERT INTO encryption_keys (id, wrapped_key, activated_at, deleted_at)
-           VALUES (gen_random_uuid(), 'not-a-real-wrapped-key', now() + INTERVAL '1 hour', NULL)`,
-        ),
-      ).rejects.toMatchObject({
-        code: '23505',
-        constraint: 'uq_encryption_keys_active',
-      });
-    } finally {
-      await dataSource().query('DELETE FROM encryption_keys WHERE id = $1', [placeholderId]);
-    }
+    // A row of this suite's own is what would hold `deleted_at IS NULL`, so retire nothing: the
+    // placeholder cannot be inserted while the real unretired key exists, which is the point.
+    await expect(
+      dataSource().query(
+        `INSERT INTO encryption_keys (id, wrapped_key, activated_at, deleted_at)
+         VALUES (gen_random_uuid(), 'not-a-real-wrapped-key', now() + INTERVAL '1 hour', NULL)`,
+      ),
+    ).rejects.toMatchObject({
+      code: '23505',
+      constraint: 'uq_encryption_keys_active',
+    });
   });
 
   it(
-    'schedules no rotation when encryption is turned on, and rotates on its own once an interval the operator chose has elapsed',
+    'rotates on its own once an interval the operator chose has elapsed',
     async () => {
-      // 1. Turning encryption on schedules nothing: a rotation moves no stored data, so a cadence
-      //    only accumulates keys. An operator who wants one picks it, which step 2 does.
-      const enableResponse = await http()
-        .patch('/v1/admin/encryption')
-        .send({ enabled: true })
-        .expect(200);
-      // The key this test works with is the unretired one, never `keys[0]`: the history is ordered
-      // by `created_at`, and step 3 below backdates this key's, which moves it to the end.
-      const firstKeyId = findTargetKeyId(enableResponse.body as EncryptionStateResponse);
+      // The schedule in force when this scenario began, restored at the end: the key this scenario
+      // leaves active carries whatever was last chosen, and a 48-hour cadence must not outlive it.
+      const startState = await readState();
+      const originalInterval = startState.rotation.interval;
+      const firstKeyId = findTargetKeyId(startState);
       expect(firstKeyId).not.toBeNull();
-      expect(enableResponse.body.rotation.interval).toBeNull();
-      expect(enableResponse.body.rotation.nextRotationAt).toBeNull();
 
-      // 2. The operator chooses 48 hours. Idempotent, and reported as the next instant.
-      const scheduleResponse = await http()
-        .patch('/v1/admin/encryption/rotation')
-        .send({ interval: '48h' })
-        .expect(200);
-      expect(scheduleResponse.body.rotation.interval).toBe('48h');
-      await http().patch('/v1/admin/encryption/rotation').send({ interval: '48h' }).expect(200);
+      try {
+        // 1. The operator chooses 48 hours. Idempotent, and reported as the next instant.
+        const scheduleResponse = await http()
+          .patch('/v1/admin/encryption/rotation')
+          .send({ interval: '48h' })
+          .expect(200);
+        expect(scheduleResponse.body.rotation.interval).toBe('48h');
+        await http().patch('/v1/admin/encryption/rotation').send({ interval: '48h' }).expect(200);
 
-      // 3. Make that schedule due the only way a 48-hour one can be made due in a test: age the
-      //    key itself, exactly as the passage of time would. The schedule is read from the row.
-      await dataSource().query(
-        `UPDATE encryption_keys SET created_at = now() - INTERVAL '3 days' WHERE id = $1`,
-        [firstKeyId],
-      );
+        // 2. Make that schedule due the only way a 48-hour one can be made due in a test: age the
+        //    key itself, exactly as the passage of time would. The schedule is read from the row.
+        await dataSource().query(
+          `UPDATE encryption_keys SET created_at = now() - INTERVAL '3 days' WHERE id = $1`,
+          [firstKeyId],
+        );
 
-      // 4. Nothing else is asked for: the engine's own scheduler rotates the key, and the new one
-      //    carries the same schedule forward with its countdown restarted from its own creation.
-      await waitUntil(async () => {
-        const targetKeyId = findTargetKeyId(await readState());
-        return targetKeyId !== null && targetKeyId !== firstKeyId;
-      }, 'the engine to rotate the key on its schedule');
+        // 3. Nothing else is asked for: the engine's own scheduler rotates the key, and the new
+        //    one carries the same schedule forward with its countdown restarted from its creation.
+        await waitUntil(async () => {
+          const targetKeyId = findTargetKeyId(await readState());
+          return targetKeyId !== null && targetKeyId !== firstKeyId;
+        }, 'the engine to rotate the key on its schedule');
 
-      const afterRotation = await readState();
-      const rotatedKeyId = findTargetKeyId(afterRotation) as string;
-      expect(rotatedKeyId).not.toBe(firstKeyId);
-      expect(afterRotation.keys.find((key) => key.id === firstKeyId)?.deletedAt).not.toBeNull();
-      expect(afterRotation.enabled).toBe(true);
-      expect(afterRotation.rotation.interval).toBe('48h');
-      expect(Date.parse(afterRotation.rotation.nextRotationAt as string)).toBeGreaterThan(
-        Date.now(),
-      );
+        const afterRotation = await readState();
+        const rotatedKeyId = findTargetKeyId(afterRotation) as string;
+        expect(rotatedKeyId).not.toBe(firstKeyId);
+        expect(afterRotation.keys.find((key) => key.id === firstKeyId)?.deletedAt).not.toBeNull();
+        expect(afterRotation.rotation.interval).toBe('48h');
+        expect(Date.parse(afterRotation.rotation.nextRotationAt as string)).toBeGreaterThan(
+          Date.now(),
+        );
 
-      // 5. It rotates once, not once per check: the fresh key is not due, so later checks pass.
-      await new Promise<void>((resolve) => setTimeout(resolve, ROTATION_CHECKS_WINDOW_MS));
-      expect(findTargetKeyId(await readState())).toBe(rotatedKeyId);
+        // 4. It rotates once, not once per check: the fresh key is not due, so later checks pass.
+        await new Promise<void>((resolve) => setTimeout(resolve, ROTATION_CHECKS_WINDOW_MS));
+        expect(findTargetKeyId(await readState())).toBe(rotatedKeyId);
 
-      // 6. The trail records it as the engine's own work, and the operator's schedule change as
-      //    theirs — both against the key each concerns.
-      const auditRows = await dataSource().query<
-        Array<{ action: string; actor_type: string; resource_id: string }>
-      >(
-        `SELECT action, actor_type, resource_id FROM audit_log
-          WHERE resource_type = 'encryption_key' AND resource_id = ANY($1::text[])
-          ORDER BY occurred_at, id`,
-        [[firstKeyId, rotatedKeyId]],
-      );
+        // 5. The trail records it as the engine's own work, and the operator's schedule change as
+        //    theirs — both against the key each concerns.
+        const auditRows = await dataSource().query<
+          Array<{ action: string; actor_type: string; resource_id: string }>
+        >(
+          `SELECT action, actor_type, resource_id FROM audit_log
+            WHERE resource_type = 'encryption_key' AND resource_id = ANY($1::text[])
+            ORDER BY occurred_at, id`,
+          [[firstKeyId, rotatedKeyId]],
+        );
 
-      expect(auditRows).toEqual(
-        expect.arrayContaining([
-          expect.objectContaining({
-            action: 'encryption.rotation_schedule_changed',
-            actor_type: 'operator',
-            resource_id: firstKeyId,
-          }),
-          expect.objectContaining({
-            action: 'encryption.key_added',
-            actor_type: 'system',
-            resource_id: rotatedKeyId,
-          }),
-          expect.objectContaining({
-            action: 'encryption.key_superseded',
-            actor_type: 'system',
-            resource_id: firstKeyId,
-          }),
-        ]),
-      );
+        expect(auditRows).toEqual(
+          expect.arrayContaining([
+            expect.objectContaining({
+              action: 'encryption.rotation_schedule_changed',
+              actor_type: 'operator',
+              resource_id: firstKeyId,
+            }),
+            expect.objectContaining({
+              action: 'encryption.key_added',
+              actor_type: 'system',
+              resource_id: rotatedKeyId,
+            }),
+            expect.objectContaining({
+              action: 'encryption.key_superseded',
+              actor_type: 'system',
+              resource_id: firstKeyId,
+            }),
+          ]),
+        );
+      } finally {
+        await http()
+          .patch('/v1/admin/encryption/rotation')
+          .send({ interval: originalInterval })
+          .expect(200);
+      }
+    },
+    TEST_TIMEOUT_MS,
+  );
 
-      // 7. Leave the table as this suite found it: encryption off, every row plain JSON again —
-      //    `afterAll` would do it anyway, but a later spec in the same file must not inherit an
-      //    active key from this one.
-      await turnOffAndDecryptEverything();
+  it(
+    'rotates the master key: a boot under ENCRYPTION_KEY_PREVIOUS re-wraps every key, the new key alone reads every row, an unrelated key fails naming the fingerprint, and rotating back restores the shipped key',
+    async () => {
+      const { onboardingId, email, auditId, auditMetadata } = getSeeded();
+      const shipped = getShippedMasterKey();
+      const shippedFingerprint = fingerprintOf(shipped);
+      const secondFingerprint = fingerprintOf(SECOND_MASTER_KEY);
+      expect(secondFingerprint).not.toBe(shippedFingerprint);
+      expect(await readKekFingerprints()).toEqual([shippedFingerprint]);
+
+      /** Every onboarding and a page of audit rows decrypt, and the seeded ones read back whole. */
+      const expectEveryRowReadable = async (): Promise<void> => {
+        const onboardings = await dataSource().getRepository(OnboardingEntity).find();
+        expect(onboardings.length).toBeGreaterThan(0);
+        expect(onboardings.find((row) => row.id === onboardingId)?.context).toEqual({ email });
+
+        const audits = await dataSource().getRepository(AuditLogEntity).find({ take: 500 });
+        expect(audits.length).toBeGreaterThan(0);
+        const audit = await dataSource().getRepository(AuditLogEntity).findOneByOrFail({
+          id: auditId,
+        });
+        expect(audit.metadata).toEqual(auditMetadata);
+      };
+
+      // 1. The second key as ENCRYPTION_KEY, the shipped one as ENCRYPTION_KEY_PREVIOUS: boot
+      //    re-wraps every data key, retired ones included, and nothing stays under the old one.
+      await closeApp();
+      await openApp(AppMode.API_ONLY, {
+        ENCRYPTION_KEY: SECOND_MASTER_KEY,
+        ENCRYPTION_KEY_PREVIOUS: shipped,
+      });
+      expect(await readKekFingerprints()).toEqual([secondFingerprint]);
+      await expectEveryRowReadable();
+
+      // 2. The second key alone, as after the operator removes ENCRYPTION_KEY_PREVIOUS.
+      await closeApp();
+      await openApp(AppMode.API_ONLY, {
+        ENCRYPTION_KEY: SECOND_MASTER_KEY,
+        ENCRYPTION_KEY_PREVIOUS: undefined,
+      });
+      expect(await readKekFingerprints()).toEqual([secondFingerprint]);
+      await expectEveryRowReadable();
+
+      // 3. A key that matches nothing the database holds: boot fails, names the fingerprint the
+      //    rows carry, and changes nothing.
+      await closeApp();
+      await expect(
+        openApp(AppMode.API_ONLY, {
+          ENCRYPTION_KEY: UNRELATED_MASTER_KEY,
+          ENCRYPTION_KEY_PREVIOUS: undefined,
+        }),
+      ).rejects.toThrow(new RegExp(`fingerprint "${secondFingerprint}"`));
+      expect(app).toBeUndefined();
+
+      // 4. Back to the shipped key, so every suite that runs after this one boots: the second key
+      //    is now the one being rotated away from.
+      await openApp(AppMode.ALL, { ENCRYPTION_KEY_PREVIOUS: SECOND_MASTER_KEY });
+      expect(await readKekFingerprints()).toEqual([shippedFingerprint]);
+      await expectEveryRowReadable();
     },
     TEST_TIMEOUT_MS,
   );

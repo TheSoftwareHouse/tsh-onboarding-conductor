@@ -31,6 +31,7 @@ process.env.VITE_AUTH_ENABLED = 'false';
 
 import { createApp } from '../src/main';
 import { validateConfig } from '../src/config/app.config';
+import { DEVELOPMENT_ENCRYPTION_KEY } from '../src/config/encryption.config';
 
 // Importing `../src/main` pulls in `AppModule`, whose own `ConfigModule.forRoot()` runs while the
 // decorator is evaluated and loads the repository's `.env` into `process.env`. Clearing the
@@ -38,6 +39,11 @@ import { validateConfig } from '../src/config/app.config';
 // default this suite checks would never be exercised. It has to be cleared here instead — after
 // the import, before the `TestAppModule` below is declared and reads the environment.
 delete process.env.VITE_ENGINE_API_BASE_URL;
+
+// This suite validates `process.env` with `ignoreEnvFile: true`, so the master key a real boot
+// reads from `.env` must be present for `validateConfig` to accept the configuration. The shipped
+// development key stands in for it; a key already in the environment wins.
+process.env.ENCRYPTION_KEY = process.env.ENCRYPTION_KEY ?? DEVELOPMENT_ENCRYPTION_KEY;
 
 @Controller()
 class TestHealthController {

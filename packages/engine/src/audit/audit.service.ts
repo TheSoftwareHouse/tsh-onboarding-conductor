@@ -999,8 +999,14 @@ export class AuditService {
     if (metadata.rowsMoved !== undefined) {
       safeMetadata.rowsMoved = metadata.rowsMoved;
     }
+    if (metadata.table !== undefined) {
+      safeMetadata.table = metadata.table;
+    }
     if (metadata.onboardingId !== undefined) {
       safeMetadata.onboardingId = metadata.onboardingId;
+    }
+    if (metadata.rowId !== undefined) {
+      safeMetadata.rowId = metadata.rowId;
     }
     if (metadata.reason !== undefined) {
       safeMetadata.reason = metadata.reason;
