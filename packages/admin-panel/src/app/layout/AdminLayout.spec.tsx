@@ -3,13 +3,13 @@ import { cleanup, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { Link, MemoryRouter, Route, Routes } from 'react-router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { ENGINE_PERMISSIONS } from '@/api/session/session';
+import { ENGINE_PERMISSIONS, ORGANIZATION_PERMISSIONS } from '@/api/session/session';
 import { AccessProvider } from '../providers/AuthProvider/AccessProvider/AccessProvider';
 import { AdminLayout } from './AdminLayout';
 import { ADMIN_SECTIONS } from '../navigation';
 
 const { mockedSession } = vi.hoisted(() => ({
-  mockedSession: { role: 'superadmin' as string | null },
+  mockedSession: { role: 'superadmin' as string | null, withApiKeys: true },
 }));
 
 vi.mock('@/services/auth/auth-client', () => ({
@@ -27,7 +27,12 @@ function LayoutWithAccess() {
         platformRole: null,
         organizationId: 'org-1',
         organizationRole: 'admin',
-        permissions: [...ENGINE_PERMISSIONS],
+        permissions: [
+          ...ENGINE_PERMISSIONS,
+          ...ORGANIZATION_PERMISSIONS.filter(
+            (permission) => mockedSession.withApiKeys || !permission.startsWith('apiKey:'),
+          ),
+        ],
       }}
     >
       <AdminLayout />
@@ -57,6 +62,7 @@ function renderLayout(initialPath: string): void {
 afterEach(() => {
   cleanup();
   mockedSession.role = 'superadmin';
+  mockedSession.withApiKeys = true;
 });
 
 describe('AdminLayout', () => {
@@ -87,6 +93,16 @@ describe('AdminLayout', () => {
         expect(link).toBeInTheDocument();
       }
     }
+  });
+
+  it('hides the API keys section from a role without apiKey:read', () => {
+    mockedSession.withApiKeys = false;
+    renderLayout(ADMIN_SECTIONS[0].path);
+
+    const sidebar = screen.getByRole('navigation', { name: 'Sections' });
+
+    expect(within(sidebar).queryByRole('link', { name: 'API keys' })).not.toBeInTheDocument();
+    expect(within(sidebar).getByRole('link', { name: 'Organization' })).toBeInTheDocument();
   });
 
   it('marks the item matching the current path so operators can see where they are', () => {

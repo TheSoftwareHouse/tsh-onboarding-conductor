@@ -265,6 +265,9 @@ export const AUTH_CHANGE_ACTIONS = [
   'auth.member_removed',
   'auth.member_left',
   'auth.organization_updated',
+  'auth.api_key_created',
+  'auth.api_key_updated',
+  'auth.api_key_revoked',
   'auth.user_created',
   'auth.user_role_changed',
   'auth.user_banned',
@@ -436,6 +439,9 @@ export const AUDIT_ACTION_ENTRY_TYPES: Record<AuditAction, AuditEntryType> = {
   'auth.member_removed': 'success',
   'auth.member_left': 'success',
   'auth.organization_updated': 'success',
+  'auth.api_key_created': 'success',
+  'auth.api_key_updated': 'success',
+  'auth.api_key_revoked': 'success',
   'auth.user_created': 'success',
   'auth.user_role_changed': 'success',
   'auth.user_banned': 'success',
@@ -942,17 +948,28 @@ export type EncryptionAuditInput = {
   metadata: EncryptionAuditMetadata;
 };
 
-export const AUTH_CHANGE_RESOURCE_TYPES = ['invitation', 'operator', 'organization'] as const;
+export const AUTH_CHANGE_RESOURCE_TYPES = [
+  'invitation',
+  'operator',
+  'organization',
+  'api_key',
+] as const;
 
 export type AuthChangeResourceType = (typeof AUTH_CHANGE_RESOURCE_TYPES)[number];
 
-/** Never a password, token, TOTP secret or backup code - the type has no slot for one. */
+/** Never a password, token, TOTP secret, backup code or API key value - the type has no slot for one. */
 export type AuthChangeAuditMetadata = {
   /** The target's email. */
   email?: string;
   /** The role the change set. */
   role?: string;
   organizationId?: string;
+  /** An API key's label. */
+  name?: string;
+  /** The first characters of an API key: public by design, never the key itself. */
+  start?: string;
+  /** Whether an API key update enabled or disabled the key; absent when the call did not set it. */
+  enabled?: boolean;
 };
 
 export type AuthChangeAuditInput = {

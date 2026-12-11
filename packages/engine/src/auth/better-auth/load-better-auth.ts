@@ -1,5 +1,5 @@
 /**
- * The only module that names the `better-auth` specifier.
+ * The only module that names the `better-auth` and `@better-auth/*` specifiers.
  *
  * Mechanism: dynamic `import()` hidden from the TypeScript emitter, with type-only imports.
  * better-auth is ESM-only (`"type": "module"`, no CommonJS build) and the engine emits CommonJS
@@ -17,6 +17,7 @@
  * and take runtime exports from `loadBetterAuth()`; plugins and access control arrive through the
  * same result, never through their own `better-auth/...` import.
  */
+import type * as ApiKey from '@better-auth/api-key';
 import type { betterAuth } from 'better-auth';
 import type * as Api from 'better-auth/api';
 import type { fromNodeHeaders, toNodeHandler } from 'better-auth/node';
@@ -32,6 +33,7 @@ export interface BetterAuthRuntime {
   plugins: typeof Plugins;
   access: typeof Access;
   organizationAccess: typeof OrganizationAccess;
+  apiKey: typeof ApiKey;
 }
 
 export type BetterAuthInstance = ReturnType<typeof betterAuth>;
@@ -64,6 +66,7 @@ async function importBetterAuth(): Promise<BetterAuthRuntime> {
   const organizationAccess = await load<typeof OrganizationAccess>(
     'better-auth/plugins/organization/access',
   );
+  const apiKey = await load<typeof ApiKey>('@better-auth/api-key');
   return {
     betterAuth: core.betterAuth,
     toNodeHandler: node.toNodeHandler,
@@ -72,5 +75,6 @@ async function importBetterAuth(): Promise<BetterAuthRuntime> {
     plugins,
     access,
     organizationAccess,
+    apiKey,
   };
 }

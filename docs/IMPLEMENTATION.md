@@ -2657,7 +2657,10 @@ target), `_role_changed`, `_banned`, `_unbanned`, `_removed`, `_password_set`, `
 `auth.password_reset`, `auth.two_factor_enrollment_started` (`/two-factor/enable`, which only issues an
 unverified secret), `auth.two_factor_enabled` (a `/two-factor/verify-totp` that replaced the caller's
 session, which is how enrolment differs from a sign-in verification),
-`auth.two_factor_backup_codes_generated` and `_disabled`. The row's
+`auth.two_factor_backup_codes_generated` and `_disabled`; and `auth.api_key_created`, `_updated` and `_revoked`
+(`/api-key/create`, `/update` and `/delete` of the `@better-auth/api-key` plugin, ADR 0064; resource type `api_key`,
+metadata `name`, `start` and `organizationId`, plus `enabled` on an update that set it, never the key; a delete answers only `{ success }`, so `hooks.before`
+reads the key's `name`, `start` and organisation before the revoke removes it). The row's
 `actorId` is the session's user. better-auth 1.7.25 gives the after hook no session, so for a listed
 path only it reads one with a separate `auth.api.getSession` call (never `getSessionFromCtx`, which
 writes `Set-Cookie` headers into the response being sent), falling back to the session the call
@@ -2669,8 +2672,9 @@ names only a session token, which the call deletes, so the `before` hook also re
 is from `auth.session`; the token itself is never recorded. An admin call with no readable session records `ADMIN_ACCESS_UNKNOWN_ACTOR`. `auth.password_reset` is not written by the after hook: a reset by token
 has no session, so `emailAndPassword.onPasswordReset` records it, naming the reset user as both actor
 and target. The glue lives in
-`auditAuthChange`, which never rejects; metadata is `email`, `role` and `organizationId` and nothing else. A refused call
-(`403` from a better-auth handler or from the `hooks.before` guards) on an audited path writes one
+`auditAuthChange`, which never rejects; metadata is `email`, `role`, `organizationId`, `name`, `start` and `enabled` and nothing else. A refused call
+(`403` from a better-auth handler or from the `hooks.before` guards) on an audited path, or on the API key
+reads `/api-key/list` and `/api-key/get`, whose success writes nothing, writes one
 `auth.permission_missing` row naming the caller, the `/v1/auth/...` path and the error code as
 `requiredPermission`; origin-check `403`s, `400` and `401` write nothing, and the superadmin seed, which
 has no request, is not audited. The engine's own super admin membership changes, which have no request,
@@ -3401,21 +3405,22 @@ Microsoft email claim, which is only safe inside one tenant.
 (`src/auth/domain/admin-permissions.ts`), is the contract between `@AdminRoute(...)` and the
 organization plugin's access control:
 
-| Resource     | Actions                    |
-| ------------ | -------------------------- |
-| `onboarding` | `read`, `review`, `export` |
-| `workflow`   | `read`, `write`, `publish` |
-| `connector`  | `read`, `write`            |
-| `encryption` | `read`, `write`            |
-| `audit`      | `read`                     |
-| `agreement`  | `read`, `write`            |
-| `customer`   | `read`, `write`            |
+| Resource     | Actions                              |
+| ------------ | ------------------------------------ |
+| `onboarding` | `read`, `review`, `export`           |
+| `workflow`   | `read`, `write`, `publish`           |
+| `connector`  | `read`, `write`                      |
+| `encryption` | `read`, `write`                      |
+| `audit`      | `read`                               |
+| `agreement`  | `read`, `write`                      |
+| `customer`   | `read`, `write`                      |
+| `apiKey`     | `create`, `read`, `update`, `delete` |
 
-| Role                   | Holds                                                                                                                                                                        |
-| ---------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Organization `admin`   | Every permission above, plus the library's `organization:update` and member / invitation management                                                                          |
-| Organization `manager` | `onboarding:{read,review,export}`, `workflow:{read,write,publish}` and `agreement:{read,write}` and `customer:{read,write}`; nothing on `connector`, `encryption` or `audit` |
-| Platform `superadmin`  | Bypasses the organization check; user management without `impersonate`; creates no organization; an `admin` member of every organization                                     |
+| Role                   | Holds                                                                                                                                                                                  |
+| ---------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Organization `admin`   | Every permission above, plus the library's `organization:update` and member / invitation management                                                                                    |
+| Organization `manager` | `onboarding:{read,review,export}`, `workflow:{read,write,publish}` and `agreement:{read,write}` and `customer:{read,write}`; nothing on `connector`, `encryption`, `audit` or `apiKey` |
+| Platform `superadmin`  | Bypasses the organization check; user management without `impersonate`; creates no organization; an `admin` member of every organization                                               |
 
 There is no `owner`: one `admin` role carries better-auth's creator rules (`creatorRole: 'admin'`), so
 only an admin grants, changes or invites that role and every organization keeps at least one. No role
@@ -3546,8 +3551,8 @@ admin and that one is an admin everywhere. The engine's own changes are audited 
 `auth.superadmin_membership_granted` and `auth.superadmin_membership_revoked`, written in one insert per sync, and an undone role change as `auth.user_role_change_reverted`.
 
 **Refusals on better-auth's endpoints.** A `403` from a better-auth handler, or from the `hooks.before`
-guards above (`SUPERADMIN_MEMBERSHIP`, `LAST_SUPERADMIN`), on an audited path writes one
-`auth.permission_missing` row through `ADMIN_ACCESS_AUDIT`, with the `/v1/auth/...` path and the error
+guards above (`SUPERADMIN_MEMBERSHIP`, `LAST_SUPERADMIN`), on an audited path or on `/api-key/list` and
+`/api-key/get` writes one `auth.permission_missing` row through `ADMIN_ACCESS_AUDIT`, with the `/v1/auth/...` path and the error
 code as `requiredPermission`. An origin-check `403` is not audited, and `400` and `401` write nothing.
 
 **Removing a member signs them out.** After a successful `/organization/remove-member` the `hooks.after`
@@ -3772,7 +3777,7 @@ two-factor setting (see Authentication, §11).
 
 Each section carries `requires` in `ADMIN_SECTIONS`, a permission or `'superadmin'`: Onboardings
 `onboarding:read`, Customers `customer:read`, Logs `audit:read`, Workflows `workflow:read`, Agreements `agreement:read`, Connectors `connector:read`,
-Encryption `encryption:read`, Users and Organizations `'superadmin'`, Organization and Account
+Encryption `encryption:read`, API keys `apiKey:read`, Users and Organizations `'superadmin'`, Organization and Account
 nothing. The sidebar lists only the sections the operator meets and drops a group left empty; the
 router wraps every section and detail route in `PermissionGate fallback="denied"`, so a forbidden
 URL shows the section's `PageHeader` over "No access to …". Controls the operator may not use are
@@ -3782,7 +3787,7 @@ page's Activity section, `connector:write` and `encryption:write` on their pages
 `invitation:create`, `invitation:cancel`, `member:update` and `member:delete` on the Organization
 page. A gated area's queries live inside the gate's children. The sidebar footer shows the operator's
 name (email when there is none) with the role label under it: Super admin, Admin or Manager (`src/lib/role-labels.ts`, also used by the role pickers).
-`agreement:write` gates nothing yet, because the panel has no control that publishes or links an agreement, and `customer:write` gates nothing yet, because the panel cannot change a customer.
+`apiKey:create` and `apiKey:delete` (better-auth's statement, so `canInOrganization`) gate the create form and the Revoke button on the **API keys** page (`/api-keys`, Admin group, ADR 0064): a label-only create form, a one-time panel showing the new key with a Copy button (the value lives only in component state, never in the query cache), and a table of label, start and creation date, marking a key that `/api-key/update` disabled as **Disabled**; revoking asks for confirmation and deletes the key. Nothing in the engine checks a key yet (Story 4.2). `agreement:write` gates nothing yet, because the panel has no control that publishes or links an agreement, and `customer:write` gates nothing yet, because the panel cannot change a customer.
 
 Every engine read and write fails with one class, `ApiError` (`src/services/api/api-error.ts`),
 registered as TanStack Query's `defaultError`

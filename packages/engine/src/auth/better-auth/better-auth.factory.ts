@@ -128,6 +128,21 @@ function createStoreLookups(pool: Pool) {
 
       return (rows[0]?.userId as string | undefined) ?? null;
     },
+    // Never the hashed `key`: the revoke row names the key, it does not carry it.
+    async findApiKey(keyId: string) {
+      const { rows } = await pool.query(
+        'SELECT "name", "start", "referenceId" FROM "apikey" WHERE "id" = $1',
+        [keyId],
+      );
+
+      return rows[0]
+        ? {
+            name: rows[0].name as string | null,
+            start: rows[0].start as string | null,
+            referenceId: rows[0].referenceId as string,
+          }
+        : null;
+    },
     async deleteSessionsOf(userId: string) {
       await pool.query('DELETE FROM "session" WHERE "userId" = $1', [userId]);
     },
@@ -171,7 +186,7 @@ export async function createBetterAuth(
   accessAudit: AdminAccessAuditPort,
   inFlight: InFlightWork,
 ): Promise<BetterAuthInstance> {
-  const { betterAuth, api, plugins, access, organizationAccess } = await loadBetterAuth();
+  const { betterAuth, api, plugins, access, organizationAccess, apiKey } = await loadBetterAuth();
   const store = createStoreLookups(pool);
 
   const baseURL = configService.getOrThrow<string>('BETTER_AUTH_URL');
@@ -371,6 +386,7 @@ export async function createBetterAuth(
           readSession: () => readSession(ctx.headers),
           findSessionUserId: (token) => store.findSessionUserId(token),
           findPlatformRole: (userId) => store.findPlatformRole(userId),
+          findApiKey: (keyId) => store.findApiKey(keyId),
         });
       }),
       after: api.createAuthMiddleware(async (ctx) => {
@@ -483,6 +499,24 @@ export async function createBetterAuth(
           },
         },
       }),
+      apiKey.apiKey([
+        {
+          configId: 'organization',
+          // Owned by the organisation, not a user: the plugin then checks the caller's member role
+          // against `apiKey:*` (held by admins only) on create, list, update and delete.
+          references: 'organization',
+          // Echoes the `osk_live_…` scheme of the original specification, so a leaked key is recognisable.
+          defaultPrefix: 'osk_',
+          // The default limit (10 requests a day) would throttle consumer traffic once routes verify keys.
+          rateLimit: { enabled: false },
+          // A key must never become an operator session on `/v1/admin/*` or `/v1/auth/*`.
+          enableSessionForAPIKeys: false,
+          // Matches the admin panel's 64-character label limit; the plugin's default of 32 would refuse 33-64.
+          maximumNameLength: 64,
+          // Keys have no expiry (ADR 0064), so a client must not be able to set one.
+          keyExpiration: { disableCustomExpiresTime: true },
+        },
+      ]),
       plugins.admin({
         ac: platformAc,
         roles: {
