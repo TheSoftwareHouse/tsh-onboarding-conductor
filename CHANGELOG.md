@@ -118,6 +118,8 @@ One product version covers the whole monorepo. Every pull request adds its line 
   `currentVersion`, `versionCount`, `usedByCount`, `lastPublishedAt`; filters `search` and `type`) instead of
   every published version. Read versions from `GET /v1/admin/agreements/:key/versions`, which answers
   `404 AGREEMENT_FAMILY_NOT_FOUND` for a key nobody has published; the `key` filter is gone.
+- Contributor tooling — The shared Claude Code settings enable the `tsh-product-management` plugin.
+  The Husky pre-commit hook drops the two lines Husky 9 deprecates.
 - **Breaking:** Admin API — Publishing a workflow draft that declares an agreement `key` with no
   published version now answers `409 AGREEMENT_NOT_PUBLISHED` with the `key` and stores nothing;
   publish the agreement, then send the same request again. Do not retry it automatically. The admin panel's toast names the key, and the engine logs
