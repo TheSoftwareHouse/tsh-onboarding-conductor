@@ -593,6 +593,7 @@ const STARTER_CONFIGS: Partial<Record<StepTypeName, StepConfig>> = {
     request: { method: HTTP_REQUEST_METHOD.post, url: 'https://example.internal/' },
   },
   [STEP_TYPE.notify]: { connector: { id: 'sendgrid_email' }, recipientField: 'email' },
+  [STEP_TYPE.sendCustomerData]: { connector: { fieldMapping: { value: 'changeMe' } } },
   [STEP_TYPE.connectorCall]: {
     connectors: [
       { name: 'call', id: 'http_request', type: CUSTOM_CONNECTOR_TYPE, order: 1, fieldMapping: {} },

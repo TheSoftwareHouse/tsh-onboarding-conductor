@@ -12,6 +12,7 @@ import type {
   WorkflowTransitionStatus,
 } from '@tsh/ddl-schema';
 import type { ConnectorExecutionContext } from '../../connectors/ports/connector-adapter.port';
+import type { CustomerDataDelivery } from '../../connectors/ports/customer-data-delivery';
 import type {
   ConnectorAdapterSummary,
   ConnectorExecutionPort,
@@ -519,6 +520,7 @@ export class Workflow {
     const connectorContext = { ...onboardingContext, ...connectorData };
     const nextContext = { ...onboardingContext, ...acceptedData };
     let rejectionReason: WorkflowEvaluationRejectionReason | undefined;
+    let customerDataDeliveries: readonly CustomerDataDelivery[] = [];
 
     if (this.connectorExecutionPort) {
       const outcome = continuation
@@ -535,10 +537,11 @@ export class Workflow {
           });
 
       if (outcome.isInvalid()) {
-        return WorkflowEvaluationResult.terminalInvalid('UNKNOWN_STATE', {
-          appliedStep: currentStep.name,
-          nextState: terminalInvalidState,
-        });
+        return WorkflowEvaluationResult.terminalInvalid(
+          'UNKNOWN_STATE',
+          { appliedStep: currentStep.name, nextState: terminalInvalidState },
+          outcome.customerDataDeliveries,
+        );
       }
 
       if (outcome.isInvalidData()) {
@@ -549,11 +552,14 @@ export class Workflow {
           );
         }
 
-        return WorkflowEvaluationResult.terminalInvalid('UNKNOWN_STATE', {
-          appliedStep: currentStep.name,
-          nextState: terminalInvalidState,
-        });
+        return WorkflowEvaluationResult.terminalInvalid(
+          'UNKNOWN_STATE',
+          { appliedStep: currentStep.name, nextState: terminalInvalidState },
+          outcome.customerDataDeliveries,
+        );
       }
+
+      customerDataDeliveries = outcome.customerDataDeliveries ?? [];
 
       if (outcome.isRejected()) {
         resolvedTrigger = 'rejected';
@@ -594,6 +600,7 @@ export class Workflow {
       terminalInvalidState,
       'terminal',
       transitionContext,
+      customerDataDeliveries,
     );
   }
 
@@ -607,6 +614,7 @@ export class Workflow {
     terminalInvalidState?: WorkflowNextState,
     invalidKind: 'terminal' | 'manual' = 'terminal',
     transitionContext?: Readonly<Record<string, unknown>>,
+    customerDataDeliveries: readonly CustomerDataDelivery[] = [],
   ): WorkflowEvaluationResult {
     const transition = currentStep.resolveTransition(
       trigger,
@@ -621,20 +629,22 @@ export class Workflow {
         });
       }
 
-      return WorkflowEvaluationResult.terminalInvalid('UNKNOWN_STATE', {
-        appliedStep: currentStep.name,
-        nextState: terminalInvalidState as WorkflowNextState,
-      });
+      return WorkflowEvaluationResult.terminalInvalid(
+        'UNKNOWN_STATE',
+        { appliedStep: currentStep.name, nextState: terminalInvalidState as WorkflowNextState },
+        customerDataDeliveries,
+      );
     }
 
     const targetName = transition.target ?? null;
 
     const target = targetName === null ? currentStep : this.stepsByName[targetName];
     if (!target) {
-      return WorkflowEvaluationResult.terminalInvalid('UNKNOWN_STATE', {
-        appliedStep: currentStep.name,
-        nextState: terminalInvalidState as WorkflowNextState,
-      });
+      return WorkflowEvaluationResult.terminalInvalid(
+        'UNKNOWN_STATE',
+        { appliedStep: currentStep.name, nextState: terminalInvalidState as WorkflowNextState },
+        customerDataDeliveries,
+      );
     }
 
     const terminal = target.isTerminal;
@@ -661,10 +671,17 @@ export class Workflow {
         nextState,
         resolvedRejectionReason ?? 'CONNECTOR_REJECTED',
         transition,
+        customerDataDeliveries,
       );
     }
 
-    return WorkflowEvaluationResult.accepted(acceptedData, currentStep.name, nextState, transition);
+    return WorkflowEvaluationResult.accepted(
+      acceptedData,
+      currentStep.name,
+      nextState,
+      transition,
+      customerDataDeliveries,
+    );
   }
 
   private buildTerminalInvalidState(

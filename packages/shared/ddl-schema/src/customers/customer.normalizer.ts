@@ -1,11 +1,60 @@
 import { isPlainObject } from '../value-guards';
 import {
+  CUSTOMER_DATA_DELIVERY_CONNECTOR_TYPE,
   CUSTOMER_MODE,
   type CompiledWorkflowDefinition,
   type NormalizedWorkflowStep,
   type WorkflowCustomerDeclaration,
 } from '../workflow-contract';
+import { buildGuaranteedPredecessorsByStepName } from '../transitions/step-graph';
 import { failWorkflow } from '../workflow-invalid.error';
+
+const carriesCustomerDataDelivery = (step: NormalizedWorkflowStep): boolean =>
+  step.connectors.some(
+    (connector) =>
+      connector.type === CUSTOMER_DATA_DELIVERY_CONNECTOR_TYPE ||
+      connector.fallbacks.some(
+        (fallback) => fallback.type === CUSTOMER_DATA_DELIVERY_CONNECTOR_TYPE,
+      ),
+  );
+
+/**
+ * A step carrying a `customer_data_delivery` connector, primary or fallback, sends a customer's
+ * data, so a customer must exist when it runs: either the workflow requires an existing one, or the
+ * declared customer step strictly dominates the sending step. Keyed on the connector type, never on
+ * the step type, so any step type that binds such a connector is held to it.
+ */
+const assertCustomerExistsBeforeDelivery = (
+  definition: CompiledWorkflowDefinition,
+  stepsByName: Readonly<Record<string, NormalizedWorkflowStep>>,
+  initial: string,
+  customer: WorkflowCustomerDeclaration | undefined,
+): void => {
+  if (customer?.mode === CUSTOMER_MODE.requiresExisting) {
+    return;
+  }
+
+  let guaranteedPredecessorsByStepName: Record<string, ReadonlySet<string>> | undefined;
+
+  for (const [index, rawStep] of definition.steps.entries()) {
+    const step = stepsByName[rawStep.name];
+    if (step === undefined || !carriesCustomerDataDelivery(step)) {
+      continue;
+    }
+
+    guaranteedPredecessorsByStepName ??= buildGuaranteedPredecessorsByStepName(
+      definition.steps,
+      initial,
+    );
+
+    if (
+      customer?.step === undefined ||
+      !guaranteedPredecessorsByStepName[step.name]?.has(customer.step)
+    ) {
+      failWorkflow('INVALID_VALUE', `steps[${index}]`);
+    }
+  }
+};
 
 /**
  * Normalizes a workflow's root `customer`: how it obtains the customer an onboarding belongs to.
@@ -15,18 +64,30 @@ import { failWorkflow } from '../workflow-invalid.error';
 export const normalizeWorkflowCustomer = (
   definition: CompiledWorkflowDefinition,
   stepsByName: Readonly<Record<string, NormalizedWorkflowStep>>,
+  initial: string,
+): WorkflowCustomerDeclaration | undefined => {
+  const customer = normalizeCustomerDeclaration(definition, stepsByName);
+
+  assertCustomerExistsBeforeDelivery(definition, stepsByName, initial, customer);
+
+  return customer;
+};
+
+const normalizeCustomerDeclaration = (
+  definition: CompiledWorkflowDefinition,
+  stepsByName: Readonly<Record<string, NormalizedWorkflowStep>>,
 ): WorkflowCustomerDeclaration | undefined => {
   if (definition.customer === undefined) {
     return undefined;
   }
 
-  const customer: unknown = definition.customer;
+  const declaration: unknown = definition.customer;
 
-  if (!isPlainObject(customer)) {
+  if (!isPlainObject(declaration)) {
     failWorkflow('INVALID_SHAPE', 'customer');
   }
 
-  const { mode, step } = customer as Record<string, unknown>;
+  const { mode, step } = declaration as Record<string, unknown>;
 
   if (mode === CUSTOMER_MODE.requiresExisting) {
     if (step !== undefined) {

@@ -2,6 +2,7 @@
 // schema has to know them, and there must be exactly one declaration of the set.
 export { CONNECTOR_REJECTION_REASONS, type ConnectorRejectionReason } from '@tsh/ddl-schema';
 import type { ConnectorRejectionReason } from '@tsh/ddl-schema';
+import type { CustomerDataDelivery } from './customer-data-delivery';
 
 export const ConnectorExecutionMetadataFlag = {
   RETRYABLE_INVALID_DATA: 'retryableInvalidData',
@@ -49,10 +50,21 @@ export class ConnectorExecutionResult {
     public readonly reason?: ConnectorRejectionReason,
     public readonly metadata?: Readonly<Record<string, unknown>>,
     public readonly pending?: ConnectorPendingExecution,
+    public readonly customerDataDeliveries?: readonly CustomerDataDelivery[],
   ) {}
 
-  static accepted(metadata?: Readonly<Record<string, unknown>>): ConnectorExecutionResult {
-    return new ConnectorExecutionResult('accepted', undefined, undefined, metadata);
+  static accepted(
+    metadata?: Readonly<Record<string, unknown>>,
+    customerDataDeliveries?: readonly CustomerDataDelivery[],
+  ): ConnectorExecutionResult {
+    return new ConnectorExecutionResult(
+      'accepted',
+      undefined,
+      undefined,
+      metadata,
+      undefined,
+      customerDataDeliveries,
+    );
   }
 
   static invalid(metadata?: Readonly<Record<string, unknown>>): ConnectorExecutionResult {
@@ -73,8 +85,30 @@ export class ConnectorExecutionResult {
   static rejected(
     reason: ConnectorRejectionReason,
     metadata?: Readonly<Record<string, unknown>>,
+    customerDataDeliveries?: readonly CustomerDataDelivery[],
   ): ConnectorExecutionResult {
-    return new ConnectorExecutionResult('rejected', undefined, reason, metadata);
+    return new ConnectorExecutionResult(
+      'rejected',
+      undefined,
+      reason,
+      metadata,
+      undefined,
+      customerDataDeliveries,
+    );
+  }
+
+  /** The same outcome, also reporting deliveries that earlier slots of the step made. */
+  withCustomerDataDeliveries(
+    customerDataDeliveries: readonly CustomerDataDelivery[],
+  ): ConnectorExecutionResult {
+    return new ConnectorExecutionResult(
+      this.status,
+      this.errors,
+      this.reason,
+      this.metadata,
+      this.pending,
+      [...customerDataDeliveries, ...(this.customerDataDeliveries ?? [])],
+    );
   }
 
   isAccepted(): boolean {

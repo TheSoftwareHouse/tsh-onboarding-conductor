@@ -1,0 +1,104 @@
+import {
+  CUSTOMER_DATA_DELIVERY_CONNECTOR_TYPE,
+  type CompiledWorkflowStep,
+} from '../../workflow-contract';
+import {
+  asConfigObject,
+  buildFailurePolicy,
+  connectorBindingSchema,
+  readConnectorBinding,
+  type StepConnectorBinding,
+  type StepConnectorSlot,
+} from '../step-config.utils';
+import {
+  compileSingleOutcomeStep,
+  SINGLE_OUTCOME_PORTS,
+  SINGLE_STEP_KEYS,
+} from '../step-compile.utils';
+import type {
+  JsonSchemaFragment,
+  StepFieldMap,
+  WorkflowStepCompilationContext,
+  WorkflowStepPort,
+  WorkflowStepTypeDefinition,
+} from '../step-type.port';
+
+/**
+ * The slot: any `customer_data_delivery` adapter takes the same mapped payload, so the author only
+ * adds the mapping, which is this step's whole meaning, and `http_customer_data` fills it unless
+ * another is named. The adapter's own settings live in the connector settings, not in the step.
+ */
+const CUSTOMER_DATA_DELIVERY_SLOT: StepConnectorSlot = {
+  types: [CUSTOMER_DATA_DELIVERY_CONNECTOR_TYPE],
+  defaultId: 'http_customer_data',
+  extras: 'fieldMapping',
+};
+
+export type SendCustomerDataStepConfig = {
+  readonly connector: StepConnectorBinding;
+};
+
+/**
+ * Sending the customer's collected data to the client's own system. Collects nothing: the client
+ * submits it with `{}`, and what is sent is exactly the explicit `fieldMapping`, a payload key to a
+ * persisted field of a dominating predecessor.
+ */
+export const sendCustomerDataStepTypeDefinition = {
+  type: 'send-customer-data',
+  category: 'integrate',
+  connectorSlot: CUSTOMER_DATA_DELIVERY_SLOT,
+  buildConfigSchema(): JsonSchemaFragment {
+    return {
+      type: 'object',
+      additionalProperties: false,
+      required: ['connector'],
+      properties: {
+        connector: connectorBindingSchema(CUSTOMER_DATA_DELIVERY_SLOT),
+      },
+    };
+  },
+  parseConfig(config, fail): SendCustomerDataStepConfig {
+    const source = asConfigObject(config, fail);
+    const connector = readConnectorBinding(source.connector, CUSTOMER_DATA_DELIVERY_SLOT, fail);
+
+    if (Object.keys(connector.fieldMapping).length === 0) {
+      fail('INVALID_VALUE');
+    }
+
+    return { connector };
+  },
+  listPorts(): readonly WorkflowStepPort[] {
+    return SINGLE_OUTCOME_PORTS;
+  },
+  listSubStepKeys(): readonly (string | null)[] {
+    return SINGLE_STEP_KEYS;
+  },
+  buildFields(): StepFieldMap {
+    return {};
+  },
+  compile(
+    context: WorkflowStepCompilationContext<SendCustomerDataStepConfig>,
+  ): CompiledWorkflowStep[] {
+    const { connector } = context.config;
+    const [step] = compileSingleOutcomeStep(context);
+
+    return [
+      {
+        ...step,
+        connectors: [
+          {
+            name: connector.name,
+            id: connector.id,
+            type: connector.type,
+            order: 1,
+            fieldMapping: { ...connector.fieldMapping },
+            ...buildFailurePolicy(connector, (entry) => ({
+              fieldMapping: { ...(entry.fieldMapping ?? connector.fieldMapping) },
+              config: entry.config,
+            })),
+          },
+        ],
+      },
+    ];
+  },
+} as const satisfies WorkflowStepTypeDefinition<SendCustomerDataStepConfig>;

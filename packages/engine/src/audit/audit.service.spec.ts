@@ -2291,6 +2291,119 @@ describe('AuditService', () => {
     });
   });
 
+  describe('customer data deliveries', () => {
+    const ONBOARDING_ID = '01912345-6789-7abc-8def-0123456789aa';
+
+    function createSut() {
+      const repository = {
+        insert: jest.fn(),
+        findByFilters: jest.fn(),
+      } as unknown as jest.Mocked<Pick<AuditRepository, 'insert' | 'findByFilters'>>;
+      const manager = createManager();
+      const dataSource = {
+        transaction: jest.fn(async (callback: (tx: EntityManager) => unknown) => callback(manager)),
+      } as unknown as DataSource;
+
+      return {
+        repository,
+        manager,
+        dataSource,
+        sut: new AuditService(repository as unknown as AuditRepository),
+      };
+    }
+
+    it('files a delivered row as a success on the caller manager, keeping only identifiers', async () => {
+      const { sut, repository, manager } = createSut();
+
+      await sut.logCustomerDataDelivered(manager, {
+        resourceId: ONBOARDING_ID,
+        metadata: {
+          stepName: 'send',
+          connectorId: 'http_customer_data',
+          connectorName: 'crm',
+          url: 'https://secret.example',
+        } as never,
+      });
+
+      expect(repository.insert).toHaveBeenCalledWith(manager, {
+        actorType: 'system',
+        actorId: 'engine',
+        action: 'customer_data.delivered',
+        entryType: 'success',
+        resourceType: 'onboarding',
+        resourceId: ONBOARDING_ID,
+        metadata: { stepName: 'send', connectorId: 'http_customer_data', connectorName: 'crm' },
+        before: null,
+        after: null,
+        hashPrev: null,
+        hashSelf: null,
+      });
+    });
+
+    it('files a failed row as failed in its own transaction, with the stamp and ordered keys', async () => {
+      const { sut, repository, manager, dataSource } = createSut();
+      const stamp: AuditEventStamp = {
+        id: '01912345-6789-7abc-8def-0123456789ab',
+        occurredAt: new Date('2026-01-01T00:00:00.000Z'),
+      };
+
+      await sut.logCustomerDataDeliveryFailed(dataSource, {
+        resourceId: ONBOARDING_ID,
+        metadata: {
+          stepName: 'send',
+          connectorId: 'http_customer_data',
+          reason: 'status',
+          status: 503,
+        },
+        stamp,
+      });
+
+      expect(dataSource.transaction).toHaveBeenCalledTimes(1);
+      expect(repository.insert).toHaveBeenCalledWith(manager, {
+        actorType: 'system',
+        actorId: 'engine',
+        action: 'customer_data.delivery_failed',
+        entryType: 'failed',
+        resourceType: 'onboarding',
+        resourceId: ONBOARDING_ID,
+        metadata: {
+          stepName: 'send',
+          connectorId: 'http_customer_data',
+          reason: 'status',
+          status: 503,
+        },
+        before: null,
+        after: null,
+        hashPrev: null,
+        hashSelf: null,
+        stamp,
+      });
+      // Reason and status first: the panel's activity log shows only the first three pairs.
+      expect(Object.keys(repository.insert.mock.calls[0][1].metadata)).toEqual([
+        'reason',
+        'status',
+        'stepName',
+        'connectorId',
+      ]);
+    });
+
+    it('drops the status when the failure carried none', async () => {
+      const { sut, repository, dataSource } = createSut();
+
+      await sut.logCustomerDataDeliveryFailed(dataSource, {
+        resourceId: ONBOARDING_ID,
+        metadata: { stepName: 'send', connectorId: 'http_customer_data', reason: 'timeout' },
+        stamp: { id: '01912345-6789-7abc-8def-0123456789ab', occurredAt: new Date() },
+      });
+
+      expect(repository.insert.mock.calls[0][1].metadata).toEqual({
+        stepName: 'send',
+        connectorId: 'http_customer_data',
+        reason: 'timeout',
+      });
+    });
+  });
+
   describe('agreement facts', () => {
     const AGREEMENT_ID = '01912345-6789-7abc-8def-0123456789b1';
     const ONBOARDING_ID = '01912345-6789-7abc-8def-0123456789b2';

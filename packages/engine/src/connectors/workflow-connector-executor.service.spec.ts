@@ -40,6 +40,7 @@ import {
   type ConnectorFailure,
 } from './ports/connector-error-handler.port';
 import { ConnectorExecutionResult } from './ports/connector-execution-result';
+import { CustomerDataDeliveryFailedException } from './errors/customer-data-delivery-failed.exception';
 import {
   MAX_PENDING_CONNECTOR_FAILURE_AUDITS,
   WorkflowConnectorExecutorService,
@@ -112,13 +113,16 @@ const createHandler = (
 const createAuditServiceMock = (): AuditService & {
   logConnectorFailure: jest.Mock;
   logConnectorOutcome: jest.Mock;
+  logCustomerDataDeliveryFailed: jest.Mock;
 } =>
   ({
     logConnectorFailure: jest.fn().mockResolvedValue(undefined),
     logConnectorOutcome: jest.fn().mockResolvedValue(undefined),
+    logCustomerDataDeliveryFailed: jest.fn().mockResolvedValue(undefined),
   }) as unknown as AuditService & {
     logConnectorFailure: jest.Mock;
     logConnectorOutcome: jest.Mock;
+    logCustomerDataDeliveryFailed: jest.Mock;
   };
 
 const createService = (
@@ -1112,6 +1116,240 @@ describe('WorkflowConnectorExecutorService', () => {
     expect(connector.execute).toHaveBeenLastCalledWith(
       expect.objectContaining({ declaration: expect.objectContaining({ async: true }) }),
     );
+  });
+
+  describe('customer data deliveries', () => {
+    const execution = {
+      onboardingId: 'onboarding-123',
+      stepName: 'send',
+      customerId: null,
+      customerExternalId: null,
+    };
+    const createDeliveryConnector = (id: string) => ({
+      ...createConnector(id, id),
+      type: 'customer_data_delivery' as const,
+    });
+    const deliveryDeclaration = (
+      id: string,
+      overrides: Partial<NormalizedWorkflowConnectorDeclaration> = {},
+    ) =>
+      declaration({
+        name: `declared_${id}`,
+        id,
+        order: 1,
+        type: 'customer_data_delivery',
+        fieldMapping: {},
+        ...overrides,
+      });
+
+    it('reports one delivery for an accepted delivery adapter', async () => {
+      const connector = createDeliveryConnector('http_customer_data');
+      const service = createService([connector] as ConnectorAdapterCollection);
+
+      const result = await service.execute(
+        [deliveryDeclaration('http_customer_data')],
+        {},
+        execution,
+      );
+
+      expect(result.isAccepted()).toBe(true);
+      expect(result.customerDataDeliveries).toEqual([
+        {
+          connectorName: 'declared_http_customer_data',
+          connectorId: 'http_customer_data',
+          deliveredAt: expect.any(Date),
+        },
+      ]);
+    });
+
+    it('reports no delivery for an accepted adapter of another type', async () => {
+      const service = createService([
+        createConnector('other', 'other'),
+      ] as ConnectorAdapterCollection);
+
+      const result = await service.execute(
+        [declaration({ name: 'other', id: 'other', order: 1, fieldMapping: {} })],
+        {},
+        execution,
+      );
+
+      expect(result.customerDataDeliveries).toBeUndefined();
+    });
+
+    it('names the fallback adapter that delivered after the primary failed, with no failed row', async () => {
+      const primary = createDeliveryConnector('primary_delivery');
+      const fallback = createDeliveryConnector('fallback_delivery');
+      const auditService = createAuditServiceMock();
+      const service = createService([primary, fallback] as ConnectorAdapterCollection, {
+        auditService,
+      });
+
+      primary.execute.mockRejectedValue(new CustomerDataDeliveryFailedException('status', 503));
+
+      const result = await service.execute(
+        [
+          deliveryDeclaration('primary_delivery', {
+            fallbacks: [deliveryDeclaration('fallback_delivery')],
+          }),
+        ],
+        {},
+        execution,
+      );
+      await service.flushConnectorFailureAudits();
+
+      expect(result.customerDataDeliveries).toEqual([
+        {
+          connectorName: 'declared_fallback_delivery',
+          connectorId: 'fallback_delivery',
+          deliveredAt: expect.any(Date),
+        },
+      ]);
+      expect(auditService.logCustomerDataDeliveryFailed).not.toHaveBeenCalled();
+    });
+
+    it('carries deliveries of every slot, and keeps them through resume', async () => {
+      const first = createDeliveryConnector('first_delivery');
+      const second = createDeliveryConnector('second_delivery');
+      const service = createService([first, second] as ConnectorAdapterCollection);
+
+      const result = await service.resume(
+        [
+          deliveryDeclaration('first_delivery', { order: 1 }),
+          deliveryDeclaration('second_delivery', { order: 2 }),
+        ],
+        {},
+        execution,
+        0,
+        ConnectorExecutionResult.accepted(),
+      );
+
+      expect(result.customerDataDeliveries?.map(({ connectorId }) => connectorId)).toEqual([
+        'first_delivery',
+        'second_delivery',
+      ]);
+    });
+
+    it('carries earlier deliveries onto a later slot that rejects', async () => {
+      const delivery = createDeliveryConnector('first_delivery');
+      const rejecting = createConnector('rejecting', 'rejecting');
+      rejecting.execute.mockResolvedValue(ConnectorExecutionResult.rejected('CONNECTOR_REJECTED'));
+      const service = createService([delivery, rejecting] as ConnectorAdapterCollection);
+
+      const result = await service.execute(
+        [
+          deliveryDeclaration('first_delivery', { order: 1 }),
+          declaration({ name: 'rejecting', id: 'rejecting', order: 2, fieldMapping: {} }),
+        ],
+        {},
+        execution,
+      );
+
+      expect(result.isRejected()).toBe(true);
+      expect(result.reason).toBe('CONNECTOR_REJECTED');
+      expect(result.customerDataDeliveries?.map(({ connectorId }) => connectorId)).toEqual([
+        'first_delivery',
+      ]);
+    });
+
+    it.each([
+      ['invalid', () => ConnectorExecutionResult.invalid()],
+      ['invalid-data', () => ConnectorExecutionResult.invalidData({ recipient: ['REQUIRED'] })],
+    ])('carries earlier deliveries onto a later slot that returns %s', async (status, outcome) => {
+      const delivery = createDeliveryConnector('first_delivery');
+      const invalid = createConnector('invalid', 'invalid');
+      invalid.execute.mockResolvedValue(outcome());
+      const service = createService([delivery, invalid] as ConnectorAdapterCollection);
+
+      const result = await service.execute(
+        [
+          deliveryDeclaration('first_delivery', { order: 1 }),
+          declaration({ name: 'invalid', id: 'invalid', order: 2, fieldMapping: {} }),
+        ],
+        {},
+        execution,
+      );
+
+      expect(result.status).toBe(status);
+      expect(result.customerDataDeliveries?.map(({ connectorId }) => connectorId)).toEqual([
+        'first_delivery',
+      ]);
+    });
+
+    it('carries no deliveries onto a later slot that parks', async () => {
+      const delivery = createDeliveryConnector('first_delivery');
+      const parking = createConnector('parking', 'parking');
+      parking.execute.mockResolvedValue(
+        ConnectorExecutionResult.pending({
+          connectorName: 'parking',
+          connectorId: 'parking',
+          connectorOrder: 2,
+        }),
+      );
+      const service = createService([delivery, parking] as ConnectorAdapterCollection);
+
+      const result = await service.execute(
+        [
+          deliveryDeclaration('first_delivery', { order: 1 }),
+          declaration({ name: 'parking', id: 'parking', order: 2, fieldMapping: {} }),
+        ],
+        {},
+        execution,
+      );
+
+      expect(result.isPending()).toBe(true);
+      expect(result.customerDataDeliveries).toBeUndefined();
+    });
+
+    it('audits a propagated delivery failure and rethrows the same exception', async () => {
+      const connector = createDeliveryConnector('http_customer_data');
+      const auditService = createAuditServiceMock();
+      const service = createService([connector] as ConnectorAdapterCollection, { auditService });
+      const failure = new CustomerDataDeliveryFailedException('status', 503);
+
+      connector.execute.mockRejectedValue(failure);
+
+      await expect(
+        service.execute([deliveryDeclaration('http_customer_data')], {}, execution),
+      ).rejects.toBe(failure);
+      await service.flushConnectorFailureAudits();
+
+      expect(auditService.logCustomerDataDeliveryFailed).toHaveBeenCalledTimes(1);
+      expect(auditService.logCustomerDataDeliveryFailed.mock.calls[0][1]).toMatchObject({
+        resourceId: 'onboarding-123',
+        metadata: {
+          stepName: 'send',
+          connectorId: 'http_customer_data',
+          reason: 'status',
+          status: 503,
+        },
+      });
+      expect(
+        (
+          auditService.logConnectorFailure.mock.calls as [DataSource, ConnectorFailureAuditInput][]
+        ).map(([, input]) => input.action),
+      ).toContain('connector.failure_propagated');
+    });
+
+    it('omits the status when the failure carries none', async () => {
+      const connector = createDeliveryConnector('http_customer_data');
+      const auditService = createAuditServiceMock();
+      const service = createService([connector] as ConnectorAdapterCollection, { auditService });
+
+      connector.execute.mockRejectedValue(new CustomerDataDeliveryFailedException('timeout'));
+
+      await expect(
+        service.execute([deliveryDeclaration('http_customer_data')], {}, execution),
+      ).rejects.toBeInstanceOf(CustomerDataDeliveryFailedException);
+      await service.flushConnectorFailureAudits();
+
+      const { metadata } = auditService.logCustomerDataDeliveryFailed.mock.calls[0][1];
+
+      expect(metadata).toEqual({
+        stepName: 'send',
+        connectorId: 'http_customer_data',
+        reason: 'timeout',
+      });
+    });
   });
 
   describe('fallback chains and retry policy', () => {

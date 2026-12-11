@@ -131,7 +131,11 @@ describe('validateAndNormalizeWorkflow, given a document written as untyped step
   });
 
   it.each([...CONNECTOR_TYPES])('carries the declared %s connector type through', (type) => {
-    const normalized = validateAndNormalizeUntypedSteps(workflowWithConnector({ type }));
+    const input = workflowWithConnector({ type });
+    // A customer_data_delivery connector needs a customer, so the workflow requires an existing one.
+    input.customer = { mode: 'requires-existing' };
+
+    const normalized = validateAndNormalizeUntypedSteps(input);
 
     expect(normalized.stepsByName.collect_email.connectors[0].type).toBe(type);
   });

@@ -56,6 +56,9 @@ export const UNSAFE_NAMES: readonly string[] = Object.getOwnPropertyNames(Object
  */
 export const CUSTOM_CONNECTOR_TYPE = 'custom';
 
+/** The connector type a step carries to send a customer's data to the consumer's endpoint. */
+export const CUSTOMER_DATA_DELIVERY_CONNECTOR_TYPE = 'customer_data_delivery';
+
 export const CONNECTOR_TYPES = [
   // Identity and compliance.
   'kyc',
@@ -71,6 +74,8 @@ export const CONNECTOR_TYPES = [
   'payment',
   'e_signature',
   'document_storage',
+  // Handing a customer's collected data to the client's own system.
+  CUSTOMER_DATA_DELIVERY_CONNECTOR_TYPE,
   // No capability of its own.
   CUSTOM_CONNECTOR_TYPE,
 ] as const;

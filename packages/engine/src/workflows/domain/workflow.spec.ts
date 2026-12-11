@@ -2009,6 +2009,92 @@ describe('Workflow', () => {
     });
   });
 
+  it("carries the connector outcome's customer data deliveries onto an accepted evaluation", async () => {
+    const deliveries = [
+      {
+        connectorName: 'crm',
+        connectorId: 'http_customer_data',
+        deliveredAt: new Date('2026-07-20T10:00:00.000Z'),
+      },
+    ];
+    (connectorExecutionPort.execute as jest.Mock).mockResolvedValueOnce(
+      ConnectorExecutionResult.accepted(undefined, deliveries),
+    );
+
+    const result = await workflow.evaluate({
+      currentStep: 'collect_email',
+      submittedData: { email: 'person@example.com' },
+      onboardingContext: {},
+      onboardingId: 'onboarding-123',
+      onboardingScores: {},
+      customerId: null,
+      customerExternalId: null,
+    });
+
+    expect(result.isAccepted()).toBe(true);
+    expect(result.getCustomerDataDeliveries()).toEqual(deliveries);
+  });
+
+  it.each([
+    ['an invalid', ConnectorExecutionResult.invalid],
+    [
+      'a non-retryable invalid-data',
+      (metadata?: Readonly<Record<string, unknown>>) =>
+        ConnectorExecutionResult.invalidData({ email: ['INVALID'] }, metadata),
+    ],
+  ])(
+    "carries the connector outcome's customer data deliveries onto the terminal invalid state of %s outcome",
+    async (_label, createOutcome) => {
+      const deliveries = [
+        {
+          connectorName: 'crm',
+          connectorId: 'http_customer_data',
+          deliveredAt: new Date('2026-07-20T10:00:00.000Z'),
+        },
+      ];
+      (connectorExecutionPort.execute as jest.Mock).mockResolvedValueOnce(
+        createOutcome().withCustomerDataDeliveries(deliveries),
+      );
+
+      const result = await workflow.evaluate({
+        currentStep: 'collect_email',
+        submittedData: { email: 'person@example.com' },
+        onboardingContext: {},
+        onboardingId: 'onboarding-123',
+        onboardingScores: {},
+        customerId: null,
+        customerExternalId: null,
+      });
+
+      expect(result.isTerminalInvalid()).toBe(true);
+      expect(result.getCustomerDataDeliveries()).toEqual(deliveries);
+    },
+  );
+
+  it('carries no customer data deliveries onto a parked evaluation', async () => {
+    (connectorExecutionPort.execute as jest.Mock).mockResolvedValueOnce(
+      ConnectorExecutionResult.pending({
+        connectorName: 'mock_async_callback',
+        connectorId: 'mock_async_callback',
+        connectorOrder: 1,
+        providerReference: 'session-1',
+      }),
+    );
+
+    const result = await workflow.evaluate({
+      currentStep: 'collect_email',
+      submittedData: { email: 'person@example.com' },
+      onboardingContext: {},
+      onboardingId: 'onboarding-123',
+      onboardingScores: {},
+      customerId: null,
+      customerExternalId: null,
+    });
+
+    expect(result.isParkedAsyncCallback()).toBe(true);
+    expect(result.getCustomerDataDeliveries()).toEqual([]);
+  });
+
   it('returns a parked async-callback evaluation when connector execution yields pending', async () => {
     (connectorExecutionPort.execute as jest.Mock).mockResolvedValueOnce(
       ConnectorExecutionResult.pending({
