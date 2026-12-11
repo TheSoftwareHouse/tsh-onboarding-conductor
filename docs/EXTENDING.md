@@ -322,15 +322,24 @@ being wrong is a startup failure. Keys match `^[a-z0-9][a-z0-9-]*$` and each fam
 once; one step may collect several families.
 
 Starting an onboarding then writes a `pending` link per declared family at the family's latest
-version, and submitting the step with the field `true` records the acceptance. Forgetting step 1 is
+version, and submitting the step with the field `true` accepts that linked version. A version
+published between the start and the submit is not accepted: the onboarding then reads `outdated`,
+and a consent-only workflow catches the customer up. Forgetting step 1 is
 the common mistake: a declared family with nothing published fails every start on that workflow with
 `503 AGREEMENT_NOT_PUBLISHED`. Publishing a draft that declares a family with nothing published is refused
 with `409` and the same code and missing `key`, and the engine logs a warning at boot for each such key of a
 published workflow; publish the agreement, then the workflow.
 
-Publishing a later version links it as `pending` to every onboarding that accepted an older one and
-sends each an `onboarding.agreement_pending` webhook, so
-`GET /v1/onboardings?agreementStatus=outdated` is the list of who owes the new one. Working
+Publishing a later version touches no onboarding: it creates no link and sends no webhook
+([0064](decisions/0064-agreement-publish-triggers-nothing.md)). To see which versions a customer
+accepted, read `GET /v1/admin/customers/:id/agreements`. Do not drive re-consent from
+`GET /v1/onboardings?agreementStatus=outdated`: the status is per onboarding, and an acceptance in a
+new onboarding leaves the old one `outdated`, so that list never empties. To ask a customer again,
+start a consent-only workflow for them: a
+`"customer": { "mode": "requires-existing" }` root and one step bound to the family (the docs guide
+`collecting-new-consents` has the document). There is no route that links or accepts a version
+outside a workflow step.
+Pass `expectedVersion` on the publish to fail with `409 AGREEMENT_VERSION_MISMATCH` instead of cutting a version you did not expect. Working
 examples: `base-terms` on `accept_terms` in [`workflows/fixtures/base.workflow.json`](../workflows/fixtures/base.workflow.json),
 and `eu-b2c-terms` plus `eu-b2c-privacy-notice` on `collect_contact` in
 [`eu-b2c-individual-kyc-eea`](../workflows/built-in/). The root is the only place the array is
@@ -710,9 +719,23 @@ outcome mapping. The engine-level port stays flat and keyed by `id`; the sharing
      questionnaire arrive built. Throw `KycDocumentUnsupportedError` before the first provider call
      for a document the provider cannot take — `veriff_kyc` does for anything but an image, since
      Veriff accepts PDFs only per account — and the kernel answers it as a retryable
-     `UNSUPPORTED_CONTENT_TYPE` error on that field, so the applicant uploads again;
-   - `parseCallback(input, settings)`, reducing the webhook to `{onboardingId, providerReference?,
-actionable, hint?}`; set `actionable: false` for a webhook that decides nothing;
+     `UNSUPPORTED_CONTENT_TYPE` error on that field, so the applicant uploads again.
+     `submission.customerId` is the onboarding's customer, or `null`: send it as the person's
+     identity at the provider when set, so one customer is one applicant there, and send what you
+     sent before when `null`. The kernel has already refused a submit while another onboarding of
+     the customer waits on the connector or is in a retry, so `submit` never sees two open
+     verifications of one customer. A provider that reuses an applicant may also throw, before any
+     upload, `KycApplicantLevelMismatchError(providerId, applicantLevel, levelName)` (the applicant
+     is on another level and the workflow did not ask to move it) or
+     `KycApplicantFinallyRejectedError(providerId)` (the provider rejected the person for good).
+     The kernel answers them as retryable `KYC_APPLICANT_LEVEL_MISMATCH` and
+     `KYC_APPLICANT_FINALLY_REJECTED` errors on the first document field and never retries or
+     falls back, as for `KycDocumentUnsupportedError`; `sumsub_kyc` is the example;
+   - `parseCallback(input, settings)`, reducing the webhook to `{onboardingId?, providerReference?,
+actionable, hint?}`; set `actionable: false` for a webhook that decides nothing. The kernel finds
+     the onboarding by `providerReference` (the park's) first, so return `onboardingId` only for what
+     the provider echoes and may be an onboarding id, and omit it when it echoes a customer id you
+     cannot rely on; it is the fallback, and a value that is not a UUID is acknowledged;
    - `fetchVerdict(settings, event, context) → KycVerdict`, which **reads the verdict back from the
      provider** rather than trusting the webhook body, and maps the provider's own states onto
      `pending`, `needs_review`, `approved`, `declined` or `resubmission`. A state you cannot map is

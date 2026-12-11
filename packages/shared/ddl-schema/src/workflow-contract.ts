@@ -280,7 +280,6 @@ export type RawWorkflowConnectorDeclaration = {
 
 export const WorkflowWebhookEventType = {
   ONBOARDING_STATE_CHANGED: 'onboarding.state_changed',
-  ONBOARDING_AGREEMENT_PENDING: 'onboarding.agreement_pending',
 } as const;
 
 export type WorkflowWebhookEventType =

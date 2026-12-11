@@ -28,12 +28,23 @@ export const SUMSUB_KYC_SETTINGS_SCHEMA: ConnectorSettingsSchema = {
 };
 
 /**
+ * What to do with an applicant that already exists on another level than the step's: `refuse`
+ * stops the submission, `move` calls Sumsub's `moveToLevel` first (ADR 0063 point 6).
+ */
+export const SUMSUB_EXISTING_APPLICANT_LEVELS = ['refuse', 'move'] as const;
+
+export type SumsubExistingApplicantLevel = (typeof SUMSUB_EXISTING_APPLICANT_LEVELS)[number];
+
+const DEFAULT_EXISTING_APPLICANT_LEVEL: SumsubExistingApplicantLevel = 'refuse';
+
+/**
  * The keys of a `sumsub_kyc` declaration's `config` that only Sumsub reads. They reach the
  * provider as `providerConfig`, wherever they were authored (step level or `connector.config`).
  */
 export type SumsubProviderConfig = {
   readonly levelName: string;
   readonly questionnaireDefinitionId: string;
+  readonly existingApplicantLevel: SumsubExistingApplicantLevel;
 };
 
 /**
@@ -67,6 +78,23 @@ const parseNonEmptyString = (value: unknown, key: string): string => {
   return value.trim();
 };
 
+const parseExistingApplicantLevel = (value: unknown): SumsubExistingApplicantLevel => {
+  if (value === undefined) {
+    return DEFAULT_EXISTING_APPLICANT_LEVEL;
+  }
+
+  const found = SUMSUB_EXISTING_APPLICANT_LEVELS.find((level) => level === value);
+
+  if (!found) {
+    throw new SumsubConfigInvalidError(
+      'existingApplicantLevel',
+      `must be one of ${SUMSUB_EXISTING_APPLICANT_LEVELS.join(', ')}`,
+    );
+  }
+
+  return found;
+};
+
 /** Parses the keys only Sumsub reads. Throws `SumsubConfigInvalidError` naming the offending key. */
 export function parseSumsubProviderConfig(
   providerConfig: Readonly<Record<string, unknown>>,
@@ -77,6 +105,7 @@ export function parseSumsubProviderConfig(
       providerConfig.questionnaireDefinitionId,
       'questionnaireDefinitionId',
     ),
+    existingApplicantLevel: parseExistingApplicantLevel(providerConfig.existingApplicantLevel),
   };
 }
 

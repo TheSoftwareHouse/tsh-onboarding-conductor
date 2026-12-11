@@ -34,6 +34,7 @@ import { PublishAgreementRequestDto } from './dto/publish-agreement.request.dto'
 import { AgreementFamilyNotFoundException } from './errors/agreement-family-not-found.exception';
 import { AgreementTypeMismatchException } from './errors/agreement-type-mismatch.exception';
 import { AgreementVersionConflictException } from './errors/agreement-version-conflict.exception';
+import { AgreementVersionMismatchException } from './errors/agreement-version-mismatch.exception';
 
 const KEY_PARAM = {
   name: 'key',
@@ -54,19 +55,21 @@ export class AgreementsController {
     summary: 'Publish the next version of an agreement family',
     description:
       'Derives the next version of the family `key` names, `1` for a family nobody has published ' +
-      'yet, and links it as pending to every onboarding whose accepted version is now behind, ' +
-      "notifying each through its own workflow's notify webhook. `type` belongs to the family, so " +
-      'a publish under an existing key with a different type is refused. There is no content and ' +
-      'no name: a version is identity and number only.',
+      'yet. A publish touches no onboarding: customers who accepted an earlier version are not ' +
+      'linked or notified. `type` belongs to the family, so a publish under an existing key with ' +
+      'a different type is refused. `expectedVersion` guards the number: the publish is refused when ' +
+      'it would not produce that version. There is no content and no name: a version is identity and ' +
+      'number only.',
   })
   @ApiCreatedResponse({
     type: PublishAgreementResponseDto,
-    description: 'The published version and how many onboardings it was linked to.',
+    description: 'The published version.',
   })
   @ApiErrorResponses(
     VALIDATION_ERROR,
     AgreementTypeMismatchException,
     AgreementVersionConflictException,
+    AgreementVersionMismatchException,
   )
   async publish(
     @Body() dto: PublishAgreementRequestDto,
@@ -76,6 +79,7 @@ export class AgreementsController {
       dto.key,
       dto.type,
       resolveOperatorId(request.adminSession),
+      dto.expectedVersion,
     );
 
     return toPublishAgreementResponse(published);

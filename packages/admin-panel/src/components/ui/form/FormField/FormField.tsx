@@ -13,7 +13,8 @@ export interface FormFieldProps {
   trailing?: ReactNode;
   /** A sentence under the control; takes the hint id over `trailing`. */
   description?: ReactNode;
-  error?: string;
+  /** A string, or markup when the message carries a link. */
+  error?: ReactNode;
   children: ReactNode;
 }
 

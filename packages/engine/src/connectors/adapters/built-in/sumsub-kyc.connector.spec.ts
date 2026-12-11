@@ -138,7 +138,7 @@ const matchingOnboarding = {
 const createDeps = () => {
   const sumsubClient = {
     findLevel: jest.fn().mockResolvedValue(matchingLevel),
-    createApplicant: jest.fn().mockResolvedValue('applicant-1'),
+    createApplicant: jest.fn().mockResolvedValue({ applicantId: 'applicant-1', existing: false }),
     uploadIdDoc: jest.fn().mockResolvedValue('image-1'),
     submitQuestionnaire: jest.fn().mockResolvedValue(undefined),
     finalizeSubmission: jest.fn().mockResolvedValue(undefined),
@@ -172,6 +172,8 @@ const createDeps = () => {
     deleteStagedObject: jest.fn(),
   };
   const awaitingCallbackConnectorResolver = {
+    findConnectorByReference: jest.fn().mockResolvedValue(undefined),
+    hasOpenVerification: jest.fn().mockResolvedValue(false),
     findConnector: jest.fn().mockResolvedValue({
       connectorOrder: 1,
       onboarding: matchingOnboarding,
@@ -436,7 +438,7 @@ describe('SumsubKycConnector', () => {
       });
       deps.sumsubClient.createApplicant.mockImplementation(async () => {
         callOrder.push('createApplicant');
-        return 'applicant-1';
+        return { applicantId: 'applicant-1', existing: false };
       });
 
       await connector.execute(createInput());
@@ -454,7 +456,7 @@ describe('SumsubKycConnector', () => {
       });
       deps.sumsubClient.createApplicant.mockImplementation(async () => {
         callOrder.push('createApplicant');
-        return 'applicant-1';
+        return { applicantId: 'applicant-1', existing: false };
       });
 
       await connector.execute(createInput());

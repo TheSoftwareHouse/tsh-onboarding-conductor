@@ -167,6 +167,7 @@ export async function buildKycSubmission(
 
   return {
     onboardingId: input.execution.onboardingId,
+    customerId: input.execution.customerId,
     sourceKey: config.sourceKey,
     providerConfig: config.providerConfig,
     applicant,

@@ -8,6 +8,7 @@ import { Button } from '@/components/ui/Button/Button';
 import { EmptyState } from '@/components/ui/EmptyState/EmptyState';
 import { Loader } from '@/components/ui/Loader/Loader';
 import { PageHeader } from '@/components/ui/PageHeader/PageHeader';
+import { PermissionGate } from '@/components/ui/PermissionGate/PermissionGate';
 import { LoadFailure } from '@/components/ui/LoadFailure/LoadFailure';
 import { describeRange } from '@/lib/pagination';
 import {
@@ -18,6 +19,7 @@ import {
 import { useAgreementsFilters } from './hooks/useAgreementsFilters';
 import { AgreementFilters } from './components/AgreementFilters';
 import { AgreementResults } from './components/AgreementResults/AgreementResults';
+import { PublishAgreementDialog } from './components/PublishAgreementDialog/PublishAgreementDialog';
 
 /** Composes the agreements section: its header, filter band, and results table. */
 export function AgreementsPage({ eyebrow, title }: AdminPageProps): ReactElement {
@@ -106,7 +108,11 @@ export function AgreementsPage({ eyebrow, title }: AdminPageProps): ReactElement
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <PageHeader eyebrow={eyebrow} title={title} />
+      <PageHeader eyebrow={eyebrow} title={title}>
+        <PermissionGate requires="agreement:write" fallback="hidden">
+          <PublishAgreementDialog mode="newAgreement" />
+        </PermissionGate>
+      </PageHeader>
       <AgreementFilters
         filters={draft}
         appliedCount={appliedCount}

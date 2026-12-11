@@ -25,7 +25,7 @@ curl -sS -w '\nHTTP %{http_code}\n' -X POST "$ENGINE/v1/admin/agreements" -H 'Co
 ```
 
 ```jsonc
-{"id":"01a0af29-f0ec-741a-9d31-429e5fb6b351","key":"base-terms","type":"terms_and_conditions","version":1,"publishedAt":"2026-09-17T11:39:16.585Z","linkedOnboardings":0}
+{"id":"01a0af29-f0ec-741a-9d31-429e5fb6b351","key":"base-terms","type":"terms_and_conditions","version":1,"publishedAt":"2026-09-17T11:39:16.585Z"}
 HTTP 201
 ```
 
@@ -134,73 +134,36 @@ curl -sS -w '\nHTTP %{http_code}\n' -X POST "$ENGINE/v1/onboardings/$ONBOARDING_
 HTTP 409
 ```
 
-## Re-consent through the public accept route
+## Asking for a new agreement version
 
-The customer accepted `base-terms` version 1 on the `accept_terms` step. An operator publishing
-version 2 links it to every onboarding that holds the family and marks their acceptance outdated:
+The customer accepted `base-terms` version 1 on the `accept_terms` step. An operator publishing a
+newer version changes nothing for that onboarding: the publish links no onboarding and sends no
+webhook, and there is no route that links or accepts a version outside a workflow step.
+
+The publish route needs an operator session. Locally with `ADMIN_AUTH_ENABLED=false` they are
+open; with it `true`, sign in at `POST /v1/auth/sign-in/email` and send the session cookie. The
+versions shown are 3 and not 2 because this run's database already held version 2 of the family;
+the engine numbers a family's versions without gaps from whatever is there.
 
 ```bash
 curl -sS -w '\nHTTP %{http_code}\n' -X POST "$ENGINE/v1/admin/agreements" -H 'Content-Type: application/json' -d '{"key":"base-terms","type":"terms_and_conditions"}'
 ```
 
 ```jsonc
-{"id":"01a0af2a-2d0e-77d2-bdc6-431906a9700b","key":"base-terms","type":"terms_and_conditions","version":2,"publishedAt":"2026-09-17T11:39:31.981Z","linkedOnboardings":1}
+{"id":"01a25001-c838-732f-8576-e7524b4782da","key":"base-terms","type":"terms_and_conditions","version":3,"publishedAt":"2026-12-07T10:17:03.797Z"}
 HTTP 201
 ```
 
-The admin read — `200` locally, admin-only everywhere else, so not a BFF's to proxy — shows what
-the onboarding now owes:
+The body may carry `expectedVersion`, the version the publish must produce, so two operators
+racing to publish do not both add a version; a mismatch answers `409 AGREEMENT_VERSION_MISMATCH`
+with the `currentVersion` and publishes nothing.
 
-```bash
-curl -sS "$ENGINE/v1/onboardings/$ONBOARDING_ID/agreements"
-```
-
-```jsonc
-{
-  "onboardingId": "01a0af29-…",
-  "items": [
-    {
-      "key": "base-terms",
-      "type": "terms_and_conditions",
-      "latestAgreementId": "01a0af2a-2d0e-77d2-bdc6-431906a9700b",
-      "latestVersion": 2,
-      "acceptedVersion": 1,
-      "acceptedAt": "2026-09-17T11:39:31.836Z",
-      "status": "outdated",
-    },
-  ],
-}
-```
-
-A BFF learns that same `id` from the `onboarding.agreement_pending` webhook the publish emitted.
-Here it is read off the admin route, locally, so the block stays self-contained:
-
-```bash
-AGREEMENT_ID=$(curl -sS "$ENGINE/v1/onboardings/$ONBOARDING_ID/agreements" | python3 -c 'import sys,json;print(json.load(sys.stdin)["items"][0]["latestAgreementId"])')
-```
-
-Then the one public agreement route records the customer's answer:
-
-```bash
-curl -sS -w '\nHTTP %{http_code}\n' -X POST "$ENGINE/v1/onboardings/$ONBOARDING_ID/agreements/$AGREEMENT_ID/accept" -H 'Content-Type: application/json' -d '{}'
-```
-
-```jsonc
-{"onboardingId":"01a0af29-f10c-70ba-a8e8-4d9c92690abb","agreementId":"01a0af2a-2d0e-77d2-bdc6-431906a9700b","key":"base-terms","version":2,"acceptedAt":"2026-09-17T11:39:32.053Z"}
-HTTP 200
-```
-
-Repeating it answers the same body with the original `acceptedAt`, and the onboarding being
-`approved` did not stop it. An id the onboarding does not hold is refused:
-
-```bash
-curl -sS -w '\nHTTP %{http_code}\n' -X POST "$ENGINE/v1/onboardings/$ONBOARDING_ID/agreements/00000000-0000-7000-8000-000000000000/accept" -H 'Content-Type: application/json' -d '{}'
-```
-
-```jsonc
-{"code":"AGREEMENT_NOT_FOUND","message":"AGREEMENT_NOT_FOUND"}
-HTTP 404
-```
+To ask the customer, the BFF starts a consent-only workflow for them: a workflow whose root is
+`"customer": { "mode": "requires-existing" }` and whose one step collects the acceptance. The start
+body carries the customer's `customerId`; a start without it answers `400 CUSTOMER_ID_REQUIRED`.
+From there it is the same start, `/state` and submit loop as above, and the completion arrives as
+an ordinary `onboarding.state_changed`. The docs guide `collecting-new-consents` has the workflow and
+the bodies from a real run.
 
 ## The document upload, on the `file-upload` fixture
 

@@ -37,6 +37,8 @@ export type KycDocument = Readonly<{
 /** Everything a provider needs to open a verification. The kernel builds it before any provider call. */
 export type KycSubmission = Readonly<{
   onboardingId: string;
+  /** The onboarding's customer, or null before one is bound; a provider keys its applicant on it. */
+  customerId: string | null;
   sourceKey: string;
   providerConfig: Readonly<Record<string, unknown>>;
   applicant: KycApplicant;
@@ -68,12 +70,55 @@ export class KycDocumentUnsupportedError extends Error {
 }
 
 /**
+ * The customer's existing applicant sits at another verification level than this step's and the
+ * provider is configured not to move it. Thrown by `submit` before any upload.
+ */
+export class KycApplicantLevelMismatchError extends Error {
+  constructor(
+    readonly providerId: string,
+    readonly applicantLevel: string,
+    readonly levelName: string,
+  ) {
+    super(
+      `${providerId} applicant is at level ${applicantLevel}, the step requires level ${levelName}`,
+    );
+    this.name = 'KycApplicantLevelMismatchError';
+  }
+}
+
+/**
+ * The customer's existing applicant was finally rejected by the provider. Thrown by `submit`
+ * before any upload.
+ */
+export class KycApplicantFinallyRejectedError extends Error {
+  constructor(readonly providerId: string) {
+    super(`${providerId} applicant was finally rejected`);
+    this.name = 'KycApplicantFinallyRejectedError';
+  }
+}
+
+/**
+ * The customer's existing applicant is still being reviewed by the provider. Thrown by `submit`
+ * before any upload or level move.
+ */
+export class KycApplicantInReviewError extends Error {
+  constructor(readonly providerId: string) {
+    super(`${providerId} applicant is still in review`);
+    this.name = 'KycApplicantInReviewError';
+  }
+}
+
+/**
  * A provider webhook, reduced to what the kernel acts on. `actionable: false` re-parks the step
  * without reading a verdict; `hint` is the provider's own classification, passed back to it
  * untouched. A provider that needs more of the webhook later extends this type.
  */
 export interface KycCallbackEvent {
-  readonly onboardingId: string;
+  /**
+   * The id the provider echoed, a fallback candidate only: the kernel correlates by
+   * `providerReference` first, and the echo may be a customer id.
+   */
+  readonly onboardingId?: string;
   readonly providerReference?: string;
   readonly actionable: boolean;
   readonly hint?: string;

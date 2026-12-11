@@ -16,7 +16,7 @@ $ curl -X POST localhost:3000/v1/admin/agreements \
     -H 'Content-Type: application/json' -d '{"key":"base-terms","type":"terms_and_conditions"}'
 ```
 
-The response carries the version's id, its `version` (`1` on a fresh database) and `linkedOnboardings`, the count of existing onboardings it was linked to. Publish once: a second call cuts version 2 and marks every onboarding that accepted version 1 as outdated. The `Admin: agreements` group of the [API reference](/api) has the routes.
+The response carries the version's id, its `version` (`1` on a fresh database) and `publishedAt`. Publish once: a second call cuts version 2 and marks every onboarding that accepted version 1 as outdated, without notifying any of them. Add `"expectedVersion":1` to the body to make a repeat call fail with `409 AGREEMENT_VERSION_MISMATCH` instead. The `Admin: agreements` group of the [API reference](/api) has the routes.
 
 ## Start one
 

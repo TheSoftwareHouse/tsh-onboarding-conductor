@@ -8,6 +8,7 @@ import { Chip } from '@/components/ui/Chip/Chip';
 import { EmptyState } from '@/components/ui/EmptyState/EmptyState';
 import { Loader } from '@/components/ui/Loader/Loader';
 import { LoadFailure } from '@/components/ui/LoadFailure/LoadFailure';
+import { PermissionGate } from '@/components/ui/PermissionGate/PermissionGate';
 import { TableResults } from '@/components/ui/TableResults/TableResults';
 import { Typography } from '@/components/ui/Typography/Typography';
 import { ADMIN_ROUTES } from '@/constants/routes';
@@ -15,6 +16,7 @@ import { formatDateTime } from '@/lib/format-date-time';
 import { DEFAULT_PAGE, describeRange } from '@/lib/pagination';
 import { useAccess } from '@/lib/use-access';
 import { AGREEMENT_TYPE_LABELS } from '../constants/agreement-types';
+import { PublishAgreementDialog } from '../components/PublishAgreementDialog/PublishAgreementDialog';
 import { AgreementTabs } from './components/AgreementTabs';
 import { AgreementVersionsTable } from './components/AgreementVersionsTable';
 import { AgreementWorkflowsTable } from './components/AgreementWorkflowsTable';
@@ -93,6 +95,18 @@ export function AgreementDetailsPage(): ReactElement {
           )}
         </div>
       </div>
+      {newest !== undefined && current !== undefined && (
+        <PermissionGate requires="agreement:write" fallback="hidden">
+          <div className="flex flex-none flex-wrap items-center gap-2">
+            <PublishAgreementDialog
+              mode="newVersion"
+              agreementKey={agreementKey}
+              type={newest.type}
+              currentVersion={current.version}
+            />
+          </div>
+        </PermissionGate>
+      )}
     </header>
   );
 

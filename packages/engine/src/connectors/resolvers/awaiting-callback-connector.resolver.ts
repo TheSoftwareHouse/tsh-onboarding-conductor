@@ -7,7 +7,30 @@ import type {
 } from '@tsh/ddl-schema';
 import type { ConnectorPendingExecution } from '../ports/connector-execution-result';
 import { OnboardingEntity } from '../../onboardings/entity/onboarding.entity';
+import type { WorkflowDefinitionResponseDto } from '../../workflows/dto/workflow-definition.response.dto';
 import { WorkflowRegistryService } from '../../workflows/workflow-registry.service';
+import { KYC_OUTCOME_FIELD, type KycOutcome } from '../adapters/built-in/kyc/kyc-contract';
+
+/** The `kycOutcome` a retry verdict leaves in an onboarding's context. */
+const KYC_RETRY_OUTCOME = 'retry' satisfies KycOutcome;
+
+/** The `type` a connector declaration carries when it is a KYC provider. */
+const KYC_CONNECTOR_TYPE = 'kyc';
+
+export type AwaitingCallbackConnectorReferenceInput = {
+  readonly connectorId: string;
+  readonly providerReference: string;
+};
+
+export type OpenVerificationInput = {
+  readonly customerId: string;
+  readonly connectorId: string;
+  readonly excludeOnboardingId: string;
+};
+
+/** An onboarding still in progress: neither approved nor completed (as `findConnector` reads it). */
+const UNFINISHED_ONBOARDING_SQL =
+  "onboarding.status <> 'approved' AND onboarding.completed_at IS NULL";
 
 /**
  * Everything a callback handler needs about the connector its onboarding is currently parked on:
@@ -91,6 +114,156 @@ export class AwaitingCallbackConnectorResolver {
     }
 
     return this.resolvePersisted(onboarding, step.connectors, pending, input.connectorId);
+  }
+
+  /**
+   * Finds the onboarding parked at a provider under `providerReference`. The expressions match
+   * the partial index on `pending_connector` exactly. More than one match is a correlation the
+   * engine cannot decide, so it resolves to nothing (ids only in the log).
+   */
+  async findConnectorByReference(
+    input: AwaitingCallbackConnectorReferenceInput,
+  ): Promise<AwaitingCallbackConnectorResolution | undefined> {
+    const onboardings = await this.onboardingsRepository
+      .createQueryBuilder('onboarding')
+      .where(UNFINISHED_ONBOARDING_SQL)
+      .andWhere("(onboarding.pending_connector->>'connectorId') = :connectorId", {
+        connectorId: input.connectorId,
+      })
+      .andWhere("(onboarding.pending_connector->>'providerReference') = :providerReference", {
+        providerReference: input.providerReference,
+      })
+      .getMany();
+
+    if (onboardings.length === 0) {
+      return undefined;
+    }
+
+    if (onboardings.length > 1) {
+      this.logger.warn(
+        `KYC_CALLBACK_REFERENCE_AMBIGUOUS connectorId=${input.connectorId} ` +
+          `onboardingIds=${onboardings.map((onboarding) => onboarding.id).join(',')}`,
+      );
+
+      return undefined;
+    }
+
+    const [onboarding] = onboardings;
+    const pending = onboarding.pendingConnector;
+
+    if (pending === null || onboarding.currentStep === null) {
+      return undefined;
+    }
+
+    const workflow = await this.workflowRegistryService.getByVersionId(
+      onboarding.workflowVersionId,
+    );
+    const step = workflow.findStep(onboarding.currentStep);
+
+    if (!step) {
+      return undefined;
+    }
+
+    return this.resolvePersisted(onboarding, step.connectors, pending, input.connectorId);
+  }
+
+  /**
+   * True when another unfinished onboarding of the customer holds a verification open: parked on
+   * this connector, or in a retry verdict (which clears the park while the person resubmits) whose
+   * current step can still lead to a KYC step. Nothing clears `kycOutcome`, so a retry routed past
+   * every KYC step (to manual review, say) and then approved no longer holds anything open. The
+   * rows are loaded through the repository and judged in code, because `context` may be encrypted
+   * and only the entity transformer can read it.
+   */
+  async hasOpenVerification(input: OpenVerificationInput): Promise<boolean> {
+    const others = await this.onboardingsRepository
+      .createQueryBuilder('onboarding')
+      .where('onboarding.customer_id = :customerId', { customerId: input.customerId })
+      .andWhere('onboarding.id <> :excludeOnboardingId', {
+        excludeOnboardingId: input.excludeOnboardingId,
+      })
+      .andWhere(UNFINISHED_ONBOARDING_SQL)
+      .getMany();
+
+    for (const onboarding of others) {
+      if (
+        onboarding.pendingConnector?.connectorId === input.connectorId ||
+        (onboarding.context[KYC_OUTCOME_FIELD] === KYC_RETRY_OUTCOME &&
+          (await this.canStillReachKyc(onboarding)))
+      ) {
+        return true;
+      }
+    }
+
+    return false;
+  }
+
+  /**
+   * Whether the onboarding's current step, itself included, can reach a step bound to a KYC
+   * connector (a fallback counts) over the compiled workflow's transitions. A workflow version or
+   * step that cannot be found counts as reachable: refusing a submit is the safe error, and the
+   * log carries ids only.
+   */
+  private async canStillReachKyc(onboarding: OnboardingEntity): Promise<boolean> {
+    if (onboarding.currentStep === null) {
+      return false;
+    }
+
+    let steps: WorkflowDefinitionResponseDto['steps'];
+
+    try {
+      const workflow = await this.workflowRegistryService.getByVersionId(
+        onboarding.workflowVersionId,
+      );
+
+      steps = workflow.describeDefinition().steps;
+    } catch {
+      this.logger.warn(
+        `KYC_RETRY_WORKFLOW_NOT_FOUND onboardingId=${onboarding.id} ` +
+          `workflowVersionId=${onboarding.workflowVersionId}`,
+      );
+
+      return true;
+    }
+
+    const stepsByName = new Map(steps.map((step) => [step.name, step]));
+
+    if (!stepsByName.has(onboarding.currentStep)) {
+      this.logger.warn(
+        `KYC_RETRY_STEP_NOT_FOUND onboardingId=${onboarding.id} step=${onboarding.currentStep}`,
+      );
+
+      return true;
+    }
+
+    const visited = new Set<string>();
+    const pending = [onboarding.currentStep];
+
+    for (let name = pending.pop(); name !== undefined; name = pending.pop()) {
+      const step = stepsByName.get(name);
+
+      if (!step || visited.has(name)) {
+        continue;
+      }
+
+      visited.add(name);
+
+      if (
+        step.connectors.some((connector) =>
+          [connector, ...connector.fallbacks].some(
+            (candidate) => candidate.type === KYC_CONNECTOR_TYPE,
+          ),
+        )
+      ) {
+        return true;
+      }
+
+      for (const transition of step.transitions) {
+        pending.push(transition.target ?? name);
+      }
+    }
+
+    return false;
   }
 
   private resolvePersisted(

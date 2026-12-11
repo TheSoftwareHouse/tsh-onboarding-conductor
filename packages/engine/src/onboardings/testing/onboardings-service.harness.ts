@@ -143,8 +143,6 @@ export interface HarnessOptions {
   workflowRegistryOverrides?: Partial<WorkflowRegistryService>;
   /** Published versions `findLatestForKeys` reports, keyed by family. Empty unless a test says so. */
   latestAgreements?: readonly AgreementVersionEntity[];
-  /** Published version `getById` resolves for an explicit `agreementId`. */
-  agreement?: AgreementVersionEntity;
   /** Families `findSummaries` reports for the onboarding. Empty unless a test says so. */
   agreementSummaries?: readonly OnboardingAgreementSummary[];
 }
@@ -155,7 +153,6 @@ export const createHarness = (options: HarnessOptions = {}) => {
     workflowOverrides = {},
     workflowRegistryOverrides = {},
     latestAgreements = [],
-    agreement,
     agreementSummaries = [],
   } = options;
 
@@ -238,9 +235,6 @@ export const createHarness = (options: HarnessOptions = {}) => {
     notifyError: jest.fn().mockImplementation(async () => {
       transactionOrder.push('notifyError:called');
     }),
-    notifyAgreementPending: jest.fn().mockImplementation(async () => {
-      transactionOrder.push('notifyAgreementPending:called');
-    }),
   } as unknown as WebhookService;
 
   const auditService = {
@@ -262,7 +256,11 @@ export const createHarness = (options: HarnessOptions = {}) => {
       .mockResolvedValue(
         new Map(latestAgreements.map((published) => [published.agreement.key, published])),
       ),
-    getById: jest.fn().mockResolvedValue(agreement ?? createAgreement()),
+    findForOnboarding: jest
+      .fn()
+      .mockResolvedValue(
+        new Map(latestAgreements.map((published) => [published.agreement.key, published])),
+      ),
     linkPending: jest.fn().mockImplementation(async () => {
       transactionOrder.push('agreement:link');
       return true;
@@ -270,15 +268,6 @@ export const createHarness = (options: HarnessOptions = {}) => {
   } as unknown as AgreementsService;
 
   const onboardingAgreementsRepository = {
-    findLink: jest.fn().mockImplementation(async (_tx, published, onboardingId) =>
-      Object.assign(new OnboardingAgreementEntity(), {
-        onboardingId,
-        agreementVersionId: published.agreementVersionId,
-        status: 'pending',
-        acceptedAt: null,
-        createdAt: new Date('2026-01-01T00:00:00.000Z'),
-      }),
-    ),
     acceptLink: jest.fn().mockImplementation(async (_tx, published, onboardingId, acceptedAt) => {
       transactionOrder.push('agreement:accept');
 
@@ -310,6 +299,7 @@ export const createHarness = (options: HarnessOptions = {}) => {
     findByExternalId: jest.fn().mockResolvedValue(null),
     isExternalIdClaimed: jest.fn().mockResolvedValue(false),
     lockExternalId: jest.fn().mockResolvedValue(undefined),
+    lockCustomerVerification: jest.fn().mockResolvedValue(undefined),
     findById: jest.fn().mockResolvedValue(null),
   } as unknown as jest.Mocked<CustomersRepository>;
 
