@@ -1,6 +1,6 @@
 # 0066. Customer data delivery: a connector type, a step that sends, and a record of each delivery
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-09
 - **Tags:** customers, connectors, persistence, audit
 - **Supersedes:** —
