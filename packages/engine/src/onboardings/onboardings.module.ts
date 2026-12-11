@@ -3,6 +3,7 @@ import { TypeOrmModule } from '@nestjs/typeorm';
 import { AgreementsModule } from '../agreements/agreements.module';
 import { AuditModule } from '../audit/audit.module';
 import { AuthModule } from '../auth/auth.module';
+import { BusinessesModule } from '../businesses/businesses.module';
 import { ConnectorsModule } from '../connectors/connectors.module';
 import { CustomersModule } from '../customers/customers.module';
 import { OrganizationsModule } from '../organizations/organizations.module';
@@ -32,6 +33,7 @@ import { UnsupportedManualReviewActionPipe } from './transport/unsupported-manua
     AuditModule,
     AuthModule,
     WorkflowsModule,
+    BusinessesModule,
     ConnectorsModule,
     CustomersModule,
     OrganizationsModule,

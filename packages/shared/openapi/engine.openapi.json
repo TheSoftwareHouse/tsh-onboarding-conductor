@@ -4943,7 +4943,7 @@
             }
           },
           "400": {
-            "description": "The body or query violates its declared shape; `message` names each violated rule.\n\n`CUSTOMER_ID_NOT_ACCEPTED`: The start body carries a `customerId`, and no workflow mode accepts an existing customer yet.\n\n`CUSTOMER_ID_REQUIRED`: The workflow requires an existing customer, and the start body carries no `customerId`.\n\n`CUSTOMER_EXTERNAL_ID_NOT_ACCEPTED`: The start body carries a `customerExternalId`, but the workflow declares no step that creates a customer.",
+            "description": "The body or query violates its declared shape; `message` names each violated rule.\n\n`CUSTOMER_ID_NOT_ACCEPTED`: The start body carries a `customerId`, and no workflow mode accepts an existing customer yet.\n\n`CUSTOMER_ID_REQUIRED`: The workflow requires an existing customer, and the start body carries no `customerId`.\n\n`CUSTOMER_EXTERNAL_ID_NOT_ACCEPTED`: The start body carries a `customerExternalId`, but the workflow declares no step that creates a customer.\n\n`BUSINESS_ID_NOT_ACCEPTED`: The start body carries a `businessId`, and no workflow mode accepts an existing business yet.\n\n`BUSINESS_EXTERNAL_ID_NOT_ACCEPTED`: The start body carries a `businessExternalId`, but the workflow declares no step that creates a business.",
             "content": {
               "application/json": {
                 "schema": {
@@ -4964,7 +4964,9 @@
                               "enum": [
                                 "CUSTOMER_ID_NOT_ACCEPTED",
                                 "CUSTOMER_ID_REQUIRED",
-                                "CUSTOMER_EXTERNAL_ID_NOT_ACCEPTED"
+                                "CUSTOMER_EXTERNAL_ID_NOT_ACCEPTED",
+                                "BUSINESS_ID_NOT_ACCEPTED",
+                                "BUSINESS_EXTERNAL_ID_NOT_ACCEPTED"
                               ]
                             }
                           }
@@ -5003,7 +5005,7 @@
             }
           },
           "409": {
-            "description": "`CUSTOMER_EXTERNAL_ID_TAKEN`: A customer of the organization, or an open onboarding that has not created its customer yet, already holds this external ID. Raised for a `customerExternalId` at start, when the step creates the customer, and when a customer route sets the ID.",
+            "description": "`CUSTOMER_EXTERNAL_ID_TAKEN`: A customer of the organization, or an open onboarding that has not created its customer yet, already holds this external ID. Raised for a `customerExternalId` at start, when the step creates the customer, and when a customer route sets the ID.\n\n`BUSINESS_EXTERNAL_ID_TAKEN`: A business of the organization, or an open onboarding that has not created its business yet, already holds this external ID. Raised for a `businessExternalId` at start and when the step creates the business.",
             "content": {
               "application/json": {
                 "schema": {
@@ -5017,7 +5019,8 @@
                         "code": {
                           "type": "string",
                           "enum": [
-                            "CUSTOMER_EXTERNAL_ID_TAKEN"
+                            "CUSTOMER_EXTERNAL_ID_TAKEN",
+                            "BUSINESS_EXTERNAL_ID_TAKEN"
                           ]
                         }
                       }
@@ -5383,7 +5386,7 @@
             }
           },
           "409": {
-            "description": "`ONBOARDING_COMPLETED`: The onboarding is already approved or completed and accepts no further moves.\n\n`ONBOARDING_AWAITING_CONNECTOR`: The onboarding is parked on an asynchronous connector and accepts no client submit until its callback, or an operator reconcile, decides the step; `pendingConnector` names the connector. Poll the state rather than resubmitting: a resubmit would open a second provider attempt.\n\n`UNKNOWN_WORKFLOW_EVALUATION`: The workflow produced no outcome the engine can apply; the onboarding is left unchanged.\n\n`CUSTOMER_EXTERNAL_ID_TAKEN`: A customer of the organization, or an open onboarding that has not created its customer yet, already holds this external ID. Raised for a `customerExternalId` at start, when the step creates the customer, and when a customer route sets the ID.",
+            "description": "`ONBOARDING_COMPLETED`: The onboarding is already approved or completed and accepts no further moves.\n\n`ONBOARDING_AWAITING_CONNECTOR`: The onboarding is parked on an asynchronous connector and accepts no client submit until its callback, or an operator reconcile, decides the step; `pendingConnector` names the connector. Poll the state rather than resubmitting: a resubmit would open a second provider attempt.\n\n`UNKNOWN_WORKFLOW_EVALUATION`: The workflow produced no outcome the engine can apply; the onboarding is left unchanged.\n\n`CUSTOMER_EXTERNAL_ID_TAKEN`: A customer of the organization, or an open onboarding that has not created its customer yet, already holds this external ID. Raised for a `customerExternalId` at start, when the step creates the customer, and when a customer route sets the ID.\n\n`BUSINESS_EXTERNAL_ID_TAKEN`: A business of the organization, or an open onboarding that has not created its business yet, already holds this external ID. Raised for a `businessExternalId` at start and when the step creates the business.",
             "content": {
               "application/json": {
                 "schema": {
@@ -5400,7 +5403,8 @@
                             "ONBOARDING_COMPLETED",
                             "ONBOARDING_AWAITING_CONNECTOR",
                             "UNKNOWN_WORKFLOW_EVALUATION",
-                            "CUSTOMER_EXTERNAL_ID_TAKEN"
+                            "CUSTOMER_EXTERNAL_ID_TAKEN",
+                            "BUSINESS_EXTERNAL_ID_TAKEN"
                           ]
                         }
                       }
@@ -5967,7 +5971,7 @@
             }
           },
           "409": {
-            "description": "`ONBOARDING_COMPLETED`: The onboarding is already approved or completed and accepts no further moves.\n\n`MANUAL_TRANSITION_NOT_AVAILABLE`: The current step declares no transition for this manual trigger.\n\n`UNKNOWN_WORKFLOW_EVALUATION`: The workflow produced no outcome the engine can apply; the onboarding is left unchanged.\n\n`CUSTOMER_EXTERNAL_ID_TAKEN`: A customer of the organization, or an open onboarding that has not created its customer yet, already holds this external ID. Raised for a `customerExternalId` at start, when the step creates the customer, and when a customer route sets the ID.",
+            "description": "`ONBOARDING_COMPLETED`: The onboarding is already approved or completed and accepts no further moves.\n\n`MANUAL_TRANSITION_NOT_AVAILABLE`: The current step declares no transition for this manual trigger.\n\n`UNKNOWN_WORKFLOW_EVALUATION`: The workflow produced no outcome the engine can apply; the onboarding is left unchanged.\n\n`CUSTOMER_EXTERNAL_ID_TAKEN`: A customer of the organization, or an open onboarding that has not created its customer yet, already holds this external ID. Raised for a `customerExternalId` at start, when the step creates the customer, and when a customer route sets the ID.\n\n`BUSINESS_EXTERNAL_ID_TAKEN`: A business of the organization, or an open onboarding that has not created its business yet, already holds this external ID. Raised for a `businessExternalId` at start and when the step creates the business.",
             "content": {
               "application/json": {
                 "schema": {
@@ -5984,7 +5988,8 @@
                             "ONBOARDING_COMPLETED",
                             "MANUAL_TRANSITION_NOT_AVAILABLE",
                             "UNKNOWN_WORKFLOW_EVALUATION",
-                            "CUSTOMER_EXTERNAL_ID_TAKEN"
+                            "CUSTOMER_EXTERNAL_ID_TAKEN",
+                            "BUSINESS_EXTERNAL_ID_TAKEN"
                           ]
                         }
                       }
@@ -7050,6 +7055,456 @@
         "summary": "Read an onboarding record",
         "tags": [
           "Admin: onboardings"
+        ]
+      }
+    },
+    "/v1/admin/businesses": {
+      "get": {
+        "description": "One page of the organization's businesses, newest first. With `externalId`, the page holds the business holding that external ID, or nothing.",
+        "operationId": "listBusinesses",
+        "parameters": [
+          {
+            "name": "page",
+            "required": false,
+            "in": "query",
+            "description": "The page to read, counted from 1.",
+            "schema": {
+              "minimum": 1,
+              "default": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "name": "limit",
+            "required": false,
+            "in": "query",
+            "description": "Rows per page.",
+            "schema": {
+              "minimum": 1,
+              "maximum": 100,
+              "default": 20,
+              "type": "integer"
+            }
+          },
+          {
+            "name": "externalId",
+            "required": false,
+            "in": "query",
+            "description": "Only the business holding this external ID: the page holds it, or nothing.",
+            "schema": {
+              "minLength": 1,
+              "maxLength": 255,
+              "example": "crm-4711",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "One page of businesses.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ListBusinessesResponseDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The body or query violates its declared shape; `message` names each violated rule.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NestHttpError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`ADMIN_SESSION_REQUIRED`: There is no valid admin session; sign in again.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ApiError"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "ADMIN_SESSION_REQUIRED"
+                          ]
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`ADMIN_ORIGIN_REFUSED`: A write sent from a page on another origin. The session cookie travels with any same-site request, so the origin is what tells the panel's own write from a forged one.\n\n`ADMIN_PERMISSION_MISSING`: The session is valid but neither the platform role nor the active organization grants the permission this route needs; signing in again cannot fix this.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ApiError"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "ADMIN_ORIGIN_REFUSED",
+                            "ADMIN_PERMISSION_MISSING"
+                          ]
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`AUTH_UNAVAILABLE`: The auth store could not be reached, so the session was never judged. Retry.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ApiError"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "AUTH_UNAVAILABLE"
+                          ]
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "adminSession": []
+          }
+        ],
+        "summary": "List businesses",
+        "tags": [
+          "Admin: businesses"
+        ]
+      }
+    },
+    "/v1/admin/businesses/{id}": {
+      "get": {
+        "description": "The business with its external ID. An unknown id and another organization's id answer the same `404`.",
+        "operationId": "getBusiness",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "description": "The business id.",
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The business.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BusinessResponseDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The body or query violates its declared shape; `message` names each violated rule.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NestHttpError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`ADMIN_SESSION_REQUIRED`: There is no valid admin session; sign in again.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ApiError"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "ADMIN_SESSION_REQUIRED"
+                          ]
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`ADMIN_ORIGIN_REFUSED`: A write sent from a page on another origin. The session cookie travels with any same-site request, so the origin is what tells the panel's own write from a forged one.\n\n`ADMIN_PERMISSION_MISSING`: The session is valid but neither the platform role nor the active organization grants the permission this route needs; signing in again cannot fix this.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ApiError"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "ADMIN_ORIGIN_REFUSED",
+                            "ADMIN_PERMISSION_MISSING"
+                          ]
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`BUSINESS_NOT_FOUND`: No business with the given id exists in the organization, whether it was never created or belongs to another organization.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ApiError"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "BUSINESS_NOT_FOUND"
+                          ]
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`AUTH_UNAVAILABLE`: The auth store could not be reached, so the session was never judged. Retry.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ApiError"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "AUTH_UNAVAILABLE"
+                          ]
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "adminSession": []
+          }
+        ],
+        "summary": "Read one business",
+        "tags": [
+          "Admin: businesses"
+        ]
+      }
+    },
+    "/v1/admin/businesses/{id}/onboardings": {
+      "get": {
+        "description": "Every onboarding run for the business, newest first, with its workflow, version and status. Not paginated. An unknown id and another organization's id answer the same `404`.",
+        "operationId": "listBusinessOnboardings",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "description": "The business id.",
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The business's onboardings.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ListBusinessOnboardingsResponseDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The body or query violates its declared shape; `message` names each violated rule.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NestHttpError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`ADMIN_SESSION_REQUIRED`: There is no valid admin session; sign in again.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ApiError"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "ADMIN_SESSION_REQUIRED"
+                          ]
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`ADMIN_ORIGIN_REFUSED`: A write sent from a page on another origin. The session cookie travels with any same-site request, so the origin is what tells the panel's own write from a forged one.\n\n`ADMIN_PERMISSION_MISSING`: The session is valid but neither the platform role nor the active organization grants the permission this route needs; signing in again cannot fix this.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ApiError"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "ADMIN_ORIGIN_REFUSED",
+                            "ADMIN_PERMISSION_MISSING"
+                          ]
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`BUSINESS_NOT_FOUND`: No business with the given id exists in the organization, whether it was never created or belongs to another organization.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ApiError"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "BUSINESS_NOT_FOUND"
+                          ]
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`AUTH_UNAVAILABLE`: The auth store could not be reached, so the session was never judged. Retry.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ApiError"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "AUTH_UNAVAILABLE"
+                          ]
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "adminSession": []
+          }
+        ],
+        "summary": "List a business's onboardings",
+        "tags": [
+          "Admin: businesses"
         ]
       }
     },
@@ -8277,6 +8732,10 @@
     {
       "name": "Admin: customers",
       "description": "The organization's customers: read one, find one by its external ID, and set, change or clear that ID. Changing it also rewrites the copy on the customer's unfinished onboardings. Requires an operator session."
+    },
+    {
+      "name": "Admin: businesses",
+      "description": "The organization's businesses: the page of them, one by id, and the onboardings of a business. Read only: a business is created by an onboarding. Requires an operator session."
     },
     {
       "name": "Admin: workflows",
@@ -10249,6 +10708,18 @@
             "type": "string",
             "format": "uuid",
             "description": "Id of an existing customer of the organization, to link the onboarding to. Accepted by a workflow that accepts either a new or an existing customer, and required by one that requires an existing customer; refused by any other. An unknown id answers 404."
+          },
+          "businessExternalId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 255,
+            "description": "The consumer's own reference for the business the onboarding creates. Accepted only by a workflow that has a create-business step, and unique among the organization's businesses.",
+            "example": "crm-biz-1"
+          },
+          "businessId": {
+            "type": "string",
+            "format": "uuid",
+            "description": "Id of an existing business. No workflow accepts one yet: any value is refused with `BUSINESS_ID_NOT_ACCEPTED`."
           }
         },
         "required": [
@@ -11055,6 +11526,115 @@
           "onboarding"
         ]
       },
+      "BusinessResponseDto": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The business's own id."
+          },
+          "externalId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 255,
+            "description": "The consumer's own identifier for this business, unique within the organization. `null` when the business has none.",
+            "example": "crm-4711"
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "id",
+          "externalId",
+          "createdAt"
+        ]
+      },
+      "ListBusinessesResponseDto": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/BusinessResponseDto"
+            }
+          },
+          "meta": {
+            "$ref": "#/components/schemas/PaginatedMetaResponseDto"
+          }
+        },
+        "required": [
+          "items",
+          "meta"
+        ]
+      },
+      "BusinessOnboardingResponseDto": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The onboarding's id."
+          },
+          "workflowKey": {
+            "type": "string",
+            "description": "The key of the workflow the onboarding ran.",
+            "example": "kyc"
+          },
+          "workflowVersion": {
+            "type": "number",
+            "description": "The version of that workflow the onboarding ran.",
+            "example": 1
+          },
+          "status": {
+            "description": "Where the onboarding stands: its outcome.",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/WorkflowStatus"
+              }
+            ]
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When the onboarding started."
+          },
+          "completedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When the onboarding finished. `null` while it is open."
+          }
+        },
+        "required": [
+          "id",
+          "workflowKey",
+          "workflowVersion",
+          "status",
+          "createdAt",
+          "completedAt"
+        ]
+      },
+      "ListBusinessOnboardingsResponseDto": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/BusinessOnboardingResponseDto"
+            }
+          }
+        },
+        "required": [
+          "items"
+        ]
+      },
       "CustomerLatestOnboardingResponseDto": {
         "type": "object",
         "properties": {
@@ -11687,6 +12267,9 @@
           },
           "customer": {
             "$ref": "#/components/schemas/WorkflowDocument_customerDeclaration"
+          },
+          "business": {
+            "$ref": "#/components/schemas/WorkflowDocument_businessDeclaration"
           },
           "meta": {
             "$ref": "#/components/schemas/WorkflowDocument_jsonObject"
@@ -12374,6 +12957,23 @@
             }
           }
         ]
+      },
+      "WorkflowDocument_businessDeclaration": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "mode",
+          "step"
+        ],
+        "properties": {
+          "mode": {
+            "const": "creates"
+          },
+          "step": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
       },
       "WorkflowDocument_agreementDeclaration": {
         "type": "object",
@@ -13573,6 +14173,7 @@
               "notify",
               "send-customer-data",
               "create-customer",
+              "create-business",
               "connector-call",
               "wait-for-external",
               "custom",
@@ -14869,6 +15470,27 @@
             "if": {
               "properties": {
                 "type": {
+                  "const": "create-business"
+                }
+              },
+              "required": [
+                "type"
+              ]
+            },
+            "then": {
+              "properties": {
+                "config": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {}
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "type": {
                   "const": "connector-call"
                 }
               },
@@ -15156,6 +15778,9 @@
           },
           "customer": {
             "$ref": "#/components/schemas/CompiledWorkflowDocument_customerDeclaration"
+          },
+          "business": {
+            "$ref": "#/components/schemas/CompiledWorkflowDocument_businessDeclaration"
           },
           "steps": {
             "type": "array",
@@ -15911,6 +16536,23 @@
             }
           }
         ]
+      },
+      "CompiledWorkflowDocument_businessDeclaration": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "mode",
+          "step"
+        ],
+        "properties": {
+          "mode": {
+            "const": "creates"
+          },
+          "step": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
       },
       "CompiledWorkflowDocument_agreementDeclaration": {
         "type": "object",

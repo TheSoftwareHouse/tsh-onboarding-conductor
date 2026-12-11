@@ -32,6 +32,7 @@ describe('the step type registry', () => {
       'notify',
       'send-customer-data',
       'create-customer',
+      'create-business',
       'connector-call',
       'wait-for-external',
       'custom',

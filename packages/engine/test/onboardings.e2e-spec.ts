@@ -26,6 +26,7 @@ import { AgreementsService } from '../src/agreements/agreements.service';
 import { OnboardingAgreementsRepository } from '../src/onboardings/onboarding-agreements.repository';
 import { OnboardingsRepository } from '../src/onboardings/onboardings.repository';
 import { CustomerDataDeliveriesRepository } from '../src/customers/customer-data-deliveries.repository';
+import { BusinessesRepository } from '../src/businesses/businesses.repository';
 import { CustomersRepository } from '../src/customers/customers.repository';
 import { OrganizationsRepository } from '../src/organizations/organizations.repository';
 import { OnboardingsService } from '../src/onboardings/onboardings.service';
@@ -3681,6 +3682,7 @@ describe('OnboardingsController (e2e)', () => {
       getApp().get(OrganizationsRepository),
       getApp().get(CustomersRepository),
       getApp().get(CustomerDataDeliveriesRepository),
+      getApp().get(BusinessesRepository),
     );
 
     await expect(
@@ -3861,6 +3863,7 @@ describe('OnboardingsController (e2e)', () => {
       { name: '0007_drop_agreements_workflow_id_2056406400000' },
       { name: '0008_index_onboardings_pending_connector_reference_2056492800000' },
       { name: '0009_customer_data_deliveries_2056579200000' },
+      { name: '0011_businesses_2056752000000' },
     ]);
 
     const tables = await dataSource.query(
@@ -3876,6 +3879,7 @@ describe('OnboardingsController (e2e)', () => {
       { table_name: 'agreement_versions' },
       { table_name: 'agreements' },
       { table_name: 'audit_log' },
+      { table_name: 'businesses' },
       { table_name: 'client_webhook_outbox' },
       { table_name: 'connectors' },
       { table_name: 'customer_data_deliveries' },
@@ -4015,6 +4019,20 @@ describe('OnboardingsController (e2e)', () => {
         is_nullable: 'YES',
         column_default: null,
       },
+      {
+        column_name: 'business_id',
+        data_type: 'uuid',
+        udt_name: 'uuid',
+        is_nullable: 'YES',
+        column_default: null,
+      },
+      {
+        column_name: 'business_external_id',
+        data_type: 'character varying',
+        udt_name: 'varchar',
+        is_nullable: 'YES',
+        column_default: null,
+      },
     ];
 
     expect(byColumnName(columns)).toEqual(byColumnName(expectedColumns));
@@ -4045,6 +4063,8 @@ describe('OnboardingsController (e2e)', () => {
         'idx_onboardings_customer',
         'idx_onboardings_organization_customer_external_id',
         'idx_onboardings_pending_connector_reference',
+        'idx_onboardings_business',
+        'idx_onboardings_organization_business_external_id',
       ]),
     );
     expect(indexesByName.get('onboardings_pkey')).toContain('UNIQUE INDEX onboardings_pkey');

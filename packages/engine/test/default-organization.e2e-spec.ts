@@ -87,8 +87,8 @@ describe('Default organization (e2e)', () => {
   });
 
   /**
-   * Migration 0005 keys `customers` to `auth."organization"` with `RESTRICT`, so emptying the
-   * organizations needs any customers out of the way first. Runs inside the rolled-back
+   * Migrations 0005 and 0011 key `customers` and `businesses` to `auth."organization"` with
+   * `RESTRICT`, so emptying the organizations needs any customers and businesses out of the way first. Runs inside the rolled-back
    * transaction, like everything else here, so the shared volume keeps its rows.
    */
   const detachCustomers = async (queryRunner: QueryRunner): Promise<void> => {
@@ -96,6 +96,10 @@ describe('Default organization (e2e)', () => {
       'UPDATE onboardings SET customer_id = NULL WHERE customer_id IS NOT NULL',
     );
     await queryRunner.query('DELETE FROM customers');
+    await queryRunner.query(
+      'UPDATE onboardings SET business_id = NULL WHERE business_id IS NOT NULL',
+    );
+    await queryRunner.query('DELETE FROM businesses');
   };
 
   it('seeds exactly one default organization when none exists', async () => {

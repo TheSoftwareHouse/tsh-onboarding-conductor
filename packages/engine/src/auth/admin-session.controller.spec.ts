@@ -103,6 +103,7 @@ describe('AdminSessionController', () => {
         'agreement:write',
         'customer:read',
         'customer:write',
+        'business:read',
       ],
     });
   });

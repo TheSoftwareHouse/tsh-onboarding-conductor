@@ -16,6 +16,7 @@ import {
 } from '../../agreements/agreement.types';
 import { type ConnectorRejectionReason } from '../../connectors/ports/connector-execution.port';
 import type { ConnectorPendingExecution } from '../../connectors/ports/connector-execution-result';
+import { BusinessEntity } from '../../businesses/entity/business.entity';
 import { CustomerEntity } from '../../customers/entity/customer.entity';
 import { OrganizationEntity } from '../../organizations/entity/organization.entity';
 import { WorkflowVersionEntity } from '../../workflows/entity/workflow-version.entity';
@@ -62,6 +63,19 @@ export class OnboardingEntity {
 
   @Column({ name: 'customer_external_id', type: 'varchar', length: 255, nullable: true })
   customerExternalId!: string | null;
+
+  @Column({ name: 'business_id', type: 'uuid', nullable: true })
+  businessId!: string | null;
+
+  @ManyToOne(() => BusinessEntity, { onDelete: 'RESTRICT', nullable: true })
+  @JoinColumn({
+    name: 'business_id',
+    foreignKeyConstraintName: 'fk_onboardings_business',
+  })
+  business!: BusinessEntity | null;
+
+  @Column({ name: 'business_external_id', type: 'varchar', length: 255, nullable: true })
+  businessExternalId!: string | null;
 
   @Column({ name: 'workflow_version_id', type: 'uuid' })
   workflowVersionId!: string;

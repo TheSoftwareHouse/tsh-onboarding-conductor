@@ -2,6 +2,7 @@ import Ajv, { type AnySchema, type ValidateFunction } from 'ajv';
 import { failSchemaValidation } from '../schema/schema-failure';
 import { getWorkflowJsonSchema } from '../schema/workflow-json-schema';
 import {
+  BUSINESS_MODE,
   CUSTOMER_MODE,
   type CompiledWorkflowDefinition,
   type CompiledWorkflowStep,
@@ -9,6 +10,7 @@ import {
   type RawWorkflowStepEdge,
   type RawWorkflowStepEdgeArm,
   type RawWorkflowTransition,
+  type WorkflowBusinessDeclaration,
   type WorkflowCustomerDeclaration,
 } from '../workflow-contract';
 import { failWorkflow, type WorkflowInvalidPath } from '../workflow-invalid.error';
@@ -344,6 +346,45 @@ export const compileWorkflowReport = (input: unknown): WorkflowCompilationReport
     };
   }
 
+  // The same derivation for the business: one publisher owns the root declaration, and a hand-written
+  // one must agree with it.
+  const businessPublishers = resolved.filter(
+    (entry) => entry.definition.publish?.(entry.config).createsBusiness === true,
+  );
+
+  if (businessPublishers.length > 1) {
+    failWorkflow('INVALID_VALUE', businessPublishers[1].path);
+  }
+
+  const authoredBusiness = definition.business;
+  let business: WorkflowBusinessDeclaration | undefined;
+
+  if (businessPublishers.length === 1) {
+    const publisher = businessPublishers[0];
+
+    // A workflow creates a business or a customer, never both; the step is the one to fix.
+    if (customer !== undefined) {
+      failWorkflow('INVALID_VALUE', publisher.path);
+    }
+
+    if (authoredBusiness !== undefined && authoredBusiness.step !== publisher.step.name) {
+      failWorkflow('INVALID_VALUE', 'business.step');
+    }
+
+    business = {
+      mode: BUSINESS_MODE.creates,
+      step:
+        entryStepByName.get(publisher.step.name) ?? failWorkflow('UNKNOWN_TARGET', 'business.step'),
+    };
+  } else if (authoredBusiness !== undefined) {
+    business = {
+      mode: authoredBusiness.mode,
+      step:
+        entryStepByName.get(authoredBusiness.step) ??
+        failWorkflow('UNKNOWN_TARGET', 'business.step'),
+    };
+  }
+
   const initialStep = definition.initial ?? definition.steps[0].name;
   const initial = entryStepByName.get(initialStep) ?? failWorkflow('INVALID_VALUE', 'initial');
 
@@ -366,6 +407,7 @@ export const compileWorkflowReport = (input: unknown): WorkflowCompilationReport
       ...(definition.scoring === undefined ? {} : { scoring: definition.scoring }),
       ...(agreements === undefined ? {} : { agreements }),
       ...(customer === undefined ? {} : { customer }),
+      ...(business === undefined ? {} : { business }),
       steps,
     },
     steps: resolved.map((entry) => ({

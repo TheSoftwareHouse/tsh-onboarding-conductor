@@ -1,5 +1,6 @@
 import Ajv, { AnySchema, type ValidateFunction } from 'ajv';
 import { normalizeWorkflowAgreements } from './agreements/agreement.normalizer';
+import { normalizeWorkflowBusiness } from './businesses/business.normalizer';
 import { normalizeWorkflowCustomer } from './customers/customer.normalizer';
 import {
   normalizeCondition,
@@ -192,6 +193,12 @@ const normalizeStepDefinition = (
   // before the binding can be checked against them.
   const agreements = normalizeWorkflowAgreements(definition, stepsByName);
   const customer = normalizeWorkflowCustomer(definition, stepsByName, initial);
+  const business = normalizeWorkflowBusiness(definition, stepsByName);
+
+  // A workflow obtains its onboarding's party one way: a customer or a business, never both.
+  if (customer !== undefined && business !== undefined) {
+    failWorkflow('INVALID_VALUE', 'business');
+  }
 
   return {
     id: definition.id,
@@ -205,6 +212,7 @@ const normalizeStepDefinition = (
     scores,
     agreements,
     ...(customer === undefined ? {} : { customer }),
+    ...(business === undefined ? {} : { business }),
   };
 };
 
