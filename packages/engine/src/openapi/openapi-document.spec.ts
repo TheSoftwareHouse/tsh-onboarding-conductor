@@ -158,8 +158,6 @@ describe('OpenAPI document', () => {
         'POST /v1/admin/workflows/compile',
         'POST /v1/admin/workflows/{workflowId}/versions/{version}/publish',
         'POST /v1/onboardings',
-        'POST /v1/onboardings/{id}/agreements',
-        'POST /v1/onboardings/{id}/agreements/{agreementId}/accept',
         'POST /v1/onboardings/{id}/documents',
         'POST /v1/onboardings/{id}/documents/{documentId}/complete',
         'POST /v1/onboardings/{id}/pending-connector/reconcile',

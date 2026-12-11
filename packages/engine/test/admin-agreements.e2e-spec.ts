@@ -307,4 +307,103 @@ describe('Admin agreements (e2e)', () => {
       await http().get(`/v1/admin/agreements/${TERMS_KEY}/workflows`).expect(401);
     });
   });
+
+  describe('POST /v1/admin/agreements with expectedVersion', () => {
+    const publish = (body: Record<string, unknown>) =>
+      authed(http().post('/v1/admin/agreements')).send(body);
+
+    const publishOk = async (body: Record<string, unknown>): Promise<Record<string, unknown>> => {
+      const response = await publish(body).expect(201);
+      publishedIds.push(response.body.id);
+
+      return response.body;
+    };
+
+    it('walks a family through 1, a stale 1 and 2', async () => {
+      const key = `${PREFIX}-expected`;
+
+      expect(await publishOk({ key, type: 'terms_and_conditions', expectedVersion: 1 })).toEqual(
+        expect.objectContaining({ key, version: 1 }),
+      );
+
+      const stale = await publish({ key, type: 'terms_and_conditions', expectedVersion: 1 }).expect(
+        409,
+      );
+
+      expect(stale.body).toEqual(
+        expect.objectContaining({
+          code: 'AGREEMENT_VERSION_MISMATCH',
+          key,
+          expectedVersion: 1,
+          currentVersion: 1,
+        }),
+      );
+
+      expect(await publishOk({ key, type: 'terms_and_conditions', expectedVersion: 2 })).toEqual(
+        expect.objectContaining({ key, version: 2 }),
+      );
+    });
+
+    it('reports the mismatch, not the type mismatch, for a taken key with another type', async () => {
+      const key = `${PREFIX}-expected-type`;
+
+      await publishOk({ key, type: 'terms_and_conditions' });
+
+      const response = await publish({ key, type: 'privacy_notice', expectedVersion: 1 }).expect(
+        409,
+      );
+
+      expect(response.body).toEqual(
+        expect.objectContaining({ code: 'AGREEMENT_VERSION_MISMATCH', currentVersion: 1 }),
+      );
+    });
+
+    it('lets exactly one of several concurrent publishes of the same version through', async () => {
+      const key = `${PREFIX}-expected-race`;
+      const racers = 5;
+
+      await publishOk({ key, type: 'terms_and_conditions', expectedVersion: 1 });
+
+      const responses = await Promise.all(
+        Array.from({ length: racers }, () =>
+          publish({ key, type: 'terms_and_conditions', expectedVersion: 2 }),
+        ),
+      );
+      const created = responses.filter((response) => response.status === 201);
+      const refused = responses.filter((response) => response.status === 409);
+
+      publishedIds.push(...created.map((response) => response.body.id));
+
+      expect(created).toHaveLength(1);
+      expect(created[0].body).toEqual(expect.objectContaining({ key, version: 2 }));
+      expect(refused).toHaveLength(racers - 1);
+      for (const response of refused) {
+        expect(['AGREEMENT_VERSION_MISMATCH', 'AGREEMENT_VERSION_CONFLICT']).toContain(
+          response.body.code,
+        );
+      }
+
+      const stored = await dataSource.query<{ version: number; current: boolean }[]>(
+        `SELECT v.version, v.agreement_version_id = a.current_version_id AS current
+           FROM agreement_versions v
+           JOIN agreements a ON a.id = v.agreement_id
+          WHERE a.key = $1
+          ORDER BY v.version`,
+        [key],
+      );
+
+      expect(stored).toEqual([
+        { version: 1, current: false },
+        { version: 2, current: true },
+      ]);
+    });
+
+    it('answers 400 for an expectedVersion below 1', async () => {
+      await publish({
+        key: `${PREFIX}-expected-zero`,
+        type: 'terms_and_conditions',
+        expectedVersion: 0,
+      }).expect(400);
+    });
+  });
 });

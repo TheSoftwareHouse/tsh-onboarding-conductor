@@ -556,7 +556,7 @@ export class AuditService {
    *
    * Writes on the caller's manager rather than opening a transaction of its own, unlike the
    * connector families above. Every one of these rows accompanies a write that must stand or fall
-   * with it - a publish's fan-out, the links an onboarding start creates, the acceptance a submit
+   * with it - a publish's version, the links an onboarding start creates, the acceptance a submit
    * applies - so a row surviving a rolled-back link would claim an agreement nobody owes.
    *
    * The actor differs by action rather than by caller: a publish is an operator's act and names
@@ -1039,7 +1039,7 @@ export class AuditService {
 
   /**
    * Allowlists agreement metadata on the way in and again on the way out, like every other
-   * family. The publish row names the family and how far the fan-out reached; a link or an
+   * family. The publish row names the family and the version; a link or an
    * acceptance names the version and what caused it. Nothing here carries the agreement's content
    * - the engine never holds it - so the allowlist exists to keep a row written by an older build
    * from surfacing a field this one does not know about.
@@ -1055,7 +1055,6 @@ export class AuditService {
         key: published.key,
         type: published.type,
         version: published.version,
-        linkedOnboardings: published.linkedOnboardings,
       };
     }
 

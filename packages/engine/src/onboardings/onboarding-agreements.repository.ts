@@ -1,16 +1,9 @@
-import { EntityManager, In } from 'typeorm';
+import { EntityManager } from 'typeorm';
 import { type AgreementLinkStatus, type AgreementType } from '../agreements/agreement.types';
 import { AgreementVersionEntity } from '../agreements/entity/agreement-version.entity';
 import { OnboardingAgreementEntity } from './entity/onboarding-agreement.entity';
-import { OnboardingEntity } from './entity/onboarding.entity';
 
-/**
- * How many onboardings one link statement carries. The publish fan-out can touch every onboarding
- * that ever accepted a family, so the array is chunked rather than sent whole — but a chunk is
- * still one statement, never one statement per onboarding. Both halves of the fan-out use it: the
- * link insert and the read that fetches the onboardings those links are for, so neither can send
- * an id list Postgres refuses to bind.
- */
+/** How many onboardings one link statement carries, so the id array never exceeds what Postgres binds. */
 const LINK_CHUNK_SIZE = 500;
 
 const PENDING_LINK: AgreementLinkStatus = 'pending';
@@ -24,25 +17,6 @@ const ACCEPTED_LINK: AgreementLinkStatus = 'accepted';
 export interface AgreementLinkResult {
   onboardingId: string;
   created: boolean;
-}
-
-/**
- * What a publish's fan-out needs of an onboarding to notify it. Deliberately narrower than the
- * row: `context` is a jsonb column that can hold the whole submitted onboarding, and a bulk
- * publish would otherwise drag every one of them into memory to send a few fields. It carries the
- * onboarding's own workflow version id — `findWorkflow` resolves through `getByVersionId` with it
- * — plus `getWorkflowKey()`/`getWorkflowVersionNumber()` for the notification log line, which
- * both read through the `workflowVersion` relation this repository loads alongside it.
- */
-export type AgreementFanOutOnboarding = Pick<
-  OnboardingEntity,
-  'id' | 'workflowVersionId' | 'status' | 'getWorkflowKey' | 'getWorkflowVersionNumber'
->;
-
-/** One onboarding that is behind on a family, with the version it did accept. */
-export interface OnboardingAcceptedVersion {
-  onboardingId: string;
-  acceptedVersion: number;
 }
 
 /** One family an onboarding holds, as accepted-versus-latest. */
@@ -113,11 +87,9 @@ export class OnboardingAgreementsRepository {
 
   /**
    * Marks the pair accepted, creating the link when the onboarding was never linked to this
-   * version. A step declaration names only a family key, so a submit resolves the latest published
-   * version, which has no link row when a version was published mid-flow — that is the path the
-   * upsert exists for, not the accept route, which refuses a pair it cannot already find. An
-   * already-accepted link keeps its original `accepted_at`, so a replayed accept does not move
-   * the timestamp.
+   * version: a submit accepts the version linked at start, and the current one only for a family
+   * the onboarding holds no link to, which is the path the upsert exists for. An already-accepted
+   * link keeps its original `accepted_at`, so a replayed submit does not move the timestamp.
    */
   async acceptLink(
     manager: EntityManager,
@@ -140,99 +112,6 @@ export class OnboardingAgreementsRepository {
     );
 
     return Object.assign(new OnboardingAgreementEntity(), rows[0]);
-  }
-
-  /**
-   * The link one onboarding holds against one published version, or `undefined` when the pair was
-   * never linked. What makes the unguarded accept route a read of an existing obligation rather
-   * than a second way to create one.
-   */
-  async findLink(
-    manager: EntityManager,
-    agreementVersion: AgreementVersionEntity,
-    onboardingId: string,
-  ): Promise<OnboardingAgreementEntity | undefined> {
-    const rows = await manager.query<OnboardingAgreementRow[]>(
-      `SELECT onboarding_id AS "onboardingId",
-              agreement_version_id AS "agreementVersionId",
-              status,
-              accepted_at AS "acceptedAt",
-              created_at AS "createdAt"
-         FROM onboarding_agreements
-        WHERE onboarding_id = $1
-          AND agreement_version_id = $2`,
-      [onboardingId, agreementVersion.agreementVersionId],
-    );
-
-    if (rows.length === 0) {
-      return undefined;
-    }
-
-    return Object.assign(new OnboardingAgreementEntity(), rows[0]);
-  }
-
-  /**
-   * Every onboarding whose highest accepted version of this agreement's family is lower than
-   * this version's own version, with that accepted version — the publish fan-out's target list
-   * and the `previousAcceptedVersion` its notification carries, in one statement for the whole
-   * set. An onboarding that never accepted the family is not behind on it and is not returned.
-   * Compares versions within one `agreement_id` directly, now that the link and the family it
-   * belongs to are two hops apart instead of joined through `key`.
-   */
-  async findOnboardingsBelowVersion(
-    manager: EntityManager,
-    agreementVersion: AgreementVersionEntity,
-  ): Promise<OnboardingAcceptedVersion[]> {
-    return manager.query<OnboardingAcceptedVersion[]>(
-      `SELECT link.onboarding_id AS "onboardingId",
-              MAX(published.version) AS "acceptedVersion"
-         FROM onboarding_agreements link
-         JOIN agreement_versions published ON published.agreement_version_id = link.agreement_version_id
-        WHERE published.agreement_id = $1
-          AND link.status = $2
-        GROUP BY link.onboarding_id
-       HAVING MAX(published.version) < $3
-        ORDER BY link.onboarding_id`,
-      [agreementVersion.agreementId, ACCEPTED_LINK, agreementVersion.version],
-    );
-  }
-
-  /**
-   * The onboardings a publish is about to notify, by id. Which onboardings those are is already
-   * known - `findOnboardingsBelowVersion` answers that - but the notification also carries each
-   * onboarding's own workflow and status, and its own workflow is the one whose notify webhook
-   * receives the event, never the publisher's. The workflow relation is loaded two levels deep so
-   * `getWorkflowKey()`/`getWorkflowVersionNumber()` resolve without a further read.
-   *
-   * Chunked on the same size as the link insert: one bind parameter per id against a statement
-   * Postgres caps at 65535 of them would otherwise fail the whole publish once a family reached
-   * that many onboardings.
-   */
-  async findOnboardings(
-    manager: EntityManager,
-    onboardingIds: readonly string[],
-  ): Promise<AgreementFanOutOnboarding[]> {
-    const repository = manager.getRepository(OnboardingEntity);
-    const onboardings: AgreementFanOutOnboarding[] = [];
-
-    for (let offset = 0; offset < onboardingIds.length; offset += LINK_CHUNK_SIZE) {
-      const chunk = onboardingIds.slice(offset, offset + LINK_CHUNK_SIZE);
-
-      onboardings.push(
-        ...(await repository.find({
-          where: { id: In([...chunk]) },
-          relations: { workflowVersion: { workflow: true } },
-          select: {
-            id: true,
-            status: true,
-            workflowVersionId: true,
-            workflowVersion: { version: true, workflow: { key: true } },
-          },
-        })),
-      );
-    }
-
-    return onboardings;
   }
 
   /**

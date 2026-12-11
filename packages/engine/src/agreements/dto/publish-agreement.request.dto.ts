@@ -1,5 +1,5 @@
-import { ApiProperty } from '@nestjs/swagger';
-import { IsIn, IsString, Matches, MaxLength } from 'class-validator';
+import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import { IsInt, IsIn, IsOptional, IsString, Matches, MaxLength, Min } from 'class-validator';
 import { AGREEMENT_TYPE_ENUM } from '../../openapi/api-enums';
 import { AGREEMENT_TYPES, type AgreementType } from '../agreement.types';
 
@@ -38,4 +38,19 @@ export class PublishAgreementRequestDto {
   })
   @IsIn(AGREEMENT_TYPES)
   type!: AgreementType;
+
+  @ApiPropertyOptional({
+    type: 'integer',
+    minimum: 1,
+    description:
+      'The version this publish must produce: `1` only starts a new family, `N` only follows a ' +
+      'family whose current version is `N - 1`. Any other outcome is refused with ' +
+      '`AGREEMENT_VERSION_MISMATCH` and nothing is published. Omit it to publish the next ' +
+      'version whatever it is.',
+    example: 2,
+  })
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  expectedVersion?: number;
 }

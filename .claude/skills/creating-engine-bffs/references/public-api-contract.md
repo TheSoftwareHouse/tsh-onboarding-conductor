@@ -9,23 +9,21 @@ the controller rather than trusting this table alone — auth is declared per ro
 
 ## Routes
 
-| Route                                                     | Auth          | A BFF                                                                                             |
-| --------------------------------------------------------- | ------------- | ------------------------------------------------------------------------------------------------- |
-| `POST /v1/onboardings`                                    | none          | calls it — body `{ workflowId }`                                                                  |
-| `GET /v1/onboardings/:id/state`                           | none          | calls it — the only customer-facing read                                                          |
-| `POST /v1/onboardings/:id/submit`                         | none          | calls it — body is the step's own fields                                                          |
-| `POST /v1/onboardings/:id/documents`                      | none          | calls it — reserve an upload                                                                      |
-| `POST /v1/onboardings/:id/documents/:docId/complete`      | none          | calls it — body `{}`                                                                              |
-| `POST /v1/onboardings/:id/review/:action`                 | Admin session | **never proxies** — an operator's decision, behind the same guard as the admin routes             |
-| `POST /v1/onboardings/:id/agreements/:agreementId/accept` | none          | calls it — empty body, `200`; the customer accepts a version the onboarding already holds         |
-| `GET /v1/health/live`                                     | none          | may use it for readiness                                                                          |
-| `GET /v1/onboardings`                                     | Admin session | **never proxies** — the admin list                                                                |
-| `GET /v1/onboardings/:id`                                 | Admin session | **never proxies** — the admin record                                                              |
-| `GET /v1/onboardings/:id/transitions`                     | Admin session | **never proxies** — there is no `/history` route; this is the admin-only successor                |
-| `GET /v1/onboardings/:id/agreements`                      | Admin session | **never proxies** — accepted-versus-latest per agreement family                                   |
-| `POST /v1/onboardings/:id/agreements`                     | Admin session | **never proxies** — an operator links a published version out of flow                             |
-| `/v1/admin/*`                                             | Admin session | **never proxies** — audit, connectors, workflows, `step-types`, `workflows/compile`, `agreements` |
-| `POST /v1/webhooks/:providerKey/callback`                 | per-adapter   | never calls — providers call this, not the BFF                                                    |
+| Route                                                | Auth          | A BFF                                                                                             |
+| ---------------------------------------------------- | ------------- | ------------------------------------------------------------------------------------------------- |
+| `POST /v1/onboardings`                               | none          | calls it — body `{ workflowId }`                                                                  |
+| `GET /v1/onboardings/:id/state`                      | none          | calls it — the only customer-facing read                                                          |
+| `POST /v1/onboardings/:id/submit`                    | none          | calls it — body is the step's own fields                                                          |
+| `POST /v1/onboardings/:id/documents`                 | none          | calls it — reserve an upload                                                                      |
+| `POST /v1/onboardings/:id/documents/:docId/complete` | none          | calls it — body `{}`                                                                              |
+| `POST /v1/onboardings/:id/review/:action`            | Admin session | **never proxies** — an operator's decision, behind the same guard as the admin routes             |
+| `GET /v1/health/live`                                | none          | may use it for readiness                                                                          |
+| `GET /v1/onboardings`                                | Admin session | **never proxies** — the admin list                                                                |
+| `GET /v1/onboardings/:id`                            | Admin session | **never proxies** — the admin record                                                              |
+| `GET /v1/onboardings/:id/transitions`                | Admin session | **never proxies** — there is no `/history` route; this is the admin-only successor                |
+| `GET /v1/onboardings/:id/agreements`                 | Admin session | **never proxies** — accepted-versus-latest per agreement family                                   |
+| `/v1/admin/*`                                        | Admin session | **never proxies** — audit, connectors, workflows, `step-types`, `workflows/compile`, `agreements` |
+| `POST /v1/webhooks/:providerKey/callback`            | per-adapter   | never calls — providers call this, not the BFF                                                    |
 
 `review/:action` takes `approve`, `reject` or `invalid` and answers `200`. It requires an operator's
 better-auth session cookie (`/v1/auth/*`, `superadmin` or an org permission), so a BFF serving customers has nothing to send it with and must not try;
@@ -34,23 +32,10 @@ exposing a review decision to a customer would be a privilege escalation.
 ## Agreements
 
 A workflow collects acceptance of an agreement family inside its own steps, and the client renders
-that from the `/state` descriptor like any other field. The public accept route exists for the
-other case: a newer version published after the customer has passed that step, which an operator
-links with the admin `POST /v1/onboardings/:id/agreements` and which the engine announces with an
-`onboarding.agreement_pending` webhook (below). The BFF then asks the customer, and records the
-answer:
-
-```
-POST /v1/onboardings/:id/agreements/:agreementId/accept   {}
-→ 200 { "onboardingId": "01a0…", "agreementId": "…", "key": "eu-b2c-terms", "version": 2, "acceptedAt": "…" }
-```
-
-Idempotent — a repeat reports the original `acceptedAt` — and not gated on the lifecycle status,
-so an approved customer can still accept new terms. Only a version the onboarding already holds can
-be accepted: anything else is `404 AGREEMENT_NOT_FOUND`, which is what keeps this open route from
-attaching arbitrary versions to an onboarding. The `agreementId` to send is the `agreement.id` from
-the webhook payload; there is no customer-facing read that lists what an onboarding owes, and the
-admin `GET /:id/agreements` that does is not the BFF's to proxy.
+that from the `/state` descriptor like any other field. That is the only way to record one: there is
+no route that links or accepts a version outside a step. To ask a customer to accept a newer version,
+start a consent-only workflow for them, with their `customerId` in the start body; it needs nothing
+beyond the start, state and submit routes. Publishing a version sends no webhook.
 
 ## Start
 
@@ -204,7 +189,7 @@ nothing here changes because of it. There is no problem+json — the skeleton's
 | ---------------------------------------------------------------------------------------- | ------ | --------------------------------------------------------------------------------- |
 | `INVALID_STEP_DATA` — carries `errors`                                                   | 400    | re-render the same step with the field errors                                     |
 | `INVALID_DOCUMENT_UPLOAD`                                                                | 400    | re-render the upload control                                                      |
-| `ONBOARDING_NOT_FOUND`, `DOCUMENT_UPLOAD_NOT_FOUND`, `AGREEMENT_NOT_FOUND`               | 404    | 404                                                                               |
+| `ONBOARDING_NOT_FOUND`, `DOCUMENT_UPLOAD_NOT_FOUND`                                      | 404    | 404                                                                               |
 | `WORKFLOW_NOT_FOUND`                                                                     | 404    | 502 — the workflow id is the BFF's own config, not the caller's input             |
 | `ONBOARDING_COMPLETED`, `MANUAL_TRANSITION_NOT_AVAILABLE`, `UNKNOWN_WORKFLOW_EVALUATION` | 409    | 409, terminal for the attempt                                                     |
 | `ONBOARDING_AWAITING_CONNECTOR` — carries `pendingConnector`                             | 409    | wait and poll `/state`; do not resubmit — neither terminal nor a re-render        |
@@ -267,10 +252,7 @@ X-Webhook-Event-Id: <uuid>          // the only header of interest — there is 
 }
 ```
 
-A second event type shares the envelope: `onboarding.agreement_pending`, sent once per link an
-operator creates out of flow, with an `onboarding` block of `{ id, workflowId, workflowVersion,
-status }` and an `agreement` block of `{ id, key, type, version, previousAcceptedVersion }` — the
-`id` there is what the accept route takes. Branch on `event.type`; both arrive at the same path.
+`onboarding.state_changed` is the only event type.
 
 Mount the receiver on the BFF's own versioned surface (`v1/webhooks/<path>`); the workflow's
 `notify.path` is the last segment. Two traps sit between that and a delivered event:

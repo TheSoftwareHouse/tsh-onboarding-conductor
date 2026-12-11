@@ -21,8 +21,7 @@ export class OnboardingAgreementResponseDto {
 
   @ApiProperty({
     format: 'uuid',
-    description:
-      'The id of the highest published version of the family: what the accept route takes.',
+    description: 'The id of the highest published version of the family.',
   })
   latestAgreementId!: string;
 
@@ -71,53 +70,6 @@ export class OnboardingAgreementsResponseDto {
       'and an onboarding holding none reads as an empty list.',
   })
   items!: OnboardingAgreementResponseDto[];
-}
-
-/** What a link call reports. `created` is false when the pair was already linked. */
-export class LinkAgreementResponseDto {
-  @ApiProperty({ format: 'uuid' })
-  onboardingId!: string;
-
-  @ApiProperty({ format: 'uuid', description: 'The published version now linked.' })
-  agreementId!: string;
-
-  @ApiProperty({ description: 'The family of the linked version.', example: 'eu-b2c-terms' })
-  key!: string;
-
-  @ApiProperty({ type: 'integer', minimum: 1, description: 'The linked version.' })
-  version!: number;
-
-  @ApiProperty({
-    type: Boolean,
-    description:
-      'Whether this call created the link. False when the pair was already linked, in which ' +
-      'case nothing was written and no notification was sent.',
-  })
-  created!: boolean;
-}
-
-/** What an acceptance reports. `acceptedAt` is the first acceptance, not the replayed one. */
-export class AcceptAgreementResponseDto {
-  @ApiProperty({ format: 'uuid' })
-  onboardingId!: string;
-
-  @ApiProperty({ format: 'uuid', description: 'The published version accepted.' })
-  agreementId!: string;
-
-  @ApiProperty({ description: 'The family of the accepted version.', example: 'eu-b2c-terms' })
-  key!: string;
-
-  @ApiProperty({ type: 'integer', minimum: 1, description: 'The accepted version.' })
-  version!: number;
-
-  @ApiProperty({
-    type: String,
-    format: 'date-time',
-    nullable: true,
-    description:
-      'When the version was first accepted; a repeated acceptance reports the original time.',
-  })
-  acceptedAt!: string | null;
 }
 
 export function toOnboardingAgreementsResponse(

@@ -127,6 +127,19 @@ afterEach(() => {
 });
 
 describe('AgreementDetailsPage', () => {
+  it('offers the next version to an operator who may write agreements', async () => {
+    renderPage(`/agreements/${KEY}`, ['agreement:read', 'agreement:write', 'workflow:read']);
+
+    expect(await screen.findByRole('button', { name: 'Publish version 4' })).toBeInTheDocument();
+  });
+
+  it('hides the publish button without agreement:write', async () => {
+    renderPage();
+
+    await screen.findByText('v3 current');
+    expect(screen.queryByRole('button', { name: /^Publish version/ })).not.toBeInTheDocument();
+  });
+
   it('shows a loading status while the first page is pending', () => {
     mockedVersions.mockReturnValue(new Promise(() => undefined));
 

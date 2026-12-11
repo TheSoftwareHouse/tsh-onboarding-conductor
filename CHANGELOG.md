@@ -12,6 +12,14 @@ One product version covers the whole monorepo. Every pull request adds its line 
 ### Added
 
 - Connectors — A KYC step of an onboarding linked to a customer sends the customer ID to the provider (Sumsub `externalUserId`, Veriff `endUserId`), so one customer is one Sumsub applicant, and a callback finds its onboarding by the park's provider reference. A submit while another onboarding of the customer waits on the connector or is in a retry answers `400 INVALID_STEP_DATA` with `KYC_CUSTOMER_VERIFICATION_IN_PROGRESS`. A reused Sumsub applicant on another level is refused with `KYC_APPLICANT_LEVEL_MISMATCH` unless the step's `connector.config` sets `existingApplicantLevel: "move"`, and a finally rejected one with `KYC_APPLICANT_FINALLY_REJECTED`. Migration `0008` adds an index on the park's connector and reference. An onboarding with no customer behaves as before.
+- Admin API and panel — `POST /v1/admin/agreements` accepts an optional `expectedVersion`, the version the
+  publish must produce; any other outcome answers `409 AGREEMENT_VERSION_MISMATCH` with `key`,
+  `expectedVersion` and `currentVersion`. The Agreements pages publish through a dialog (`agreement:write`):
+  **New agreement** and **Publish version N**
+  ([ADR 0064](docs/decisions/0064-agreement-publish-triggers-nothing.md)).
+- Documentation — A guide, "Collecting new consents", shows how to ask an existing customer to accept a new
+  agreement version: start a consent-only workflow for them (`requires-existing` root, one step whose
+  acceptance field allows only `true`). The customer's agreements list then holds both versions.
 - Admin panel — A customer opens from the **Customers** list to a details page (`/customers/:customerId`) with its external ID, creation date, every onboarding run (workflow, version, outcome; each links to the onboarding), every agreement version it accepted with its date, the document expiry ("Not known" until it is stored) and the data collected about it. Opening the collected data is written to the audit log.
 - Admin API — `GET /v1/admin/customers/:id/onboardings`, `…/agreements` and `…/data` (`customer:read`) return a customer's onboardings, one row per accepted agreement version with its own `acceptedAt`, and the collected data per onboarding. Each `…/data` call writes one `customer.data_read` audit row before answering, naming the operator, the customer and the onboarding ids and no field value, and fails without returning data when that row cannot be written. Another organization's customer is `404 CUSTOMER_NOT_FOUND`.
 - Admin panel — A **Customers** page under Monitor, for operators with `customer:read`, lists the organization's customers 20 to a page, newest first: customer ID, external ID, creation date and the status of the latest onboarding. One search box finds a customer by its ID or part of its external ID, and the search stays in the URL.
@@ -100,6 +108,21 @@ One product version covers the whole monorepo. Every pull request adds its line 
   rotate the master key, restart every process with the new key in `ENCRYPTION_KEY` and the old one
   in `ENCRYPTION_KEY_PREVIOUS` (Story 4.3).
 - Decisions — [ADR 0062](docs/decisions/0062-customer-detail-reads.md) (customer detail reads) is Accepted; the customer detail it describes shipped in #131.
+- **Breaking:** Admin API and Onboarding API — Agreements are accepted only in workflow steps, and publishing a version touches no onboarding
+  ([ADR 0064](docs/decisions/0064-agreement-publish-triggers-nothing.md)). To ask a customer to accept a new
+  version, start a consent-only workflow for them (guide "Collecting new consents").
+  - `POST /v1/admin/agreements` no longer links the new version to onboardings that accepted an older one and
+    writes no `agreement.linked` row for them; `linkedOnboardings` is gone from the response and from the
+    `agreement.version_published` audit metadata.
+  - `POST /v1/onboardings/:id/agreements` (the operator's link), `POST /v1/onboardings/:id/agreements/:agreementId/accept`
+    (the public accept), the `onboarding.agreement_pending` webhook event and the `AGREEMENT_NOT_FOUND` error are
+    removed. The admin panel used none of them.
+  - Submitting the step that declares an agreement accepts the version the onboarding was linked to at start,
+    not the family's newest. An onboarding that sees a version published mid-flow accepts the one it started
+    with and reads `outdated`.
+  - `GET /v1/onboardings?agreementStatus=outdated` stays per onboarding, so an older onboarding keeps reading
+    `outdated` after the customer accepts in a new one; `GET /v1/admin/customers/:id/agreements` shows what the
+    customer accepted.
 - **Breaking:** Admin API — `GET /v1/admin/agreements` now lists agreement families (`key`, `type`,
   `currentVersion`, `versionCount`, `usedByCount`, `lastPublishedAt`; filters `search` and `type`) instead of
   every published version. Read versions from `GET /v1/admin/agreements/:key/versions`, which answers

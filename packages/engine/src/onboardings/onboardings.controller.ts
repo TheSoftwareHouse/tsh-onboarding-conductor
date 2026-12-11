@@ -23,7 +23,6 @@ import {
   ApiProduces,
   ApiTags,
 } from '@nestjs/swagger';
-import { AgreementNotFoundException } from '../agreements/errors/agreement-not-found.exception';
 import { AgreementNotPublishedException } from '../agreements/errors/agreement-not-published.exception';
 import { ApiFailureAuditFilter } from '../audit/api-failure-audit.filter';
 import { AdminRoute } from '../auth/admin-route.decorator';
@@ -55,14 +54,9 @@ import { ListAdminOnboardingsResponseDto } from './dto/list-admin-onboardings.re
 import { ListOnboardingTransitionsResponseDto } from './dto/list-onboarding-transitions.response.dto';
 import { CreateOnboardingDto } from './dto/create-onboarding.dto';
 import { CreateOnboardingResponseDto } from './dto/create-onboarding.response.dto';
-import { LinkAgreementRequestDto } from './dto/link-agreement.request.dto';
 import { ManualReviewResponseDto } from './dto/manual-review.response.dto';
 import { ReconcilePendingConnectorResponseDto } from './dto/reconcile-pending-connector.response.dto';
-import {
-  AcceptAgreementResponseDto,
-  LinkAgreementResponseDto,
-  OnboardingAgreementsResponseDto,
-} from './dto/onboarding-agreements.response.dto';
+import { OnboardingAgreementsResponseDto } from './dto/onboarding-agreements.response.dto';
 import { OnboardingStateResponseDto } from './dto/onboarding-state.response.dto';
 import { ReserveDocumentUploadDto } from './dto/reserve-document-upload.dto';
 import {
@@ -353,48 +347,6 @@ export class OnboardingsController {
     return this.onboardingStateService.getState(id);
   }
 
-  // Unguarded on purpose, like the handlers above: accepting an agreement is the end user's own
-  // action from their own flow, which carries no operator identity. It is also not gated on the
-  // lifecycle status — an approved customer still has to be able to accept new terms.
-  @Post(':id/agreements/:agreementId/accept')
-  @HttpCode(200)
-  @ApiTags(API_TAGS.onboardingFlow.name)
-  @ApiOperation({
-    operationId: 'acceptOnboardingAgreement',
-    summary: 'Accept an agreement version',
-    description:
-      'Records that the end customer accepted one published version the onboarding already ' +
-      'holds, typically the `latestAgreementId` of a family `GET /v1/onboardings/{id}/agreements` ' +
-      'reports as `outdated` or `not_accepted`. Idempotent: a repeat reports the original ' +
-      '`acceptedAt`, and `200` says nothing is created beyond the recorded acceptance. Not gated ' +
-      'on the lifecycle status, so an approved customer can still accept new terms. Only a ' +
-      'version the onboarding is already linked to can be accepted, which is what keeps this open ' +
-      'route from being a way to attach arbitrary versions to an onboarding.',
-  })
-  @OnboardingIdParam()
-  @ApiParam({
-    name: 'agreementId',
-    format: 'uuid',
-    description: 'The published version to accept.',
-  })
-  @ApiOkResponse({
-    type: AcceptAgreementResponseDto,
-    description: 'The acceptance, with when it was first recorded.',
-  })
-  @ApiErrorResponses(OnboardingNotFoundException, {
-    exception: AgreementNotFoundException,
-    args: [],
-    description:
-      'No published version has this id, or the onboarding does not hold it: the pair must ' +
-      "already be linked by a start, a submit, a publish or an operator's link.",
-  })
-  acceptAgreement(
-    @Param('id') id: string,
-    @Param('agreementId') agreementId: string,
-  ): Promise<AcceptAgreementResponseDto> {
-    return this.onboardingsService.acceptAgreement(id, agreementId);
-  }
-
   // Admin read surface. The end user's own POST handlers above and `:id/state` stay public: they
   // serve the onboarding flow, which has no operator identity. `review` and everything below are
   // guarded, so the guard is stated per route rather than on the controller.
@@ -522,34 +474,6 @@ export class OnboardingsController {
   @ApiErrorResponses(OnboardingNotFoundException)
   listAgreements(@Param('id') id: string): Promise<OnboardingAgreementsResponseDto> {
     return this.onboardingsService.listAgreements(id);
-  }
-
-  // 200 rather than 201: the call is idempotent, so a retry that created nothing must not report
-  // a creation. The body says which of the two happened.
-  @Post(':id/agreements')
-  @AdminRoute({ resource: 'agreement', action: 'write' })
-  @HttpCode(200)
-  @ApiTags(API_TAGS.adminOnboardings.name)
-  @ApiOperation({
-    operationId: 'linkOnboardingAgreement',
-    summary: 'Link a published agreement version to an onboarding',
-    description:
-      'Links one published version to the onboarding as pending, out of band of any step the ' +
-      "customer is walking, and notifies the workflow's notify webhook with " +
-      '`onboarding.agreement_pending`. Idempotent: a pair already linked reports `created: false` ' +
-      'and sends nothing, which is why the response is `200` rather than `201`.',
-  })
-  @OnboardingIdParam()
-  @ApiOkResponse({
-    type: LinkAgreementResponseDto,
-    description: 'The link, and whether this call created it.',
-  })
-  @ApiErrorResponses(VALIDATION_ERROR, OnboardingNotFoundException, AgreementNotFoundException)
-  linkAgreement(
-    @Param('id') id: string,
-    @Body() dto: LinkAgreementRequestDto,
-  ): Promise<LinkAgreementResponseDto> {
-    return this.onboardingsService.linkAgreement(id, dto.agreementId);
   }
 
   // 200 rather than 201: nothing is created; the body says which of three things happened.

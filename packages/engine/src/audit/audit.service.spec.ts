@@ -2319,7 +2319,6 @@ describe('AuditService', () => {
           key: 'eu-b2c-terms',
           type: 'terms_and_conditions',
           version: 2,
-          linkedOnboardings: 7,
         },
       });
 
@@ -2334,7 +2333,6 @@ describe('AuditService', () => {
           key: 'eu-b2c-terms',
           type: 'terms_and_conditions',
           version: 2,
-          linkedOnboardings: 7,
         },
         before: null,
         after: null,
@@ -2354,7 +2352,6 @@ describe('AuditService', () => {
           key: 'eu-b2c-terms',
           type: 'terms_and_conditions',
           version: 1,
-          linkedOnboardings: 0,
         },
       });
 
@@ -2365,7 +2362,7 @@ describe('AuditService', () => {
     });
 
     it.each([
-      ['agreement.linked', 'version_published'],
+      ['agreement.linked', 'onboarding_start'],
       ['agreement.accepted', 'step_submit'],
     ] as const)(
       'files %s against the onboarding it happened to, as the engine',
@@ -2473,7 +2470,6 @@ describe('AuditService', () => {
               key: 'eu-b2c-terms',
               type: 'terms_and_conditions',
               version: 2,
-              linkedOnboardings: 7,
               smuggled: 'should-not-surface',
             },
             before: null,
@@ -2494,7 +2490,6 @@ describe('AuditService', () => {
         key: 'eu-b2c-terms',
         type: 'terms_and_conditions',
         version: 2,
-        linkedOnboardings: 7,
       });
     });
   });

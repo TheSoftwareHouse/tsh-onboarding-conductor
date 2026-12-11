@@ -3,13 +3,12 @@ import { AGREEMENT_TYPE_ENUM } from '../../openapi/api-enums';
 import { PaginatedMetaResponseDto } from '../../pagination';
 import { type AgreementType } from '../agreement.types';
 import type { AgreementVersionEntity } from '../entity/agreement-version.entity';
-import type { PublishedAgreement } from '../agreements.service';
 
 /** One published version, as every agreement endpoint reports it. */
 export class AgreementResponseDto {
   @ApiProperty({
     format: 'uuid',
-    description: "The version's own id: what a link, and the accept route, name.",
+    description: "The version's own id, as an onboarding's agreement link names it.",
   })
   id!: string;
 
@@ -34,20 +33,8 @@ export class AgreementResponseDto {
   publishedAt!: string;
 }
 
-/**
- * What a publish reports back. `linkedOnboardings` counts only the links this publish actually
- * created — an onboarding already holding the new version is not counted and was not notified.
- */
-export class PublishAgreementResponseDto extends AgreementResponseDto {
-  @ApiProperty({
-    type: 'integer',
-    minimum: 0,
-    description:
-      'Onboardings this publish linked the new version to as pending, each of which was ' +
-      'notified. One already holding the version is neither counted nor notified.',
-  })
-  linkedOnboardings!: number;
-}
+/** What a publish reports back: the published version, nothing about onboardings. */
+export class PublishAgreementResponseDto extends AgreementResponseDto {}
 
 /** One published version of a family, with whether it is the family's current one. */
 export class AgreementVersionResponseDto extends AgreementResponseDto {
@@ -79,12 +66,9 @@ export function toAgreementResponse(agreement: AgreementVersionEntity): Agreemen
 }
 
 export function toPublishAgreementResponse(
-  published: PublishedAgreement,
+  agreement: AgreementVersionEntity,
 ): PublishAgreementResponseDto {
-  return {
-    ...toAgreementResponse(published.agreement),
-    linkedOnboardings: published.linkedOnboardings,
-  };
+  return toAgreementResponse(agreement);
 }
 
 export function toAgreementVersionResponse(

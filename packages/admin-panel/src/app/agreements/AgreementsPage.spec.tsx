@@ -6,6 +6,7 @@ import { createQueryClient } from '@/services/query-client/create-query-client';
 import { NuqsAdapter } from 'nuqs/adapters/react-router/v8';
 import { BrowserRouter } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { AccessContext, type Access } from '@/lib/use-access';
 import { ApiError } from '@/services/api/api-error';
 import {
   fetchAgreementFamilies,
@@ -23,6 +24,16 @@ vi.mock('@/api/agreements/agreement-families', async (importOriginal) => {
 });
 
 const mockedFetchAgreementFamilies = vi.mocked(fetchAgreementFamilies);
+
+const ALL_ACCESS: Access = {
+  can: () => true,
+  canInOrganization: () => true,
+  isSuperadmin: false,
+  organizationRole: 'admin',
+  platformRole: null,
+};
+
+let access: Access = ALL_ACCESS;
 
 function defaultQueryFilters(
   overrides: Partial<AgreementFamilyQueryFilters> = {},
@@ -86,7 +97,9 @@ function renderPage(initialPath = '/agreements', queryClient?: QueryClient): voi
     <BrowserRouter>
       <NuqsAdapter>
         <QueryClientProvider client={client}>
-          <AgreementsPage eyebrow="Build" title="Agreements" />
+          <AccessContext.Provider value={access}>
+            <AgreementsPage eyebrow="Build" title="Agreements" />
+          </AccessContext.Provider>
         </QueryClientProvider>
       </NuqsAdapter>
     </BrowserRouter>,
@@ -110,9 +123,24 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  access = ALL_ACCESS;
 });
 
 describe('AgreementsPage', () => {
+  it('offers New agreement to an operator who may write agreements', async () => {
+    await renderReady([TERMS]);
+
+    expect(screen.getByRole('button', { name: 'New agreement' })).toBeInTheDocument();
+  });
+
+  it('hides New agreement without agreement:write', async () => {
+    access = { ...ALL_ACCESS, can: (permission) => permission !== 'agreement:write' };
+
+    await renderReady([TERMS]);
+
+    expect(screen.queryByRole('button', { name: 'New agreement' })).not.toBeInTheDocument();
+  });
+
   it('shows a loading status and disables controls while the initial request is pending', () => {
     mockedFetchAgreementFamilies.mockReturnValueOnce(new Promise(() => undefined));
 
