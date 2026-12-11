@@ -15,16 +15,25 @@ export type AuthChangeSession =
   | null
   | undefined;
 
+/** The stored fields of an API key the audit row names; never the hashed `key`. */
+export type StoredApiKey = { name: string | null; start: string | null; referenceId: string };
+
+/** What `hooks.before` read about the target of a call that deletes the record naming it. */
+export interface BeforeCallTarget {
+  /** The user whose session the call deletes. */
+  targetUserId?: string;
+  /** The API key the call deletes, whose delete answers only `{ success }`. */
+  deletedApiKey?: StoredApiKey;
+}
+
 type Fields = Record<string, unknown>;
 
-type Source = {
+type Source = BeforeCallTarget & {
   body: Fields;
   returned: Fields;
   session: AuthChangeSession;
   /** The session the call issued, when it replaced the caller's own. */
   newSession: AuthChangeSession;
-  /** The target's user id, read before a call that deletes the record naming it. */
-  targetUserId?: string;
 };
 
 type Target = {
@@ -45,6 +54,8 @@ type Mapping = {
   endsCallerSession?: boolean;
   /** The call deletes the session token in its body, so whose session it was is read before it runs. */
   deletesBodySession?: boolean;
+  /** The call deletes the API key in its body, so its label and organisation are read before it runs. */
+  deletesBodyApiKey?: boolean;
 };
 
 const asFields = (value: unknown): Fields =>
@@ -139,15 +150,19 @@ function isTotpEnrolment({ returned, newSession }: Source): boolean {
 
 /**
  * An API key call. The plugin answers create and update with the stored key, so its id, label and
- * start are read from there; delete answers only `{ success }`, so the id alone comes from the
- * body. The plain `key` the create response also carries is never read, so it cannot reach the row.
+ * start are read from there; delete answers only `{ success }`, so the id comes from the body and
+ * the rest from the key read before the call removed it. The plain `key` the create response also
+ * carries is never read, so it cannot reach the row.
  */
-const apiKeyTarget = ({ returned, body }: Source): Target => ({
+const apiKeyTarget = ({ returned, body, deletedApiKey }: Source): Target => ({
   resourceId: asString(returned.id) ?? asString(body.keyId),
   metadata: metadataOf({
-    name: asString(returned.name),
-    start: asString(returned.start),
-    organizationId: asString(returned.referenceId) ?? asString(body.organizationId),
+    name: asString(returned.name) ?? asString(deletedApiKey?.name),
+    start: asString(returned.start) ?? asString(deletedApiKey?.start),
+    organizationId:
+      asString(returned.referenceId) ??
+      asString(deletedApiKey?.referenceId) ??
+      asString(body.organizationId),
     // Disabling a key stops it verifying, so an update must tell that apart from a rename.
     enabled: asBoolean(body.enabled),
   }),
@@ -204,12 +219,12 @@ const MAPPINGS: Record<string, Mapping> = {
     resourceType: 'api_key',
     target: apiKeyTarget,
   },
-  // Revoke is a delete. The key's label is not read first: the id names the key, and the create row
-  // already holds its label.
+  // Revoke is a delete, so the row names the key's label and organisation as read before the call.
   '/api-key/delete': {
     action: 'auth.api_key_revoked',
     resourceType: 'api_key',
     target: apiKeyTarget,
+    deletesBodyApiKey: true,
   },
   '/admin/create-user': {
     action: 'auth.user_created',
@@ -325,6 +340,11 @@ export function findSessionTokenToRead(path: string, body: unknown): string | un
     : undefined;
 }
 
+/** The id of the API key a call is about to delete, so the key can be read first. */
+export function findApiKeyIdToRead(path: string, body: unknown): string | undefined {
+  return findMapping(path)?.deletesBodyApiKey === true ? asString(asFields(body).keyId) : undefined;
+}
+
 /** Whether a call is audited, decided before the session is read so other calls cost nothing. */
 export function isAuditedCall(
   path: string,
@@ -369,7 +389,7 @@ export function toAuthChangeEvent(
   returned: unknown,
   session: AuthChangeSession,
   newSession?: AuthChangeSession,
-  targetUserId?: string,
+  beforeCall?: BeforeCallTarget,
 ): AuthChangeEvent | null {
   const mapping = findMapping(path);
 
@@ -382,7 +402,8 @@ export function toAuthChangeEvent(
     returned: asFields(returned),
     session,
     newSession,
-    targetUserId,
+    targetUserId: beforeCall?.targetUserId,
+    deletedApiKey: beforeCall?.deletedApiKey,
   };
 
   if (mapping.applies && !mapping.applies(source)) {

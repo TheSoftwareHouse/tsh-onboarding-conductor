@@ -177,6 +177,8 @@ describe('auditAuthChange', () => {
 describe('BeforeCallStore', () => {
   const REVOKE_ALL_PATH = '/admin/revoke-user-sessions';
   const REVOKE_ONE_PATH = '/admin/revoke-user-session';
+  const API_KEY_DELETE_PATH = '/api-key/delete';
+  const STORED_API_KEY = { name: 'Billing service', start: 'osk_ab', referenceId: 'org-1' };
   let errorLog: jest.SpyInstance;
 
   const reads = (overrides: Partial<BeforeCallReads> = {}): jest.Mocked<BeforeCallReads> =>
@@ -184,6 +186,7 @@ describe('BeforeCallStore', () => {
       readSession: jest.fn().mockResolvedValue(SESSION),
       findSessionUserId: jest.fn().mockResolvedValue('u-1'),
       findPlatformRole: jest.fn().mockResolvedValue('user'),
+      findApiKey: jest.fn().mockResolvedValue(STORED_API_KEY),
       ...overrides,
     }) as jest.Mocked<BeforeCallReads>;
 
@@ -239,7 +242,46 @@ describe('BeforeCallStore', () => {
 
     expect(r.readSession).not.toHaveBeenCalled();
     expect(r.findSessionUserId).not.toHaveBeenCalled();
+    expect(r.findApiKey).not.toHaveBeenCalled();
   });
+
+  it('reads the API key a revoke deletes, and nothing else', async () => {
+    const store = new BeforeCallStore();
+    const request = {};
+    const r = reads();
+
+    await store.remember(API_KEY_DELETE_PATH, request, { keyId: 'key-1' }, r);
+
+    expect(r.findApiKey).toHaveBeenCalledWith('key-1');
+    expect(r.readSession).not.toHaveBeenCalled();
+    expect(store.take(request)).toEqual({ deletedApiKey: STORED_API_KEY });
+  });
+
+  it('leaves the key unread when no key has the id', async () => {
+    const store = new BeforeCallStore();
+    const request = {};
+
+    await store.remember(
+      API_KEY_DELETE_PATH,
+      request,
+      { keyId: 'gone' },
+      reads({ findApiKey: jest.fn().mockResolvedValue(null) }),
+    );
+
+    expect(store.take(request)).toEqual({ deletedApiKey: undefined });
+  });
+
+  it.each(['/api-key/create', '/api-key/update'])(
+    'reads no key for %s, which answers with the key itself',
+    async (path) => {
+      const store = new BeforeCallStore();
+      const r = reads();
+
+      await store.remember(path, {}, { keyId: 'key-1' }, r);
+
+      expect(r.findApiKey).not.toHaveBeenCalled();
+    },
+  );
 
   it('reads nothing for a call with no request', async () => {
     const store = new BeforeCallStore();
@@ -473,6 +515,7 @@ describe('BeforeCallStore platform role', () => {
       readSession: jest.fn(),
       findSessionUserId: jest.fn(),
       findPlatformRole: jest.fn().mockResolvedValue(role),
+      findApiKey: jest.fn(),
     }) as jest.Mocked<BeforeCallReads>;
 
   it('remembers the role a set-role call replaces', async () => {

@@ -334,11 +334,13 @@ describe('Organisation API keys (e2e)', () => {
       resource_id: created.id,
       metadata: { name: 'Audited', start: created.start, organizationId: admin.organizationId },
     });
+    // The delete answers only `{ success }`; the label and organisation were read before it ran.
     expect(rows.find((row) => row.action === 'auth.api_key_revoked')).toMatchObject({
       actor_type: 'operator',
       actor_id: admin.userId,
       resource_type: 'api_key',
       resource_id: created.id,
+      metadata: { name: 'Audited', start: created.start, organizationId: admin.organizationId },
     });
     const refusals = rows.filter(
       (row) => row.action === 'auth.permission_missing' && row.actor_id === manager.userId,

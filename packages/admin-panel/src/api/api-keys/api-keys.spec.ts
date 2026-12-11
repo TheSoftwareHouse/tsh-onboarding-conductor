@@ -13,18 +13,10 @@ beforeEach(() => {
 });
 
 describe('api-keys', () => {
-  it('lists the organization keys newest first without any extra field, even a key', async () => {
+  it('asks the engine for the organization keys newest first, without any extra field, even a key', async () => {
     mockedFetch.mockResolvedValue({
       data: {
         apiKeys: [
-          {
-            id: 'old',
-            name: 'Old',
-            start: 'osk_a',
-            enabled: true,
-            createdAt: '2026-01-01T00:00:00.000Z',
-            hash: 'x',
-          },
           {
             id: 'new',
             name: 'New',
@@ -33,6 +25,14 @@ describe('api-keys', () => {
             createdAt: '2026-02-01T00:00:00.000Z',
             hash: 'y',
             key: 'osk_leaked',
+          },
+          {
+            id: 'old',
+            name: 'Old',
+            start: 'osk_a',
+            enabled: true,
+            createdAt: '2026-01-01T00:00:00.000Z',
+            hash: 'x',
           },
         ],
         total: 2,
@@ -44,7 +44,12 @@ describe('api-keys', () => {
 
     expect(mockedFetch).toHaveBeenCalledWith('/api-key/list', {
       method: 'GET',
-      query: { organizationId: 'org-1', configId: 'organization' },
+      query: {
+        organizationId: 'org-1',
+        configId: 'organization',
+        sortBy: 'createdAt',
+        sortDirection: 'desc',
+      },
     });
     expect(keys.map((key) => key.id)).toEqual(['new', 'old']);
     expect(keys[0]).not.toHaveProperty('key');

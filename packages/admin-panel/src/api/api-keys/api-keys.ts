@@ -38,18 +38,21 @@ const listApiKeysResponseSchema = z.object({ apiKeys: z.array(apiKeySummarySchem
 
 const createdApiKeySchema = apiKeySummarySchema.extend({ key: z.string() });
 
-/** The organization's keys, newest first. */
+/** The organization's keys, newest first, as the engine orders them. */
 export async function listApiKeys(organizationId: string): Promise<ApiKeySummary[]> {
   const data = await unwrap(
     authClient.$fetch<unknown>('/api-key/list', {
       method: 'GET',
-      query: { organizationId, configId: API_KEY_CONFIG_ID },
+      query: {
+        organizationId,
+        configId: API_KEY_CONFIG_ID,
+        sortBy: 'createdAt',
+        sortDirection: 'desc',
+      },
     }),
     'Unable to load the API keys.',
   );
-  return listApiKeysResponseSchema
-    .parse(data)
-    .apiKeys.sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime());
+  return listApiKeysResponseSchema.parse(data).apiKeys;
 }
 
 /** Hands the new key, secret included, to the caller; the panel keeps it in component state only. */

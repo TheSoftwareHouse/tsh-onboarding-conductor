@@ -6,7 +6,11 @@ import { httpClient } from '@/services/api/http-client';
 /** The engine path this module reads, beside the only code that requests it. */
 export const ADMIN_SESSION_ENDPOINT = '/v1/admin/session';
 
-/** Mirrors the engine's `ADMIN_PERMISSION_STATEMENTS`, as `resource:action`. */
+/**
+ * Mirrors the engine's `ADMIN_PERMISSION_STATEMENTS`, as `resource:action`, except `apiKey`: the
+ * engine declares it there for the organization plugin, but only better-auth's own endpoints check
+ * it, so the panel lists it with the organization statements below.
+ */
 export const ENGINE_PERMISSIONS = [
   'onboarding:read',
   'onboarding:review',
