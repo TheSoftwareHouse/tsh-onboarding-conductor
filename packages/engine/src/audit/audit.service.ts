@@ -16,6 +16,8 @@ import {
   CONNECTOR_OUTCOME_ACTIONS,
   CONNECTOR_SETTINGS_ACTIONS,
   CONNECTOR_SETTINGS_RESOURCE_TYPE,
+  ORGANIZATION_SETTINGS_ACTIONS,
+  ORGANIZATION_SETTINGS_RESOURCE_TYPE,
   CUSTOMER_AUDIT_ACTIONS,
   CUSTOMER_DATA_DELIVERY_ACTIONS,
   CUSTOMER_AUDIT_RESOURCE_TYPE,
@@ -60,6 +62,9 @@ import {
   type ConnectorSettingsAuditAction,
   type ConnectorSettingsAuditInput,
   type ConnectorSettingsAuditMetadata,
+  type OrganizationSettingsAuditAction,
+  type OrganizationSettingsAuditInput,
+  type OrganizationSettingsAuditMetadata,
   type CustomerAuditAction,
   type CustomerAuditInput,
   type CustomerDataDeliveredAuditInput,
@@ -306,6 +311,37 @@ export class AuditService {
         resourceType: ADMIN_ACCESS_RESOURCE_TYPE,
         resourceId: input.resourceId,
         metadata: this.filterAdminAccessMetadata(input.metadata),
+        before: null,
+        after: null,
+        hashPrev: null,
+        hashSelf: null,
+      }),
+    );
+  }
+
+  /**
+   * Records one change to an organisation setting.
+   *
+   * Writes in its own transaction, like `logConnectorSettingsChange`: the settings write it
+   * follows already committed, so this row has no other work to join. Metadata is limited to
+   * `setting`, `from` and `to` by {@link OrganizationSettingsAuditMetadata} and re-filtered on
+   * the way in.
+   */
+  async logOrganizationSettingsChange(
+    dataSource: DataSource,
+    input: OrganizationSettingsAuditInput,
+  ): Promise<unknown> {
+    this.assertOrganizationSettingsChangeAllowed(input.action);
+
+    return dataSource.transaction((manager) =>
+      this.repository.insert(manager, {
+        actorType: 'operator',
+        actorId: input.actorId === '' ? ADMIN_ACCESS_UNKNOWN_ACTOR : input.actorId,
+        action: input.action,
+        entryType: getAuditEntryType(input.action),
+        resourceType: ORGANIZATION_SETTINGS_RESOURCE_TYPE,
+        resourceId: input.resourceId,
+        metadata: this.filterOrganizationSettingsMetadata(input.metadata),
         before: null,
         after: null,
         hashPrev: null,
@@ -844,6 +880,10 @@ export class AuditService {
       return this.filterConnectorSettingsMetadata(metadata as ConnectorSettingsAuditMetadata);
     }
 
+    if (action !== undefined && this.isOrganizationSettingsAction(action)) {
+      return this.filterOrganizationSettingsMetadata(metadata as OrganizationSettingsAuditMetadata);
+    }
+
     if (action !== undefined && this.isWorkflowAction(action)) {
       return this.filterWorkflowMetadata(metadata as WorkflowConnectorSelectionAuditMetadata);
     }
@@ -1018,6 +1058,13 @@ export class AuditService {
     metadata: ConnectorSettingsAuditMetadata,
   ): ConnectorSettingsAuditMetadata {
     return { connectorId: metadata.connectorId, keys: metadata.keys };
+  }
+
+  /** Allowlists organisation-settings metadata on the way in and again on the way out. */
+  private filterOrganizationSettingsMetadata(
+    metadata: OrganizationSettingsAuditMetadata,
+  ): OrganizationSettingsAuditMetadata {
+    return { setting: metadata.setting, from: metadata.from, to: metadata.to };
   }
 
   /** Allowlists workflow connector-selection metadata on the way in and again on the way out. */
@@ -1340,6 +1387,12 @@ export class AuditService {
     }
   }
 
+  private assertOrganizationSettingsChangeAllowed(action: OrganizationSettingsAuditAction): void {
+    if (!isAuditAction(ORGANIZATION_SETTINGS_ACTIONS, action)) {
+      throw new Error(`Unsupported organization settings audit action: ${action}`);
+    }
+  }
+
   private assertWorkflowChangeAllowed(action: WorkflowAuditAction): void {
     if (!isAuditAction(WORKFLOW_ACTIONS, action)) {
       throw new Error(`Unsupported workflow audit action: ${action}`);
@@ -1418,6 +1471,10 @@ export class AuditService {
 
   private isConnectorSettingsAction(action: string): action is ConnectorSettingsAuditAction {
     return isAuditAction(CONNECTOR_SETTINGS_ACTIONS, action);
+  }
+
+  private isOrganizationSettingsAction(action: string): action is OrganizationSettingsAuditAction {
+    return isAuditAction(ORGANIZATION_SETTINGS_ACTIONS, action);
   }
 
   private isWorkflowAction(action: string): action is WorkflowAuditAction {

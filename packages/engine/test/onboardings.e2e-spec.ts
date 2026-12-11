@@ -3861,6 +3861,7 @@ describe('OnboardingsController (e2e)', () => {
       { name: '0007_drop_agreements_workflow_id_2056406400000' },
       { name: '0008_index_onboardings_pending_connector_reference_2056492800000' },
       { name: '0009_customer_data_deliveries_2056579200000' },
+      { name: '0010_organization_settings_2056665600000' },
     ]);
 
     const tables = await dataSource.query(
@@ -3886,6 +3887,7 @@ describe('OnboardingsController (e2e)', () => {
       { table_name: 'onboarding_agreements' },
       { table_name: 'onboarding_documents' },
       { table_name: 'onboardings' },
+      { table_name: 'organization_settings' },
       { table_name: 'otp_challenges' },
       { table_name: 'workflow_connector_selections' },
       { table_name: 'workflow_versions' },
