@@ -14,17 +14,11 @@ import {
   ConnectorExecutionResult,
   type ConnectorPendingExecution,
 } from '../connectors/ports/connector-execution-result';
-import type { AgreementEntity } from '../agreements/entity/agreement.entity';
-import type { AgreementVersionEntity } from '../agreements/entity/agreement-version.entity';
 import { OnboardingEntity } from '../onboardings/entity/onboarding.entity';
 import { generateUuidV7 } from '../utils/uuid.util';
 import { Workflow } from '../workflows/domain/workflow';
 import { CallbackSignatureVerifier } from './callback-signature/callback-signature.verifier';
-import {
-  WebhookEventType,
-  createAgreementPendingWebhookEventPayload,
-  createWebhookEventPayload,
-} from './webhook-event';
+import { WebhookEventType, createWebhookEventPayload } from './webhook-event';
 import type { WebhookEventPayload } from './webhook-event';
 import { AsyncCallbackAuthenticationFailedException } from './errors/async-callback-authentication-failed.exception';
 import { AsyncCallbackProviderKeyInvalidException } from './errors/async-callback-provider-key-invalid.exception';
@@ -52,20 +46,6 @@ type WebhookLifecycleOnboarding = Pick<
   'id' | 'status' | 'currentStep' | 'completedAt' | 'getWorkflowKey' | 'getWorkflowVersionNumber'
 > &
   Partial<Pick<OnboardingEntity, 'getLifecycleTakenTransition' | 'getPreMutationWebhookSnapshot'>>;
-
-/**
- * What an agreement notification needs of the onboarding. Narrower than the lifecycle shape on
- * purpose: the event says nothing about where the onboarding stands in its workflow.
- */
-type WebhookAgreementOnboarding = Pick<
-  OnboardingEntity,
-  'id' | 'status' | 'getWorkflowKey' | 'getWorkflowVersionNumber'
->;
-
-/** The version's own id, its number, and the family fields — `key`, `type` — it carries. */
-type WebhookAgreementVersion = Pick<AgreementVersionEntity, 'agreementVersionId' | 'version'> & {
-  agreement: Pick<AgreementEntity, 'key' | 'type'>;
-};
 
 type WebhookPolicyProvider = Pick<
   Workflow,
@@ -280,7 +260,7 @@ export class WebhookService {
 
   private async recordNotificationSuppressed(
     onboardingId: string,
-    operation: 'notify' | 'notify_error' | 'notify_agreement_pending',
+    operation: 'notify' | 'notify_error',
     eventType: WebhookEventType,
   ): Promise<void> {
     if (!this.auditService) {
@@ -380,59 +360,6 @@ export class WebhookService {
       );
     } catch (error) {
       await this.logNotifyFailure(error, onboarding.id, WebhookEventType.ONBOARDING_STATE_CHANGED);
-    }
-  }
-
-  /**
-   * An agreement version is owed by an onboarding that is not walking the step which collects
-   * it. There is no taken transition to consult, so the endpoint comes from the workflow's root
-   * `webhook.notify` declaration — the same resolution `notifyError` makes.
-   */
-  async notifyAgreementPending(
-    onboarding: WebhookAgreementOnboarding,
-    workflow: WebhookPolicyProvider,
-    agreement: WebhookAgreementVersion,
-    previousAcceptedVersion: number | null,
-  ): Promise<void> {
-    const notifyWebhook = workflow.getRootNotifyWebhook();
-    if (!notifyWebhook) {
-      this.logger.debug(
-        `CLIENT_WEBHOOK_NOTIFICATION_SUPPRESSED onboardingId=${onboarding.id} operation=notify_agreement_pending reason=no_configured_webhook`,
-      );
-      await this.recordNotificationSuppressed(
-        onboarding.id,
-        'notify_agreement_pending',
-        WebhookEventType.ONBOARDING_AGREEMENT_PENDING,
-      );
-      return;
-    }
-
-    const payload = createAgreementPendingWebhookEventPayload({
-      eventId: generateUuidV7(),
-      occurredAt: new Date(),
-      onboarding: {
-        id: onboarding.id,
-        workflowId: onboarding.getWorkflowKey(),
-        workflowVersion: onboarding.getWorkflowVersionNumber(),
-        status: onboarding.status,
-      },
-      agreement: {
-        id: agreement.agreementVersionId,
-        key: agreement.agreement.key,
-        type: agreement.agreement.type,
-        version: agreement.version,
-        previousAcceptedVersion,
-      },
-    });
-
-    try {
-      await this.persistAndEnqueue(onboarding.id, payload, notifyWebhook);
-    } catch (error) {
-      await this.logNotifyFailure(
-        error,
-        onboarding.id,
-        WebhookEventType.ONBOARDING_AGREEMENT_PENDING,
-      );
     }
   }
 

@@ -1,6 +1,6 @@
 import { NotFoundException } from '@nestjs/common';
 
-/** The `key` a caller named matches no agreement family; `AGREEMENT_NOT_FOUND` is the unknown version id. */
+/** The `key` a caller named matches no agreement family. */
 export class AgreementFamilyNotFoundException extends NotFoundException {
   static readonly apiDescription = 'No agreement family has this key.';
 

@@ -156,55 +156,19 @@ describe('OnboardingsController', () => {
       expect(listAgreements).toHaveBeenCalledWith('onboarding-id');
     });
 
-    it('links the agreement the body names to the onboarding in the route param', async () => {
-      const link = {
-        onboardingId: 'onboarding-id',
-        agreementId: 'agreement-id',
-        key: 'eu-b2c-terms',
-        version: 2,
-        created: true,
-      };
-      const linkAgreement = jest.fn().mockResolvedValue(link);
-      const controller = createController({ linkAgreement });
+    // Reading an onboarding's agreements is an operator action. Read off the metadata rather than
+    // trusted to a reviewer's eye.
+    it.each([['listAgreements', true]])(
+      'guards %s with the admin session: %s',
+      (handler, guarded) => {
+        const guards = Reflect.getMetadata(
+          '__guards__',
+          OnboardingsController.prototype[handler as keyof OnboardingsController],
+        );
 
-      await expect(
-        controller.linkAgreement('onboarding-id', { agreementId: 'agreement-id' }),
-      ).resolves.toBe(link);
-      expect(linkAgreement).toHaveBeenCalledWith('onboarding-id', 'agreement-id');
-    });
-
-    it('accepts the agreement both route params name', async () => {
-      const acceptance = {
-        onboardingId: 'onboarding-id',
-        agreementId: 'agreement-id',
-        key: 'eu-b2c-terms',
-        version: 2,
-        acceptedAt: '2026-03-01T00:00:00.000Z',
-      };
-      const acceptAgreement = jest.fn().mockResolvedValue(acceptance);
-      const controller = createController({ acceptAgreement });
-
-      await expect(controller.acceptAgreement('onboarding-id', 'agreement-id')).resolves.toBe(
-        acceptance,
-      );
-      expect(acceptAgreement).toHaveBeenCalledWith('onboarding-id', 'agreement-id');
-    });
-
-    // The guard placement is the security decision this feature turns on: linking and reading are
-    // operator actions, while accepting is the end user's own, from a flow that holds no operator
-    // identity. Read off the metadata rather than trusted to a reviewer's eye.
-    it.each([
-      ['listAgreements', true],
-      ['linkAgreement', true],
-      ['acceptAgreement', false],
-    ])('guards %s with the admin session: %s', (handler, guarded) => {
-      const guards = Reflect.getMetadata(
-        '__guards__',
-        OnboardingsController.prototype[handler as keyof OnboardingsController],
-      );
-
-      expect((guards ?? []).includes(AdminSessionGuard)).toBe(guarded);
-    });
+        expect((guards ?? []).includes(AdminSessionGuard)).toBe(guarded);
+      },
+    );
   });
 
   describe('export', () => {

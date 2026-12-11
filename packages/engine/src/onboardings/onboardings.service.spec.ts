@@ -451,7 +451,6 @@ describe('OnboardingsService', () => {
 
     await harness.service.start({ workflowId: 'terms-workflow' });
 
-    expect(harness.onboardingWebhookService.notifyAgreementPending).not.toHaveBeenCalled();
     expect(harness.onboardingWebhookService.notify).toHaveBeenCalledTimes(1);
   });
 
@@ -514,9 +513,12 @@ describe('OnboardingsService', () => {
     await harness.service.submit('onboarding-id', { acceptedTerms: true });
 
     expect(harness.workflow.findStepAgreements).toHaveBeenCalledWith('accept_terms');
-    expect(harness.agreementsService.findLatestForKeys).toHaveBeenCalledWith(manager, [
-      'eu-b2c-terms',
-    ]);
+    expect(harness.agreementsService.findForOnboarding).toHaveBeenCalledWith(
+      manager,
+      onboarding.id,
+      ['eu-b2c-terms'],
+    );
+    expect(harness.agreementsService.findLatestForKeys).not.toHaveBeenCalled();
     expect(harness.onboardingAgreementsRepository.acceptLink).toHaveBeenCalledWith(
       manager,
       terms,
@@ -583,7 +585,7 @@ describe('OnboardingsService', () => {
 
     await harness.service.submit('onboarding-id', { contactAddress: 'person@example.com' });
 
-    expect(harness.agreementsService.findLatestForKeys).not.toHaveBeenCalled();
+    expect(harness.agreementsService.findForOnboarding).not.toHaveBeenCalled();
     expect(harness.onboardingAgreementsRepository.acceptLink).not.toHaveBeenCalled();
   });
 
@@ -2303,170 +2305,6 @@ describe('OnboardingsService', () => {
 
       await expect(harness.service.listAgreements('missing')).rejects.toThrow(NotFoundException);
       expect(harness.onboardingAgreementsRepository.findSummaries).not.toHaveBeenCalled();
-    });
-
-    it('links a named version as pending and notifies once the transaction has committed', async () => {
-      const onboarding = createOnboarding({ id: 'onboarding-1' });
-      const terms = createAgreement({ id: 'agreement-terms-v2', version: 2 });
-      const harness = createHarness({
-        onboarding,
-        agreement: terms,
-        agreementSummaries: [
-          createAgreementSummary({ key: 'eu-b2c-terms', latestVersion: 2, acceptedVersion: 1 }),
-        ],
-      });
-
-      await expect(
-        harness.service.linkAgreement('onboarding-1', 'agreement-terms-v2'),
-      ).resolves.toEqual({
-        onboardingId: 'onboarding-1',
-        agreementId: 'agreement-terms-v2',
-        key: 'eu-b2c-terms',
-        version: 2,
-        created: true,
-      });
-
-      expect(harness.agreementsService.getById).toHaveBeenCalledWith(manager, 'agreement-terms-v2');
-      expect(harness.agreementsService.linkPending).toHaveBeenCalledWith(
-        manager,
-        terms,
-        'onboarding-1',
-        'manual',
-      );
-      expect(harness.onboardingWebhookService.notifyAgreementPending).toHaveBeenCalledWith(
-        onboarding,
-        harness.workflow,
-        terms,
-        1,
-      );
-      expect(harness.transactionOrder).toEqual([
-        'transaction:start',
-        'agreement:link',
-        'agreement:summaries',
-        'transaction:resolved',
-        'notifyAgreementPending:called',
-      ]);
-    });
-
-    it('enqueues no second notification when the pair was already linked', async () => {
-      const harness = createHarness({
-        onboarding: createOnboarding({ id: 'onboarding-1' }),
-        agreement: createAgreement({ id: 'agreement-terms-v2', version: 2 }),
-      });
-      (harness.agreementsService.linkPending as jest.Mock).mockResolvedValue(false);
-
-      await expect(
-        harness.service.linkAgreement('onboarding-1', 'agreement-terms-v2'),
-      ).resolves.toMatchObject({ created: false });
-
-      expect(harness.onboardingWebhookService.notifyAgreementPending).not.toHaveBeenCalled();
-      expect(harness.onboardingAgreementsRepository.findSummaries).not.toHaveBeenCalled();
-    });
-
-    it('keeps a committed link when the onboarding revision no longer loads', async () => {
-      const harness = createHarness({
-        onboarding: createOnboarding({ id: 'onboarding-1' }),
-        agreement: createAgreement({ id: 'agreement-terms-v2', version: 2 }),
-      });
-      (harness.workflowRegistryService.getByVersionId as jest.Mock).mockRejectedValue(
-        new Error('WORKFLOW_NOT_FOUND'),
-      );
-
-      await expect(
-        harness.service.linkAgreement('onboarding-1', 'agreement-terms-v2'),
-      ).resolves.toMatchObject({ created: true });
-
-      expect(harness.onboardingWebhookService.notifyAgreementPending).not.toHaveBeenCalled();
-    });
-
-    it('refuses to link a version that matches no published row', async () => {
-      const harness = createHarness({ onboarding: createOnboarding({ id: 'onboarding-1' }) });
-      (harness.agreementsService.getById as jest.Mock).mockRejectedValue(
-        new NotFoundException({ code: 'AGREEMENT_NOT_FOUND' }),
-      );
-
-      await expect(harness.service.linkAgreement('onboarding-1', 'missing')).rejects.toThrow(
-        NotFoundException,
-      );
-      expect(harness.agreementsService.linkPending).not.toHaveBeenCalled();
-      expect(harness.onboardingWebhookService.notifyAgreementPending).not.toHaveBeenCalled();
-    });
-
-    it('accepts a version on an approved onboarding, which still owes new terms', async () => {
-      const onboarding = createOnboarding({
-        id: 'onboarding-1',
-        status: 'approved',
-        completedAt: new Date('2026-03-01T00:00:00.000Z'),
-      });
-      const terms = createAgreement({ id: 'agreement-terms-v2', version: 2 });
-      const harness = createHarness({ onboarding, agreement: terms });
-
-      const response = await harness.service.acceptAgreement('onboarding-1', 'agreement-terms-v2');
-
-      expect(response).toEqual({
-        onboardingId: 'onboarding-1',
-        agreementId: 'agreement-terms-v2',
-        key: 'eu-b2c-terms',
-        version: 2,
-        acceptedAt: expect.any(String),
-      });
-      expect(harness.onboardingAgreementsRepository.findLink).toHaveBeenCalledWith(
-        manager,
-        terms,
-        'onboarding-1',
-      );
-      expect(harness.onboardingAgreementsRepository.acceptLink).toHaveBeenCalledWith(
-        manager,
-        terms,
-        'onboarding-1',
-        expect.any(Date),
-      );
-      expect(harness.auditService.logAgreement).toHaveBeenCalledWith(manager, {
-        action: 'agreement.accepted',
-        resourceId: 'onboarding-1',
-        metadata: {
-          agreementId: 'agreement-terms-v2',
-          key: 'eu-b2c-terms',
-          version: 2,
-          origin: 'manual',
-        },
-      });
-      expect(harness.transactionOrder).toEqual([
-        'transaction:start',
-        'agreement:accept',
-        'audit:agreement',
-        'transaction:resolved',
-      ]);
-    });
-
-    it('refuses to accept a version the onboarding was never linked to', async () => {
-      const terms = createAgreement({ id: 'agreement-terms-v2', version: 2 });
-      const harness = createHarness({
-        onboarding: createOnboarding({ id: 'onboarding-1' }),
-        agreement: terms,
-      });
-      (harness.onboardingAgreementsRepository.findLink as jest.Mock).mockResolvedValue(undefined);
-
-      await expect(
-        harness.service.acceptAgreement('onboarding-1', 'agreement-terms-v2'),
-      ).rejects.toThrow(NotFoundException);
-
-      expect(harness.onboardingAgreementsRepository.findLink).toHaveBeenCalledWith(
-        manager,
-        terms,
-        'onboarding-1',
-      );
-      expect(harness.onboardingAgreementsRepository.acceptLink).not.toHaveBeenCalled();
-      expect(harness.auditService.logAgreement).not.toHaveBeenCalled();
-    });
-
-    it('refuses to accept against an onboarding that does not exist', async () => {
-      const harness = createHarness();
-
-      await expect(harness.service.acceptAgreement('missing', 'agreement-1')).rejects.toThrow(
-        NotFoundException,
-      );
-      expect(harness.onboardingAgreementsRepository.acceptLink).not.toHaveBeenCalled();
     });
   });
 

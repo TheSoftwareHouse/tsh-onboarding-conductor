@@ -14,6 +14,7 @@ import { type AgreementType } from './agreement.types';
 import { AgreementEntity } from './entity/agreement.entity';
 import { AgreementVersionEntity } from './entity/agreement-version.entity';
 import { AgreementTypeMismatchException } from './errors/agreement-type-mismatch.exception';
+import { AgreementVersionMismatchException } from './errors/agreement-version-mismatch.exception';
 
 /** What the family listing narrows on, beside the inherited `page`/`limit` window. */
 export interface AgreementFamilyFilters extends Partial<PaginationWindow> {
@@ -84,6 +85,8 @@ export class AgreementsRepository {
    * `WorkflowsRepository.publishFromFiles` uses for the same reason: `DO NOTHING` never trusts the
    * candidate id it just tried, because a concurrent insert may have won it first.
    *
+   * `expectedVersion` is checked before the type comparison and again after the insert; a mismatch rolls back (ADR 0064).
+   *
    * That re-read is also the type check. `type` belongs to the family, so a publish naming an
    * existing `key` under another type is refused — and it is refused here, after the insert,
    * rather than by a lookup before it: a check that ran first would pass for two concurrent
@@ -103,6 +106,7 @@ export class AgreementsRepository {
     manager: EntityManager,
     key: string,
     type: AgreementType,
+    expectedVersion?: number,
   ): Promise<AgreementVersionEntity> {
     const organizationId = await this.organizationsRepository.getDefaultId(manager);
 
@@ -113,9 +117,18 @@ export class AgreementsRepository {
       [generateUuidV7(), key, type, organizationId],
     );
 
-    const [{ id: agreementId, type: storedType }] = await manager.query<
-      { id: string; type: AgreementType }[]
-    >(`SELECT id, type FROM agreements WHERE key = $1::varchar`, [key]);
+    const [{ id: agreementId, type: storedType, current_version: currentVersion }] =
+      await manager.query<{ id: string; type: AgreementType; current_version: number | null }[]>(
+        `SELECT a.id, a.type,
+                (SELECT MAX(v.version) FROM agreement_versions v WHERE v.agreement_id = a.id) AS current_version
+           FROM agreements a
+          WHERE a.key = $1::varchar`,
+        [key],
+      );
+
+    if (expectedVersion !== undefined && expectedVersion !== (currentVersion ?? 0) + 1) {
+      throw new AgreementVersionMismatchException(key, expectedVersion, currentVersion);
+    }
 
     if (storedType !== type) {
       throw new AgreementTypeMismatchException(key, storedType, type);
@@ -129,6 +142,14 @@ export class AgreementsRepository {
        RETURNING agreement_version_id, agreement_id, version, published_at, created_at`,
       [generateUuidV7(), agreementId],
     );
+
+    if (expectedVersion !== undefined && version.version !== expectedVersion) {
+      throw new AgreementVersionMismatchException(
+        key,
+        expectedVersion,
+        version.version > 1 ? version.version - 1 : null,
+      );
+    }
 
     await manager.query(`UPDATE agreements SET current_version_id = $1::uuid WHERE id = $2::uuid`, [
       version.agreement_version_id,
@@ -169,14 +190,41 @@ export class AgreementsRepository {
     return new Map(rows.map((row) => [row.key, toAgreementVersion(row, row.key, row.type)]));
   }
 
-  /** One published version by its own id, or `undefined` when the id matches no row. */
-  async findById(manager: EntityManager, id: string): Promise<AgreementVersionEntity | undefined> {
-    const version = await manager.getRepository(AgreementVersionEntity).findOne({
-      where: { agreementVersionId: id },
-      relations: { agreement: true },
-    });
+  /**
+   * The version of each family a submit records for this onboarding: the highest version it is
+   * linked to, or the family's current one when it holds no link (ADR 0064). A key with nothing
+   * published is absent from the map, as in `findLatestForKeys`.
+   */
+  async findForOnboarding(
+    manager: EntityManager,
+    onboardingId: string,
+    keys: readonly string[],
+  ): Promise<Map<string, AgreementVersionEntity>> {
+    if (keys.length === 0) {
+      return new Map();
+    }
 
-    return version ?? undefined;
+    const rows = await manager.query<LatestAgreementVersionRow[]>(
+      `SELECT DISTINCT ON (agreement.key)
+              agreement.key AS key,
+              agreement.type AS type,
+              version.agreement_version_id AS agreement_version_id,
+              version.agreement_id AS agreement_id,
+              version.version AS version,
+              version.published_at AS published_at,
+              version.created_at AS created_at
+         FROM agreements agreement
+         JOIN agreement_versions version ON version.agreement_id = agreement.id
+         LEFT JOIN onboarding_agreements link
+           ON link.agreement_version_id = version.agreement_version_id
+          AND link.onboarding_id = $2::uuid
+        WHERE agreement.key = ANY($1::text[])
+          AND (link.onboarding_id IS NOT NULL OR version.agreement_version_id = agreement.current_version_id)
+        ORDER BY agreement.key, (link.onboarding_id IS NOT NULL) DESC, version.version DESC`,
+      [[...keys], onboardingId],
+    );
+
+    return new Map(rows.map((row) => [row.key, toAgreementVersion(row, row.key, row.type)]));
   }
 
   /** One family by its key, or `undefined` when the key matches no row. */
