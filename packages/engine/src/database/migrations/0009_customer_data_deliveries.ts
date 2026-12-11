@@ -1,7 +1,7 @@
 import { MigrationInterface, QueryRunner } from 'typeorm';
 
 /**
- * Customer data deliveries (ADR 0064): one row per acknowledged delivery of a customer's data to
+ * Customer data deliveries (ADR 0066): one row per acknowledged delivery of a customer's data to
  * the client's system. The table is new, so there is nothing to backfill. Runs in TypeORM's one
  * transaction; `lock_timeout` turns a blocked lock into a failed boot instead of a hang.
  */

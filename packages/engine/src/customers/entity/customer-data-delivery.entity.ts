@@ -4,7 +4,7 @@ import { OrganizationEntity } from '../../organizations/entity/organization.enti
 import { CustomerEntity } from './customer.entity';
 
 /**
- * One acknowledged delivery of a customer's data to the client's system (ADR 0064). Written in the
+ * One acknowledged delivery of a customer's data to the client's system (ADR 0066). Written in the
  * submit transaction of the step that sent it; a failed delivery leaves no row.
  */
 @Entity({ name: 'customer_data_deliveries' })
