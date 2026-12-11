@@ -2659,8 +2659,8 @@ unverified secret), `auth.two_factor_enabled` (a `/two-factor/verify-totp` that 
 session, which is how enrolment differs from a sign-in verification),
 `auth.two_factor_backup_codes_generated` and `_disabled`; and `auth.api_key_created`, `_updated` and `_revoked`
 (`/api-key/create`, `/update` and `/delete` of the `@better-auth/api-key` plugin, ADR 0064; resource type `api_key`,
-metadata `name`, `start` and `organizationId`, plus `enabled` on an update that set it, never the key; a delete answers only `{ success }`, so the revoked
-row carries the key id alone). The row's
+metadata `name`, `start` and `organizationId`, plus `enabled` on an update that set it, never the key; a delete answers only `{ success }`, so `hooks.before`
+reads the key's `name`, `start` and organisation before the revoke removes it). The row's
 `actorId` is the session's user. better-auth 1.7.25 gives the after hook no session, so for a listed
 path only it reads one with a separate `auth.api.getSession` call (never `getSessionFromCtx`, which
 writes `Set-Cookie` headers into the response being sent), falling back to the session the call

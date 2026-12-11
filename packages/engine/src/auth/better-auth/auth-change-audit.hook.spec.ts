@@ -1,4 +1,5 @@
 import {
+  findApiKeyIdToRead,
   findSessionTokenToRead,
   isAuditedCall,
   isAuditedPath,
@@ -184,16 +185,30 @@ describe('toAuthChangeEvent', () => {
       expect(event?.metadata).not.toHaveProperty('enabled');
     });
 
-    it('maps delete to the id in the body, as the call returns only success', () => {
+    it('maps delete to the id in the body and the key read before the call removed it', () => {
       expect(
-        toAuthChangeEvent('/api-key/delete', { keyId: 'key-1' }, { success: true }, SESSION),
+        toAuthChangeEvent('/api-key/delete', { keyId: 'key-1' }, { success: true }, SESSION, null, {
+          deletedApiKey: { name: 'Billing service', start: 'osk_ab', referenceId: 'org-1' },
+        }),
       ).toEqual({
         action: 'auth.api_key_revoked',
         actorId: 'operator-id',
         resourceType: 'api_key',
         resourceId: 'key-1',
-        metadata: {},
+        metadata: { name: 'Billing service', start: 'osk_ab', organizationId: 'org-1' },
       });
+    });
+
+    it('still names the revoked key by id when it could not be read first', () => {
+      expect(
+        toAuthChangeEvent('/api-key/delete', { keyId: 'key-1' }, { success: true }, SESSION),
+      ).toMatchObject({ action: 'auth.api_key_revoked', resourceId: 'key-1', metadata: {} });
+    });
+
+    it('reads the key first only for a delete, which answers without it', () => {
+      expect(findApiKeyIdToRead('/api-key/delete', { keyId: 'key-1' })).toBe('key-1');
+      expect(findApiKeyIdToRead('/api-key/update', { keyId: 'key-1' })).toBeUndefined();
+      expect(findApiKeyIdToRead('/api-key/delete', {})).toBeUndefined();
     });
 
     it.each(['/api-key/create', '/api-key/update', '/api-key/delete'])(
@@ -312,7 +327,7 @@ describe('toAuthChangeEvent', () => {
         { success: true },
         SESSION,
         null,
-        'u-1',
+        { targetUserId: 'u-1' },
       );
 
       expect(event).toEqual({

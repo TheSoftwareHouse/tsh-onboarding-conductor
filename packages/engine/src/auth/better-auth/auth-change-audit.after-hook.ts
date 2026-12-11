@@ -5,6 +5,7 @@ import type { AuthChangeAuditPort } from '../auth-change-audit.port';
 import { findPlatformRoleChange } from '../domain/superadmin-membership';
 import { NO_ORGANIZATION_ACCESS_CODE } from './session-access.hook';
 import {
+  findApiKeyIdToRead,
   findSessionTokenToRead,
   isAuditedCall,
   isAuditedPath,
@@ -12,6 +13,8 @@ import {
   toAuthChangeEvent,
   toPasswordResetEvent,
   type AuthChangeSession,
+  type BeforeCallTarget,
+  type StoredApiKey,
 } from './auth-change-audit.hook';
 
 /** What the `hooks.after` middleware hands over; plain values, so no better-auth type is loaded. */
@@ -25,10 +28,9 @@ export interface AuthChangeCall {
   beforeCall?: BeforeCall;
 }
 
-/** Read by `hooks.before`: the caller's session and the target's user id, for a call that deletes either, and the role a platform role change would replace. */
-export interface BeforeCall {
+/** Read by `hooks.before`: the caller's session and the target (a session's user or an API key), for a call that deletes either, and the role a platform role change would replace. */
+export interface BeforeCall extends BeforeCallTarget {
   session?: AuthChangeSession;
-  targetUserId?: string;
   /** The target's stored platform role; set only when the call changes a role and the user exists. */
   previousRole?: string | null;
 }
@@ -39,6 +41,8 @@ export interface BeforeCallReads {
   findSessionUserId(token: string): Promise<string | null>;
   /** The platform role stored for a user, or undefined when there is no such user. */
   findPlatformRole(userId: string): Promise<string | null | undefined>;
+  /** The stored API key with this id, or null when there is none. */
+  findApiKey(keyId: string): Promise<StoredApiKey | null>;
 }
 
 export interface AuthChangeDeps {
@@ -83,7 +87,7 @@ export async function auditAuthChange(call: AuthChangeCall, deps: AuthChangeDeps
       call.returned,
       session,
       call.newSession,
-      call.beforeCall?.targetUserId,
+      call.beforeCall,
     );
 
     if (event) {
@@ -96,8 +100,8 @@ export async function auditAuthChange(call: AuthChangeCall, deps: AuthChangeDeps
 
 /**
  * Carries what `hooks.before` read to `hooks.after`, for a call that deletes the session the after
- * hook would read or the one naming its target. Keyed by the request better-auth hands both hooks,
- * so concurrent calls never mix.
+ * hook would read, the one naming its target, or the API key it names. Keyed by the request
+ * better-auth hands both hooks, so concurrent calls never mix.
  */
 export class BeforeCallStore {
   private readonly byRequest = new WeakMap<object, BeforeCall>();
@@ -111,11 +115,15 @@ export class BeforeCallStore {
   ): Promise<void> {
     const token = findSessionTokenToRead(path, body);
     const roleTargetId = findPlatformRoleChange(path, body, undefined)?.userId;
+    const apiKeyId = findApiKeyIdToRead(path, body);
 
     if (
       typeof request !== 'object' ||
       request === null ||
-      (!readsCallerBeforeCall(path) && token === undefined && roleTargetId === undefined)
+      (!readsCallerBeforeCall(path) &&
+        token === undefined &&
+        roleTargetId === undefined &&
+        apiKeyId === undefined)
     ) {
       return;
     }
@@ -127,6 +135,8 @@ export class BeforeCallStore {
           token === undefined ? undefined : ((await reads.findSessionUserId(token)) ?? undefined),
         previousRole:
           roleTargetId === undefined ? undefined : await reads.findPlatformRole(roleTargetId),
+        deletedApiKey:
+          apiKeyId === undefined ? undefined : ((await reads.findApiKey(apiKeyId)) ?? undefined),
       });
     } catch (error: unknown) {
       reportFailure(path, error);

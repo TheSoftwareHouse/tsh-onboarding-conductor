@@ -128,6 +128,21 @@ function createStoreLookups(pool: Pool) {
 
       return (rows[0]?.userId as string | undefined) ?? null;
     },
+    // Never the hashed `key`: the revoke row names the key, it does not carry it.
+    async findApiKey(keyId: string) {
+      const { rows } = await pool.query(
+        'SELECT "name", "start", "referenceId" FROM "apikey" WHERE "id" = $1',
+        [keyId],
+      );
+
+      return rows[0]
+        ? {
+            name: rows[0].name as string | null,
+            start: rows[0].start as string | null,
+            referenceId: rows[0].referenceId as string,
+          }
+        : null;
+    },
     async deleteSessionsOf(userId: string) {
       await pool.query('DELETE FROM "session" WHERE "userId" = $1', [userId]);
     },
@@ -371,6 +386,7 @@ export async function createBetterAuth(
           readSession: () => readSession(ctx.headers),
           findSessionUserId: (token) => store.findSessionUserId(token),
           findPlatformRole: (userId) => store.findPlatformRole(userId),
+          findApiKey: (keyId) => store.findApiKey(keyId),
         });
       }),
       after: api.createAuthMiddleware(async (ctx) => {
