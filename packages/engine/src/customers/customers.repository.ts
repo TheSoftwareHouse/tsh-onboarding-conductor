@@ -69,6 +69,17 @@ export class CustomersRepository {
     ]);
   }
 
+  /**
+   * Serializes identity-verification submits of one customer for the rest of the transaction, so
+   * two onboardings cannot both open a provider applicant for the same customer. The key is hashed
+   * in SQL; a collision between two ids only makes their transactions wait for each other.
+   */
+  async lockCustomerVerification(manager: EntityManager, customerId: string): Promise<void> {
+    await manager.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [
+      `customer-verification:${customerId}`,
+    ]);
+  }
+
   /** @throws CustomerExternalIdTakenError when the organization already has that external id. */
   async create(manager: EntityManager, input: CreateCustomerInput): Promise<CustomerEntity> {
     const repository = manager.getRepository(CustomerEntity);

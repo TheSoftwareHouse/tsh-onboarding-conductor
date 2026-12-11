@@ -1,4 +1,4 @@
-import { EncryptionMasterKeyFingerprint0008 } from './migrations/0008_encryption_master_key_fingerprint';
+import { EncryptionMasterKeyFingerprint0014 } from './migrations/0014_encryption_master_key_fingerprint';
 
 // Sits beside the migrations directory rather than in it: the migrations glob loads every file
 // there as a migration, and a spec is not one.
@@ -8,18 +8,19 @@ const normalize = (sql: string): string => sql.replace(/\s+/g, ' ').trim();
 const runMigration = async (direction: 'up' | 'down'): Promise<string[]> => {
   const query = jest.fn<Promise<unknown>, [string]>(async () => undefined);
 
-  await new EncryptionMasterKeyFingerprint0008()[direction]({ query } as never);
+  await new EncryptionMasterKeyFingerprint0014()[direction]({ query } as never);
 
   return query.mock.calls.map(([sql]) => normalize(sql));
 };
 
-describe('0008_encryption_master_key_fingerprint', () => {
+describe('0014_encryption_master_key_fingerprint', () => {
   it('is named for TypeORM to run it in sequence', () => {
-    expect(EncryptionMasterKeyFingerprint0008.name).toBe('EncryptionMasterKeyFingerprint0008');
-    const { name } = new EncryptionMasterKeyFingerprint0008();
+    expect(EncryptionMasterKeyFingerprint0014.name).toBe('EncryptionMasterKeyFingerprint0014');
+    const { name } = new EncryptionMasterKeyFingerprint0014();
 
-    expect(name).toBe('0008_encryption_master_key_fingerprint_2056492800000');
-    expect(Number(name.slice(-13))).toBeGreaterThan(2056406400000);
+    expect(name).toBe('0014_encryption_master_key_fingerprint_2057011200000');
+    // After 0008 on develop and 0009–0013, which open pull requests already claim.
+    expect(Number(name.slice(-13))).toBeGreaterThan(2056924800000);
   });
 
   it('sets lock_timeout before anything else in both directions', async () => {

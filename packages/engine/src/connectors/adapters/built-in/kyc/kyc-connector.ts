@@ -29,8 +29,11 @@ import type {
 } from '../../../resolvers/awaiting-callback-connector.resolver';
 import type { CompletedOnboardingDocumentResolver } from '../../../resolvers/completed-onboarding-document.resolver';
 import {
+  KYC_APPLICANT_FINALLY_REJECTED,
+  KYC_APPLICANT_LEVEL_MISMATCH,
   KYC_ATTEMPT_COUNT_FIELD,
   KYC_CUSTOMER_MESSAGE_FIELD,
+  KYC_CUSTOMER_VERIFICATION_IN_PROGRESS,
   KYC_DOCUMENT_UNSUPPORTED_ERROR,
   KYC_OUTCOME_FIELD,
   KYC_REASON_CODES_FIELD,
@@ -45,6 +48,9 @@ import {
   type KycAppliedEvaluation,
 } from './kyc-outcome';
 import {
+  KycApplicantFinallyRejectedError,
+  KycApplicantInReviewError,
+  KycApplicantLevelMismatchError,
   type KycCallbackEvent,
   KycDocumentUnsupportedError,
   type KycProvider,
@@ -135,12 +141,72 @@ export abstract class KycConnector<
       return ConnectorExecutionResult.invalid();
     }
 
+    const { customerId } = input.execution;
+    // Every document-bearing submission names at least one document; the refusal sits on the first.
+    const firstDocumentField = submission.documents[0].sourceField;
+
+    if (
+      customerId !== null &&
+      (await this.awaitingCallbackConnectorResolver.hasOpenVerification({
+        customerId,
+        connectorId: this.id,
+        excludeOnboardingId: input.execution.onboardingId,
+      }))
+    ) {
+      this.logger.log(
+        `KYC_CUSTOMER_VERIFICATION_IN_PROGRESS connectorId=${this.id} ` +
+          `onboardingId=${input.execution.onboardingId} customerId=${customerId}`,
+      );
+
+      return ConnectorExecutionResult.invalidData(
+        { [firstDocumentField]: [KYC_CUSTOMER_VERIFICATION_IN_PROGRESS] },
+        { [ConnectorExecutionMetadataFlag.RETRYABLE_INVALID_DATA]: true },
+      );
+    }
+
     try {
       const receipt = await this.provider.submit(settings, submission);
 
       // The executor copies the reference into the persisted pending connector.
       return ConnectorExecutionResult.accepted({ providerReference: receipt.providerReference });
     } catch (error: unknown) {
+      if (error instanceof KycApplicantLevelMismatchError) {
+        this.logger.log(
+          `KYC_APPLICANT_LEVEL_MISMATCH connectorId=${this.id} ` +
+            `onboardingId=${input.execution.onboardingId} applicantLevel=${error.applicantLevel} ` +
+            `levelName=${error.levelName}`,
+        );
+
+        return ConnectorExecutionResult.invalidData(
+          { [firstDocumentField]: [KYC_APPLICANT_LEVEL_MISMATCH] },
+          { [ConnectorExecutionMetadataFlag.RETRYABLE_INVALID_DATA]: true },
+        );
+      }
+
+      if (error instanceof KycApplicantInReviewError) {
+        this.logger.log(
+          `KYC_CUSTOMER_VERIFICATION_IN_PROGRESS connectorId=${this.id} ` +
+            `onboardingId=${input.execution.onboardingId}`,
+        );
+
+        return ConnectorExecutionResult.invalidData(
+          { [firstDocumentField]: [KYC_CUSTOMER_VERIFICATION_IN_PROGRESS] },
+          { [ConnectorExecutionMetadataFlag.RETRYABLE_INVALID_DATA]: true },
+        );
+      }
+
+      if (error instanceof KycApplicantFinallyRejectedError) {
+        this.logger.log(
+          `KYC_APPLICANT_FINALLY_REJECTED connectorId=${this.id} ` +
+            `onboardingId=${input.execution.onboardingId}`,
+        );
+
+        return ConnectorExecutionResult.invalidData(
+          { [firstDocumentField]: [KYC_APPLICANT_FINALLY_REJECTED] },
+          { [ConnectorExecutionMetadataFlag.RETRYABLE_INVALID_DATA]: true },
+        );
+      }
+
       if (!(error instanceof KycDocumentUnsupportedError)) {
         throw error;
       }
@@ -168,27 +234,16 @@ export abstract class KycConnector<
     const settings = await this.connectorSettingsService.resolve(this);
     const event = await this.provider.parseCallback(input, settings);
 
-    // The provider echoes whatever id it was given; a value that is not a UUID can match no
-    // onboarding and must not reach a UUID column as a cast error.
-    if (!isUUID(event.onboardingId)) {
-      throw new ConnectorCallbackAlreadyAppliedError(event.onboardingId, this.id);
-    }
+    const resolvedConnector = await this.resolveCallbackConnector(event);
 
-    const resolvedConnector = await this.awaitingCallbackConnectorResolver.findConnector({
-      onboardingId: event.onboardingId,
-      connectorId: this.id,
-    });
-
-    if (!resolvedConnector) {
-      throw new ConnectorCallbackAlreadyAppliedError(event.onboardingId, this.id);
-    }
+    const onboardingId = resolvedConnector.onboarding.id;
 
     if (!event.actionable) {
       this.logger.debug(
-        `KYC_CALLBACK_ACKNOWLEDGED connectorId=${this.id} onboardingId=${event.onboardingId}`,
+        `KYC_CALLBACK_ACKNOWLEDGED connectorId=${this.id} onboardingId=${onboardingId}`,
       );
 
-      return this.buildParkedResult(event.onboardingId, resolvedConnector);
+      return this.buildParkedResult(onboardingId, resolvedConnector);
     }
 
     // A late decision for a session the operator's provider switch (or a retry) has since
@@ -202,13 +257,50 @@ export abstract class KycConnector<
       event.providerReference !== parkedReference
     ) {
       this.logger.log(
-        `KYC_CALLBACK_SUPERSEDED connectorId=${this.id} onboardingId=${event.onboardingId}`,
+        `KYC_CALLBACK_SUPERSEDED connectorId=${this.id} onboardingId=${onboardingId}`,
       );
 
-      return this.buildParkedResult(event.onboardingId, resolvedConnector);
+      return this.buildParkedResult(onboardingId, resolvedConnector);
     }
 
     return this.decide(event, resolvedConnector, settings);
+  }
+
+  /**
+   * The provider's reference is the key: a provider may echo a customer id where it once echoed
+   * the onboarding id. The echoed onboarding id is only the fallback, and a value that is not a
+   * UUID can match no onboarding and must not reach a UUID column as a cast error.
+   */
+  private async resolveCallbackConnector(
+    event: TEvent,
+  ): Promise<AwaitingCallbackConnectorResolution> {
+    if (event.providerReference !== undefined) {
+      const byReference = await this.awaitingCallbackConnectorResolver.findConnectorByReference({
+        connectorId: this.id,
+        providerReference: event.providerReference,
+      });
+
+      if (byReference) {
+        return byReference;
+      }
+    }
+
+    const candidate = event.onboardingId ?? event.providerReference ?? '';
+
+    if (event.onboardingId === undefined || !isUUID(event.onboardingId)) {
+      throw new ConnectorCallbackAlreadyAppliedError(candidate, this.id);
+    }
+
+    const byOnboarding = await this.awaitingCallbackConnectorResolver.findConnector({
+      onboardingId: event.onboardingId,
+      connectorId: this.id,
+    });
+
+    if (!byOnboarding) {
+      throw new ConnectorCallbackAlreadyAppliedError(event.onboardingId, this.id);
+    }
+
+    return byOnboarding;
   }
 
   /**
@@ -255,6 +347,7 @@ export abstract class KycConnector<
     settings: ResolvedConnectorSettings,
   ): Promise<ConnectorCallbackResult> {
     const config = parseKycConfig(this.id, resolvedConnector.connector.config);
+    const onboardingId = resolvedConnector.onboarding.id;
     const onboardingContext = resolvedConnector.onboarding.context;
     const verdict = await this.provider.fetchVerdict(settings, event, {
       config,
@@ -274,19 +367,19 @@ export abstract class KycConnector<
     });
 
     if (evaluation.action === 'park') {
-      return this.buildParkedResult(event.onboardingId, resolvedConnector);
+      return this.buildParkedResult(onboardingId, resolvedConnector);
     }
 
     const { decision } = evaluation;
 
-    this.logDecision(event.onboardingId, decision);
+    this.logDecision(onboardingId, decision);
 
     if (decision.kycOutcome === 'retry') {
       await this.provider.onRetry?.(settings, event, decision.target);
     }
 
     return this.buildOutcomeResult(
-      event.onboardingId,
+      onboardingId,
       resolvedConnector,
       buildKycSubmittedData(decision),
     );

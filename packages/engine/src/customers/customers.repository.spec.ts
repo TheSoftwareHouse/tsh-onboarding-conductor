@@ -43,6 +43,19 @@ describe('CustomersRepository', () => {
     });
   });
 
+  describe('lockCustomerVerification', () => {
+    it('takes a transaction-scoped advisory lock keyed by customer', async () => {
+      const { sut } = createHarness();
+      const query = jest.fn().mockResolvedValue([]);
+
+      await sut.lockCustomerVerification({ query } as unknown as EntityManager, 'customer-1');
+
+      expect(query).toHaveBeenCalledWith('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [
+        'customer-verification:customer-1',
+      ]);
+    });
+  });
+
   describe('create', () => {
     it('saves a customer with a new id in the given organization', async () => {
       const { sut, manager, getRepository, repository } = createHarness();

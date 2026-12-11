@@ -598,6 +598,11 @@ export class OnboardingsService {
     try {
       const response = await this.dataSource.transaction(async (manager) => {
         await this.onboardingsRepository.lockAndRefreshPreflight(manager, onboarding);
+
+        if (onboarding.customerId !== null) {
+          await this.customersRepository.lockCustomerVerification(manager, onboarding.customerId);
+        }
+
         onboarding.capturePreMutationWebhookSnapshot();
 
         // The adapter read the park without a lock; only the locked row says whether the

@@ -1051,7 +1051,7 @@ describe('Audit transaction slice (e2e)', () => {
         indexdef: expect.stringContaining('(occurred_at)'),
       }),
       // Partial: only rows whose payload is still plain, which the encryption sweep moves
-      // (migration 0008, record 0068). It empties once every row is sealed.
+      // (migration 0014, record 0068). It empties once every row is sealed.
       expect.objectContaining({
         indexname: 'idx_audit_log_plaintext_payload',
         indexdef: expect.stringContaining("WHERE (NOT (metadata ? '__tsh_enc'::text))"),

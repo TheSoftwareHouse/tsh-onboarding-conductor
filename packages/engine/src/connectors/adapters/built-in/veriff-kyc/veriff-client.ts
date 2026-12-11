@@ -24,6 +24,8 @@ export type VeriffPerson = Readonly<{
 
 export type VeriffSessionRequest = Readonly<{
   vendorData: string;
+  /** The customer's UUID; omitted when the onboarding has no customer. */
+  endUserId?: string;
   person: VeriffPerson;
   document?: Readonly<{ type: string; country: string }>;
 }>;
@@ -89,6 +91,10 @@ export class VeriffClient {
       person: request.person,
       timestamp: new Date().toISOString(),
     };
+
+    if (request.endUserId) {
+      verification.endUserId = request.endUserId;
+    }
 
     if (request.document) {
       verification.document = request.document;

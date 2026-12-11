@@ -149,6 +149,7 @@ describe('buildKycSubmission', () => {
 
     expect(submission).toEqual({
       onboardingId: ONBOARDING_ID,
+      customerId: null,
       sourceKey: 'source',
       providerConfig: { levelName: 'level-1' },
       applicant: expect.objectContaining({ lastName: 'Kowalski', nationality: 'PL' }),
@@ -199,6 +200,18 @@ describe('buildKycSubmission', () => {
       onboardingId: ONBOARDING_ID,
       sourceField: 'idFrontDocumentId',
     });
+  });
+
+  it('carries the execution customer id into the submission', async () => {
+    const deps = createDeps();
+    const input = createInput();
+
+    const submission = await submit(deps, CONFIG, {
+      ...input,
+      execution: { ...input.execution, customerId: 'customer-1' },
+    });
+
+    expect(submission?.customerId).toBe('customer-1');
   });
 
   it('skips an optional document the applicant supplied nothing for', async () => {

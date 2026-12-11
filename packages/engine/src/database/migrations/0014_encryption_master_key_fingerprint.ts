@@ -9,8 +9,8 @@ import { MigrationInterface, QueryRunner } from 'typeorm';
  * index goes first so the `ACCESS EXCLUSIVE` lock on the few-row `encryption_keys` is held only
  * until commit, not through the build. `lock_timeout` turns a blocked lock into a failed boot.
  */
-export class EncryptionMasterKeyFingerprint0008 implements MigrationInterface {
-  name = '0008_encryption_master_key_fingerprint_2056492800000';
+export class EncryptionMasterKeyFingerprint0014 implements MigrationInterface {
+  name = '0014_encryption_master_key_fingerprint_2057011200000';
 
   public async up(queryRunner: QueryRunner): Promise<void> {
     await queryRunner.query(`SET LOCAL lock_timeout = '5s'`);
