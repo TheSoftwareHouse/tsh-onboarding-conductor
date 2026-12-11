@@ -187,6 +187,15 @@ export class AgreementsService implements OnApplicationBootstrap {
     return this.agreementsRepository.findLatestForKeys(manager, keys);
   }
 
+  /** The version of each family a submit records for this onboarding: its linked one, else the current one. */
+  async findForOnboarding(
+    manager: EntityManager,
+    onboardingId: string,
+    keys: readonly string[],
+  ): Promise<Map<string, AgreementVersionEntity>> {
+    return this.agreementsRepository.findForOnboarding(manager, onboardingId, keys);
+  }
+
   /**
    * Links one agreement to one onboarding as `pending`, recording `agreement.linked` when the
    * link did not already exist, and reports whether it did.

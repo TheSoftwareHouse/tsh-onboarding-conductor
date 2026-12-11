@@ -87,10 +87,9 @@ export class OnboardingAgreementsRepository {
 
   /**
    * Marks the pair accepted, creating the link when the onboarding was never linked to this
-   * version. A step declaration names only a family key, so a submit resolves the latest published
-   * version, which has no link row when a version was published mid-flow — that is the path the
-   * upsert exists for. An already-accepted link keeps its original `accepted_at`, so a replayed
-   * submit does not move the timestamp.
+   * version: a submit accepts the version linked at start, and the current one only for a family
+   * the onboarding holds no link to, which is the path the upsert exists for. An already-accepted
+   * link keeps its original `accepted_at`, so a replayed submit does not move the timestamp.
    */
   async acceptLink(
     manager: EntityManager,

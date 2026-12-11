@@ -1,10 +1,11 @@
 # 0064. Agreements are accepted only in workflow steps; publishing a version triggers nothing
 
 - **Status:** Accepted
-- **Date:** 2026-12-09
+- **Date:** 2026-12-11
 - **Tags:** agreements, api, webhooks, admin-panel
 - **Supersedes:** [0013](0013-versioned-agreements.md), its publish fan-out and its out-of-flow link,
-  accept route and `onboarding.agreement_pending` event (choices 3, 4 and 9)
+  accept route and `onboarding.agreement_pending` event (choices 3, 4 and 9), and its rule that a
+  submit records the family's latest version
 - **Superseded by:** —
 
 ## Decision
@@ -28,7 +29,12 @@ Asking an existing customer again is a workflow run, and publishing a version to
    version this publish must produce (`1` means only a new family). A different next version answers
    `409 AGREEMENT_VERSION_MISMATCH` with `key`, `expectedVersion` and `currentVersion`. The check
    runs before the type comparison, and a mismatch found after the insert rolls the transaction back.
-5. **Unchanged.** Start-time links, submit-time acceptance, `GET /v1/onboardings/:id/agreements`, the
+5. **A submit accepts the version linked at start.** The declaring step's submit records the
+   highest version of the family this onboarding is linked to, and the family's current version
+   only when it holds no link. A version published mid-flow is not what this onboarding asked
+   for, so it reads `outdated` once accepted, and the consumer catches the customer up with a
+   consent-only workflow.
+6. **Unchanged.** Start-time links, `GET /v1/onboardings/:id/agreements`, the
    per-onboarding status in `onboarding_agreement_statuses`, and rows already stored. The outbox
    constraint still admits `onboarding.agreement_pending`, so rows written earlier still deliver.
 
@@ -50,15 +56,22 @@ one webhook, because the public `/state` says nothing about agreements and the p
 operator-only; the accept route records consent without the step, its field rules or the designer's
 screen; and the acceptance lands on an old, finished onboarding instead of a run of its own.
 
+0013 had a submit record the family's latest version, because recording the start version would
+leave an onboarding `outdated` with no pending link, recoverable only through the link route. With
+publishing one click in the panel, that rule records consent to a version the onboarding never
+asked for, during every flow in progress, and leaves its start link `pending` for good. A
+consent-only run now does what the link route did, so the start version can stand.
+
 ## Alternatives
 
-| Option                                                 | Why not                                                                                                                |
-| ------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------- |
-| Keep the fan-out, add the panel dialog                 | Contradicts the story 1.7 agreement; one click would notify every customer's consumer, completed onboardings included  |
-| Fan out only to onboardings that are not yet completed | Still decides for the consumer when re-consent happens; the engine cannot know what the consumer wants                 |
-| Keep the link and accept routes beside the workflow    | Two ways to record consent, one of them bypassing the step's rules and invisible on the public state                   |
-| Keep only the accept route                             | It also accepts versions linked at start, so a front end could skip the declaring step's own field                     |
-| No version guard                                       | A concurrent publish yields an unexpected version, and "New agreement" on a taken key reads as an unrelated type error |
+| Option                                                 | Why not                                                                                                                                            |
+| ------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Keep the fan-out, add the panel dialog                 | Contradicts the story 1.7 agreement; one click would notify every customer's consumer, completed onboardings included                              |
+| Fan out only to onboardings that are not yet completed | Still decides for the consumer when re-consent happens; the engine cannot know what the consumer wants                                             |
+| Keep the link and accept routes beside the workflow    | Two ways to record consent, one of them bypassing the step's rules and invisible on the public state                                               |
+| Keep only the accept route                             | It also accepts versions linked at start, so a front end could skip the declaring step's own field                                                 |
+| Keep recording the latest version on submit            | Records consent to a version the flow never asked for and leaves the start link `pending`; one panel click does it to every onboarding in progress |
+| No version guard                                       | A concurrent publish yields an unexpected version, and "New agreement" on a taken key reads as an unrelated type error                             |
 
 ## Consequences
 

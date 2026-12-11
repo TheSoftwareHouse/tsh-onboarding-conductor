@@ -126,9 +126,12 @@ export class OnboardingsService {
       // Resolved before the row exists: a family the workflow declares but nobody published is a
       // configuration gap, and an onboarding created against it would owe an agreement that does
       // not exist.
-      const agreements = await this.resolveDeclaredAgreements(
-        manager,
-        workflow.getDeclaredAgreementKeys(),
+      const declaredKeys = workflow.getDeclaredAgreementKeys();
+      const agreements = this.requirePublished(
+        declaredKeys,
+        declaredKeys.length === 0
+          ? new Map()
+          : await this.agreementsService.findLatestForKeys(manager, declaredKeys),
       );
 
       const organizationId = await this.organizationsRepository.getDefaultId(manager);
@@ -664,22 +667,16 @@ export class OnboardingsService {
   }
 
   /**
-   * The highest published version of each family named, in the order asked for. A key nobody has
+   * The resolved version of each family named, in the order asked for. A key nobody has
    * published stops the caller here rather than letting an onboarding proceed owing an agreement
    * that does not exist.
    */
-  private async resolveDeclaredAgreements(
-    manager: EntityManager,
+  private requirePublished(
     keys: readonly string[],
-  ): Promise<AgreementVersionEntity[]> {
-    if (keys.length === 0) {
-      return [];
-    }
-
-    const latestByKey = await this.agreementsService.findLatestForKeys(manager, keys);
-
+    versionsByKey: ReadonlyMap<string, AgreementVersionEntity>,
+  ): AgreementVersionEntity[] {
     return keys.map((key) => {
-      const agreement = latestByKey.get(key);
+      const agreement = versionsByKey.get(key);
 
       if (agreement === undefined) {
         throw new AgreementNotPublishedException(key);
@@ -759,7 +756,12 @@ export class OnboardingsService {
       return;
     }
 
-    const agreements = await this.resolveDeclaredAgreements(manager, acceptedKeys);
+    // The version linked at start, not the newest: a publish mid-flow does not change what this
+    // onboarding was asked to accept (ADR 0064).
+    const agreements = this.requirePublished(
+      acceptedKeys,
+      await this.agreementsService.findForOnboarding(manager, onboarding.id, acceptedKeys),
+    );
     const acceptedAt = new Date();
 
     for (const agreement of agreements) {

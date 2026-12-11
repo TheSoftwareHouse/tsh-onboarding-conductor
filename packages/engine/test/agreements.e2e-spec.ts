@@ -511,6 +511,26 @@ describe('Agreements (e2e)', () => {
 
       expect((await readAdminSummary(onboardingId)).agreementStatus).toBe('outdated');
     });
+
+    it('accepts the version linked at start when a newer one is published mid-flow', async () => {
+      const midFlowId = await startOnboarding(DECLARING_WORKFLOW_ID);
+      const thirdVersion = await publish(TERMS_KEY, TERMS_TYPE);
+
+      await submit(midFlowId, { email: 'mid-flow@example.com' });
+      await submit(midFlowId, { acceptedTerms: true });
+
+      expect(await readLinks(midFlowId)).toEqual([
+        expect.objectContaining({ agreement_id: secondVersion.id, status: 'accepted', version: 2 }),
+      ]);
+      expect(await listAgreements(midFlowId)).toEqual([
+        expect.objectContaining({
+          latestAgreementId: thirdVersion.id,
+          latestVersion: 3,
+          acceptedVersion: 2,
+          status: 'outdated',
+        }),
+      ]);
+    });
   });
 
   describe('the per-onboarding agreement listing', () => {

@@ -190,6 +190,43 @@ export class AgreementsRepository {
     return new Map(rows.map((row) => [row.key, toAgreementVersion(row, row.key, row.type)]));
   }
 
+  /**
+   * The version of each family a submit records for this onboarding: the highest version it is
+   * linked to, or the family's current one when it holds no link (ADR 0064). A key with nothing
+   * published is absent from the map, as in `findLatestForKeys`.
+   */
+  async findForOnboarding(
+    manager: EntityManager,
+    onboardingId: string,
+    keys: readonly string[],
+  ): Promise<Map<string, AgreementVersionEntity>> {
+    if (keys.length === 0) {
+      return new Map();
+    }
+
+    const rows = await manager.query<LatestAgreementVersionRow[]>(
+      `SELECT DISTINCT ON (agreement.key)
+              agreement.key AS key,
+              agreement.type AS type,
+              version.agreement_version_id AS agreement_version_id,
+              version.agreement_id AS agreement_id,
+              version.version AS version,
+              version.published_at AS published_at,
+              version.created_at AS created_at
+         FROM agreements agreement
+         JOIN agreement_versions version ON version.agreement_id = agreement.id
+         LEFT JOIN onboarding_agreements link
+           ON link.agreement_version_id = version.agreement_version_id
+          AND link.onboarding_id = $2::uuid
+        WHERE agreement.key = ANY($1::text[])
+          AND (link.onboarding_id IS NOT NULL OR version.agreement_version_id = agreement.current_version_id)
+        ORDER BY agreement.key, (link.onboarding_id IS NOT NULL) DESC, version.version DESC`,
+      [[...keys], onboardingId],
+    );
+
+    return new Map(rows.map((row) => [row.key, toAgreementVersion(row, row.key, row.type)]));
+  }
+
   /** One family by its key, or `undefined` when the key matches no row. */
   async findFamilyByKey(manager: EntityManager, key: string): Promise<AgreementEntity | undefined> {
     const family = await manager.getRepository(AgreementEntity).findOne({ where: { key } });

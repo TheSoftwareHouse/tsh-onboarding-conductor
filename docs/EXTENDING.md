@@ -322,15 +322,20 @@ being wrong is a startup failure. Keys match `^[a-z0-9][a-z0-9-]*$` and each fam
 once; one step may collect several families.
 
 Starting an onboarding then writes a `pending` link per declared family at the family's latest
-version, and submitting the step with the field `true` records the acceptance. Forgetting step 1 is
+version, and submitting the step with the field `true` accepts that linked version. A version
+published between the start and the submit is not accepted: the onboarding then reads `outdated`,
+and a consent-only workflow catches the customer up. Forgetting step 1 is
 the common mistake: a declared family with nothing published fails every start on that workflow with
 `503 AGREEMENT_NOT_PUBLISHED`. Publishing a draft that declares a family with nothing published is refused
 with `409` and the same code and missing `key`, and the engine logs a warning at boot for each such key of a
 published workflow; publish the agreement, then the workflow.
 
 Publishing a later version touches no onboarding: it creates no link and sends no webhook
-([0064](decisions/0064-agreement-publish-triggers-nothing.md)). `GET /v1/onboardings?agreementStatus=outdated`
-lists who is behind it. To ask them again, start a consent-only workflow for the customer: a
+([0064](decisions/0064-agreement-publish-triggers-nothing.md)). To see which versions a customer
+accepted, read `GET /v1/admin/customers/:id/agreements`. Do not drive re-consent from
+`GET /v1/onboardings?agreementStatus=outdated`: the status is per onboarding, and an acceptance in a
+new onboarding leaves the old one `outdated`, so that list never empties. To ask a customer again,
+start a consent-only workflow for them: a
 `"customer": { "mode": "requires-existing" }` root and one step bound to the family (the docs guide
 `collecting-new-consents` has the document). There is no route that links or accepts a version
 outside a workflow step.

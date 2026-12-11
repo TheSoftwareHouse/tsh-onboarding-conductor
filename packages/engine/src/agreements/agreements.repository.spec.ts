@@ -340,6 +340,45 @@ describe('AgreementsRepository', () => {
     });
   });
 
+  describe('findForOnboarding', () => {
+    it("prefers the onboarding's linked version and falls back to the current one", async () => {
+      const harness = createHarness();
+      (harness.manager.query as jest.Mock).mockResolvedValue([
+        {
+          key: 'eu-b2c-terms',
+          type: 'terms_and_conditions',
+          agreement_version_id: 'agreement-version-1',
+          agreement_id: 'agreement-1',
+          version: 1,
+          published_at: publishedAt,
+          created_at: createdAt,
+        },
+      ]);
+
+      const byKey = await harness.sut.findForOnboarding(harness.manager, 'onboarding-1', [
+        'eu-b2c-terms',
+        'eu-b2c-marketing',
+      ]);
+
+      const [sql, parameters] = (harness.manager.query as jest.Mock).mock.calls[0];
+      expect(sql).toContain('LEFT JOIN onboarding_agreements link');
+      expect(sql).toContain('agreement.current_version_id');
+      expect(sql).toContain('(link.onboarding_id IS NOT NULL) DESC, version.version DESC');
+      expect(parameters).toEqual([['eu-b2c-terms', 'eu-b2c-marketing'], 'onboarding-1']);
+      expect(byKey.get('eu-b2c-terms')?.agreementVersionId).toBe('agreement-version-1');
+      expect(byKey.has('eu-b2c-marketing')).toBe(false);
+    });
+
+    it('queries nothing when no key was asked for', async () => {
+      const harness = createHarness();
+
+      const byKey = await harness.sut.findForOnboarding(harness.manager, 'onboarding-1', []);
+
+      expect(byKey.size).toBe(0);
+      expect(harness.manager.query).not.toHaveBeenCalled();
+    });
+  });
+
   describe('findFamilyByKey', () => {
     it('returns the family row, or undefined for an unknown key', async () => {
       const harness = createHarness();

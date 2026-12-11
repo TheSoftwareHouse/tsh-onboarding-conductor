@@ -256,6 +256,11 @@ export const createHarness = (options: HarnessOptions = {}) => {
       .mockResolvedValue(
         new Map(latestAgreements.map((published) => [published.agreement.key, published])),
       ),
+    findForOnboarding: jest
+      .fn()
+      .mockResolvedValue(
+        new Map(latestAgreements.map((published) => [published.agreement.key, published])),
+      ),
     linkPending: jest.fn().mockImplementation(async () => {
       transactionOrder.push('agreement:link');
       return true;

@@ -513,9 +513,12 @@ describe('OnboardingsService', () => {
     await harness.service.submit('onboarding-id', { acceptedTerms: true });
 
     expect(harness.workflow.findStepAgreements).toHaveBeenCalledWith('accept_terms');
-    expect(harness.agreementsService.findLatestForKeys).toHaveBeenCalledWith(manager, [
-      'eu-b2c-terms',
-    ]);
+    expect(harness.agreementsService.findForOnboarding).toHaveBeenCalledWith(
+      manager,
+      onboarding.id,
+      ['eu-b2c-terms'],
+    );
+    expect(harness.agreementsService.findLatestForKeys).not.toHaveBeenCalled();
     expect(harness.onboardingAgreementsRepository.acceptLink).toHaveBeenCalledWith(
       manager,
       terms,
@@ -582,7 +585,7 @@ describe('OnboardingsService', () => {
 
     await harness.service.submit('onboarding-id', { contactAddress: 'person@example.com' });
 
-    expect(harness.agreementsService.findLatestForKeys).not.toHaveBeenCalled();
+    expect(harness.agreementsService.findForOnboarding).not.toHaveBeenCalled();
     expect(harness.onboardingAgreementsRepository.acceptLink).not.toHaveBeenCalled();
   });
 

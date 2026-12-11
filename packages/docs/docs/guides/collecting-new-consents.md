@@ -41,6 +41,8 @@ Declare `"customer": { "mode": "requires-existing" }` at the root, bind the agre
 
 Without `oneOf: [true]`, a customer who submits `false` still reaches `approved`, and no acceptance is recorded.
 
+The run asks for the version that is current when it starts. If you publish another version before the customer submits, the run still records the one it started with, and the customer needs another run for the newer one.
+
 ## Run it for a customer
 
 Start the workflow with the customer's ID:

@@ -502,6 +502,11 @@ The body takes an optional `expectedVersion`, the version the publish must
 produce (`1` starts a family); any other outcome is `409 AGREEMENT_VERSION_MISMATCH` and nothing is
 published.
 
+**A submit accepts the version linked at start** (ADR 0064). The declaring step's submit records
+the highest version of the family the onboarding is linked to (`AgreementsRepository.findForOnboarding`),
+and the family's current version only when it holds no link. An onboarding that started on v1 and
+saw v2 published before the submit accepts v1 and reads `outdated`; it is never linked to v2.
+
 The admin panel publishes through a dialog, gated on `agreement:write`: **New agreement** on
 `/agreements` (key, type, `expectedVersion: 1`) and **Publish version N** on `/agreements/:key`
 (`expectedVersion: N`).
@@ -2461,9 +2466,9 @@ empty disables outbound webhooks entirely. An individual transition can opt out 
 One event type exists, **`onboarding.state_changed`**: payload `version: 1`, carrying event
 id/type/timestamp and `{id, workflowId, workflowVersion, status, currentStep, completedAt}`.
 `WebhookEventPayload` stays a union discriminated on `event.type` with that one arm.
-`onboarding.agreement_pending`, sent for a link created outside the flow, was removed with that link
-([0064](decisions/0064-agreement-publish-triggers-nothing.md)); the outbox constraint still admits
-it, so rows written before still deliver.
+The outbox's `event_type` constraint also admits `onboarding.agreement_pending`, which no code path
+writes ([0064](decisions/0064-agreement-publish-triggers-nothing.md)); rows an earlier build wrote
+with it still deliver.
 _Reasoning for the reduction:_ the spec had per-transition webhooks with arbitrary `data`
 selections, a required `systemWebhooks` block, and an event catalogue. In practice every consumer
 wanted the same thing — "this onboarding moved" — and per-transition payload selection would have
