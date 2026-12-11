@@ -90,6 +90,7 @@ One product version covers the whole monorepo. Every pull request adds its line 
 
 ### Changed
 
+- Decisions — [ADR 0062](docs/decisions/0062-customer-detail-reads.md) (customer detail reads) is Accepted; the customer detail it describes shipped in #131.
 - **Breaking:** Admin API — `GET /v1/admin/agreements` now lists agreement families (`key`, `type`,
   `currentVersion`, `versionCount`, `usedByCount`, `lastPublishedAt`; filters `search` and `type`) instead of
   every published version. Read versions from `GET /v1/admin/agreements/:key/versions`, which answers

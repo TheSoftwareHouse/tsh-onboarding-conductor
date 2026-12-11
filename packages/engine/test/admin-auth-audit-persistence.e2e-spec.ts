@@ -42,6 +42,8 @@ const AUTH_CHANGE_ACTIONS_UNDER_TEST: readonly string[] = AUTH_CHANGE_ACTIONS;
 const ASSERTED_AUTH_CHANGE_ACTIONS = AUTH_CHANGE_ACTIONS_UNDER_TEST.filter(
   (action) => !action.startsWith('auth.superadmin_membership_'),
 );
+/** How long a test polls for the audit rows a fire-and-forget write leaves. */
+const ROW_WAIT_TIMEOUT_MS = 5000;
 
 const BASE32_ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
 
@@ -102,7 +104,10 @@ describe('Admin access audit persistence (e2e)', () => {
    * The guard records without awaiting, so the row lands shortly after the response. Polling for
    * it is the honest way to assert on a deliberately fire-and-forget write.
    */
-  async function waitForRows(expectedCount: number, timeoutMs = 5000): Promise<AuditRow[]> {
+  async function waitForRows(
+    expectedCount: number,
+    timeoutMs = ROW_WAIT_TIMEOUT_MS,
+  ): Promise<AuditRow[]> {
     const deadline = Date.now() + timeoutMs;
 
     for (;;) {
@@ -122,10 +127,15 @@ describe('Admin access audit persistence (e2e)', () => {
     }
   }
 
-  /** The rows better-auth user changes leave, which are not filed under `admin_endpoint`. */
+  /**
+   * The rows better-auth user changes leave, which are not filed under `admin_endpoint`. A test
+   * that asserts on one action names it in `actions`: an earlier test's fire-and-forget row can
+   * still land inside this test's window and would otherwise be read as the first row.
+   */
   async function waitForAuthChangeRows(
     expectedCount: number,
-    timeoutMs = 5000,
+    timeoutMs = ROW_WAIT_TIMEOUT_MS,
+    actions: readonly string[] = ASSERTED_AUTH_CHANGE_ACTIONS,
   ): Promise<AuditRow[]> {
     const deadline = Date.now() + timeoutMs;
 
@@ -135,7 +145,7 @@ describe('Admin access audit persistence (e2e)', () => {
            FROM audit_log
           WHERE action = ANY($1) AND occurred_at >= $2
           ORDER BY occurred_at ASC, id ASC`,
-        [ASSERTED_AUTH_CHANGE_ACTIONS, startedAt],
+        [actions, startedAt],
       );
 
       if (rows.length >= expectedCount || Date.now() > deadline) {
@@ -826,7 +836,9 @@ describe('Admin access audit persistence (e2e)', () => {
         .set('Cookie', target.cookie)
         .expect(401);
 
-      const [row] = await waitForAuthChangeRows(1);
+      const [row] = await waitForAuthChangeRows(1, ROW_WAIT_TIMEOUT_MS, [
+        'auth.user_session_revoked',
+      ]);
 
       expect(summarize([row])).toEqual([
         ['auth.user_session_revoked', superadmin.userId, 'operator', target.userId],
@@ -847,7 +859,9 @@ describe('Admin access audit persistence (e2e)', () => {
         .set('Cookie', superadmin.cookie)
         .expect(401);
 
-      const [row] = await waitForAuthChangeRows(1);
+      const [row] = await waitForAuthChangeRows(1, ROW_WAIT_TIMEOUT_MS, [
+        'auth.user_sessions_revoked',
+      ]);
 
       expect(row).toMatchObject({
         action: 'auth.user_sessions_revoked',

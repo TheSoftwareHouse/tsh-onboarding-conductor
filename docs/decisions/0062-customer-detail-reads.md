@@ -1,6 +1,6 @@
 # 0062. Customer detail reads: onboardings, accepted agreements and audited collected data
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-07
 - **Tags:** customers, api, audit, admin-panel, security
 - **Supersedes:** —
