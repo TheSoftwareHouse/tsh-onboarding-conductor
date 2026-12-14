@@ -676,8 +676,9 @@ export class OnboardingsService {
   /**
    * Copies the expiry an approved KYC verdict left on the onboarding to its customer once the
    * onboarding has finished, overwriting the customer's earlier value (ADR 0070). The customer's
-   * lock is taken here because a manual review does not take it at the start and the customer may
-   * have been created by this very transaction; the lock is re-entrant for a submit that holds it.
+   * lock is taken here because the customer may have been created by this very transaction, after
+   * the submit or manual review locked the customer it started with. The lock is a transaction-level
+   * advisory lock, so taking it again in the same transaction does not block.
    */
   private async recordDocumentExpiry(
     manager: EntityManager,

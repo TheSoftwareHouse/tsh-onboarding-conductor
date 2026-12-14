@@ -3,16 +3,23 @@ import { MigrationInterface, QueryRunner } from 'typeorm';
 /**
  * Document expiry (ADR 0070): one nullable `jsonb` column on `customers` and one on
  * `onboardings`. Both are nullable with no default, so there is nothing to backfill and no table
- * rewrite; each statement is metadata only and takes a brief ACCESS EXCLUSIVE lock. Runs in
+ * rewrite. Each `ADD COLUMN` changes only the catalogue, but takes an ACCESS EXCLUSIVE lock that
+ * is held until the migration transaction commits, not released after the statement. Runs in
  * TypeORM's one transaction; `lock_timeout` turns a blocked lock into a failed boot instead of a
  * hang.
  *
  * Two partial indexes keep the encryption sweep's steady-state probe free: they hold only a
  * `document_expiry` still stored as plain JSON, so they are empty once every value is sealed and
  * never list the many rows where the expiry is unknown (`NULL`). Like `0016`'s, they are built in
- * this transaction rather than `CONCURRENTLY`, which TypeORM refuses here (see `0008`): the `SHARE`
- * lock blocks writes to the table for the length of one scan, taken after the column is added and
- * held until commit.
+ * this transaction rather than `CONCURRENTLY`, which TypeORM refuses here (see `0008`).
+ *
+ * Each build scans its whole table while the ACCESS EXCLUSIVE lock from that table's `ADD COLUMN`
+ * is still held. Unlike `0016`, the index cannot go first, because its predicate names the new
+ * column. So for the length of the scans every read and every write of `customers` and
+ * `onboardings` waits, reads included, not only writes as under a `SHARE` lock. Splitting this into
+ * two migrations would not help: every pending migration runs in the same transaction. This is
+ * accepted because no deployment holds a large `onboardings` table yet. A deploy over a large one
+ * should expect both tables to be unavailable until the migration commits.
  */
 export class DocumentExpiry0017 implements MigrationInterface {
   name = '0017_document_expiry_2057270400000';

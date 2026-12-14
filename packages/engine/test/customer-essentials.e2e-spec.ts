@@ -1,6 +1,6 @@
 import 'reflect-metadata';
 import { randomUUID } from 'node:crypto';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer, IncomingMessage, Server, ServerResponse } from 'node:http';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -19,6 +19,7 @@ import { startE2eServer } from './e2e-server';
 
 const ESSENTIALS_WORKFLOW_ID = 'customer-essentials';
 const FOLLOWUP_WORKFLOW_ID = 'customer-essentials-followup';
+const MANUAL_REVIEW_WORKFLOW_ID = 'customer-essentials-manual-review';
 const AGREEMENT_KEY = 'customer-essentials-terms';
 const PROVIDER_ID = 'mock_async_callback';
 const CONNECTOR_ID = 'http_customer_data';
@@ -32,6 +33,53 @@ type AuditRow = { metadata: Record<string, unknown> };
 
 const isoDay = (daysFromNow: number): string =>
   new Date(Date.now() + daysFromNow * DAY_MS).toISOString().slice(0, 10);
+
+/**
+ * The steps a client submits to reach the parked verification step: the name, the customer, then
+ * (in `customer-essentials` only) the terms, then the verification that parks.
+ */
+const ESSENTIALS_SUBMISSIONS = [{ fullName: 'Ada Lovelace' }, {}, { termsAccepted: true }, {}];
+const MANUAL_REVIEW_SUBMISSIONS = [{ fullName: 'Ada Lovelace' }, {}, {}];
+
+/**
+ * A verification that an operator finishes, so the expiry reaches the customer through
+ * `manualReview` rather than `submit`. Written into this suite's own `WORKFLOWS_USERS_DIR`.
+ */
+const MANUAL_REVIEW_WORKFLOW = {
+  id: MANUAL_REVIEW_WORKFLOW_ID,
+  version: 1,
+  name: 'Customer essentials finished by a manual review',
+  initial: 'collect_name',
+  steps: [
+    {
+      name: 'collect_name',
+      type: 'form',
+      config: { fields: { fullName: { type: 'text', required: true, persist: true } } },
+      edges: { success: 'register' },
+    },
+    { name: 'register', type: 'create-customer', edges: { success: 'await_verification' } },
+    {
+      name: 'await_verification',
+      type: 'connector-call',
+      config: {
+        connectors: [
+          {
+            name: 'mock_async_callback',
+            id: 'mock_async_callback',
+            type: 'custom',
+            order: 1,
+            async: true,
+            fieldMapping: {},
+          },
+        ],
+      },
+      edges: { success: 'review' },
+    },
+    { name: 'review', type: 'manual-review', edges: { approve: 'approved', reject: 'rejected' } },
+    { name: 'approved', type: 'terminal', config: { outcome: 'approved' } },
+    { name: 'rejected', type: 'terminal', config: { outcome: 'rejected' } },
+  ],
+};
 
 describe('customer essentials kept after a drop (e2e)', () => {
   let app: NestExpressApplication | undefined;
@@ -123,24 +171,26 @@ describe('customer essentials kept after a drop (e2e)', () => {
       documentExpiry: { expiresAt: string | null; termless: boolean } | null;
     };
 
-  /** Brings a `customer-essentials` onboarding to the parked verification step. */
-  const startParked = async (): Promise<Parked> => {
+  /** Brings an onboarding of `workflowId` to its parked verification step. */
+  const startParked = async (
+    workflowId = ESSENTIALS_WORKFLOW_ID,
+    submissions: readonly Record<string, unknown>[] = ESSENTIALS_SUBMISSIONS,
+  ): Promise<Parked> => {
     const externalId = `e2e-${runTag}-${externalIds.length}`;
 
     externalIds.push(externalId);
 
     const started = await http()
       .post('/v1/onboardings')
-      .send({ workflowId: ESSENTIALS_WORKFLOW_ID, customerExternalId: externalId })
+      .send({ workflowId, customerExternalId: externalId })
       .expect(201);
     const onboardingId = started.body.onboardingId as string;
 
     createdOnboardingIds.add(onboardingId);
 
-    await submitOk(onboardingId, { fullName: 'Ada Lovelace' });
-    await submitOk(onboardingId, {});
-    await submitOk(onboardingId, { termsAccepted: true });
-    await submitOk(onboardingId, {});
+    for (const body of submissions) {
+      await submitOk(onboardingId, body);
+    }
 
     const initiation = provider.getLatestInitiation();
 
@@ -203,6 +253,10 @@ describe('customer essentials kept after a drop (e2e)', () => {
 
     // Sibling suites in this process leave their own throwaway directory here, so it is reset.
     workflowsDir = mkdtempSync(path.join(tmpdir(), 'engine-customer-essentials-workflows-'));
+    writeFileSync(
+      path.join(workflowsDir, `${MANUAL_REVIEW_WORKFLOW_ID}.workflow.json`),
+      JSON.stringify(MANUAL_REVIEW_WORKFLOW, null, 2),
+    );
 
     process.env.ADMIN_AUTH_ENABLED = 'false';
     process.env.CLIENT_WEBHOOK_BASE_URL = '';
@@ -342,6 +396,42 @@ describe('customer essentials kept after a drop (e2e)', () => {
 
     expect((await getCustomer(parked.customerId)).documentExpiry).toBeNull();
     expect(await readCustomerAudit(parked.customerId)).toEqual([]);
+  });
+
+  it('copies the expiry to the customer when a manual approval finishes the onboarding', async () => {
+    const expiryDay = isoDay(300);
+    const parked = await startParked(MANUAL_REVIEW_WORKFLOW_ID, MANUAL_REVIEW_SUBMISSIONS);
+
+    await postCallback(parked, 'accepted', { expiresAt: expiryDay }).expect(204);
+
+    // Waiting for the operator: the onboarding holds the expiry, the customer does not have it yet.
+    const waiting = await readOnboarding(parked.onboardingId);
+
+    expect(waiting.status).toBe('awaiting_manual_review');
+    expect(waiting.step).toBe('review');
+    expect(
+      (
+        await getApp()
+          .get(DataSource)
+          .getRepository(OnboardingEntity)
+          .findOneByOrFail({ id: parked.onboardingId })
+      ).documentExpiry,
+    ).toEqual({ expiresAt: expiryDay });
+    expect((await getCustomer(parked.customerId)).documentExpiry).toBeNull();
+    expect(await readCustomerAudit(parked.customerId)).toEqual([]);
+
+    await http().post(`/v1/onboardings/${parked.onboardingId}/review/approve`).expect(200);
+
+    expect((await readOnboarding(parked.onboardingId)).status).toBe('approved');
+    expect((await getCustomer(parked.customerId)).documentExpiry).toEqual({
+      expiresAt: expiryDay,
+      termless: false,
+    });
+
+    const audit = await readCustomerAudit(parked.customerId);
+
+    expect(audit).toHaveLength(1);
+    expect(audit[0].metadata).toEqual({ onboardingId: parked.onboardingId });
   });
 
   it('keeps the old value when an approved callback carries no expiry', async () => {
