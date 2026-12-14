@@ -8,7 +8,7 @@ import { OnboardingDocumentsRepository } from './onboarding-documents.repository
 
 /**
  * Drops an onboarding's local record once it has finished, when any of its sends chose to keep
- * only the essentials (ADR 0065). The drop is two phases: the row part joins the finishing
+ * only the essentials (ADR 0069). The drop is two phases: the row part joins the finishing
  * transaction, and the objects are erased after it commits, as an object delete cannot be rolled
  * back.
  */

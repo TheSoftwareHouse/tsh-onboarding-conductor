@@ -418,7 +418,7 @@ knowing before you start:
 step's before any `compile` runs. `create-customer` publishes the root `customer`; `send-customer-data`
 publishes its optional `localRecord` as a root `localRecords` entry naming the compiled step, which
 the engine reads with `Workflow.findStepLocalRecord` and freezes at send (decision record
-[0065](decisions/0065-local-record-per-send-step.md)).
+[0069](decisions/0069-local-record-per-send-step.md)).
 
 **An edge names a step, not a compiled step.** The compiler resolves it to that step's entry step,
 so you never have to know that `capture_id_card` starts at `capture_id_card_front`. Every

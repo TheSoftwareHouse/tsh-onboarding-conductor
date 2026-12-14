@@ -1,6 +1,6 @@
-# 0065. Keep or drop the local record per send step
+# 0069. Keep or drop the local record per send step
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-10
 - **Tags:** customers, workflows, persistence, audit, security
 - **Supersedes:** —
@@ -12,7 +12,7 @@ A `send-customer-data` step can set `localRecord` to `full` or `essentials`. Whe
 that has an acknowledged `essentials` send finishes, the engine drops that onboarding's collected
 data and uploaded documents and keeps only the essentials. While the onboarding runs, nothing is
 dropped. This completes the contract in point 7 of
-[0064-organization-local-record-default.md](./0064-organization-local-record-default.md), which
+[0065-organization-local-record-default.md](./0065-organization-local-record-default.md), which
 resolves `step override ?? organization default` and leaves open when the value is read.
 
 1. **Read at send (D1).**
