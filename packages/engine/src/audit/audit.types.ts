@@ -1042,8 +1042,8 @@ export type EncryptionAuditMetadata = {
   keyId?: string;
   supersededKeyId?: string;
   rowsMoved?: number;
-  /** The table a sweep row failure names; `onboardingId` for `onboardings`, `rowId` for `audit_log`. */
-  table?: 'onboardings' | 'audit_log';
+  /** The table a sweep row failure names; `onboardingId` for `onboardings`, `rowId` for `audit_log` and `customers`. */
+  table?: 'onboardings' | 'audit_log' | 'customers';
   onboardingId?: string;
   rowId?: string;
   reason?: string;

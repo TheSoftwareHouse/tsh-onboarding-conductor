@@ -24,10 +24,20 @@ describe('0017_document_expiry', () => {
   });
 
   it('adds the two nullable jsonb columns with no default', async () => {
-    expect((await runMigration('up')).slice(1)).toEqual([
+    expect((await runMigration('up')).slice(1, 3)).toEqual([
       'ALTER TABLE customers ADD COLUMN document_expiry JSONB NULL',
       'ALTER TABLE onboardings ADD COLUMN document_expiry JSONB NULL',
     ]);
+  });
+
+  it('indexes only plaintext document_expiry values, so NULL rows are never listed', async () => {
+    const statements = (await runMigration('up')).slice(3);
+
+    expect(statements).toEqual([
+      "CREATE INDEX idx_customers_plaintext_document_expiry ON customers (id) WHERE NOT (document_expiry ? '__tsh_enc')",
+      "CREATE INDEX idx_onboardings_plaintext_document_expiry ON onboardings (id) WHERE NOT (document_expiry ? '__tsh_enc')",
+    ]);
+    expect(statements.some((statement) => statement.includes('CONCURRENTLY'))).toBe(false);
   });
 
   it('does not touch rows', async () => {
@@ -39,6 +49,8 @@ describe('0017_document_expiry', () => {
   it('reverses its own statements in down', async () => {
     expect(await runMigration('down')).toEqual([
       "SET LOCAL lock_timeout = '5s'",
+      'DROP INDEX IF EXISTS idx_onboardings_plaintext_document_expiry',
+      'DROP INDEX IF EXISTS idx_customers_plaintext_document_expiry',
       'ALTER TABLE onboardings DROP COLUMN IF EXISTS document_expiry',
       'ALTER TABLE customers DROP COLUMN IF EXISTS document_expiry',
     ]);

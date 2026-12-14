@@ -1,6 +1,7 @@
 import { EntityManager, IsNull, Repository } from 'typeorm';
 import {
   AUDIT_LOG_SWEEP_SOURCE,
+  CUSTOMERS_SWEEP_SOURCE,
   EncryptionKeysRepository,
   isActiveKeyConflict,
   ONBOARDINGS_SWEEP_SOURCE,
@@ -295,47 +296,73 @@ describe('EncryptionKeysRepository', () => {
   });
 
   describe('countSweepStatus', () => {
-    it('counts plaintext rows of both tables as pending, so a row on a superseded key never holds the count above zero', async () => {
+    it('counts plaintext rows of every table as pending, so a row on a superseded key never holds the count above zero', async () => {
       const { sut, manager, query } = createHarness();
 
       await sut.countSweepStatus(manager, 'key-2');
 
-      expect(query).toHaveBeenCalledTimes(2);
+      expect(query).toHaveBeenCalledTimes(3);
       const [onboardingsSql, onboardingsParams] = query.mock.calls[0];
-      const [auditSql, auditParams] = query.mock.calls[1];
+      const [customersSql, customersParams] = query.mock.calls[1];
+      const [auditSql, auditParams] = query.mock.calls[2];
       expect(onboardingsSql).toContain('FROM onboardings');
+      // One filter over both columns, so a row with two outstanding values counts once.
       expect(onboardingsSql).toContain(
-        "count(*) FILTER (WHERE NOT (context ? '__tsh_enc')) AS pending",
+        "count(*) FILTER (WHERE (NOT (context ? '__tsh_enc')) OR (NOT (document_expiry ? '__tsh_enc'))) AS pending",
+      );
+      expect(onboardingsSql).toContain(
+        'count(*) FILTER (WHERE context IS NOT NULL OR document_expiry IS NOT NULL) AS total',
+      );
+      expect(customersSql).toContain('FROM customers');
+      expect(customersSql).toContain(
+        "count(*) FILTER (WHERE (NOT (document_expiry ? '__tsh_enc'))) AS pending",
+      );
+      expect(customersSql).toContain(
+        'count(*) FILTER (WHERE document_expiry IS NOT NULL) AS total',
       );
       expect(auditSql).toContain('FROM audit_log');
-      expect(auditSql).toContain("count(*) FILTER (WHERE NOT (metadata ? '__tsh_enc')) AS pending");
+      expect(auditSql).toContain(
+        "count(*) FILTER (WHERE (NOT (metadata ? '__tsh_enc'))) AS pending",
+      );
+      expect(customersSql).not.toContain('IS DISTINCT FROM');
       expect(onboardingsSql).not.toContain('IS DISTINCT FROM');
       expect(auditSql).not.toContain('IS DISTINCT FROM');
       expect(onboardingsParams).toEqual([]);
+      expect(customersParams).toEqual([]);
       expect(auditParams).toEqual([]);
     });
 
-    it('counts rows off the active key as pending in both tables while a re-encryption stands', async () => {
+    it('counts values off the active key as pending in every table while a re-encryption stands, NULL columns never', async () => {
       const { sut, manager, query } = createHarness();
 
       await sut.countSweepStatus(manager, 'key-2', true);
 
       const [onboardingsSql, onboardingsParams] = query.mock.calls[0];
-      const [auditSql, auditParams] = query.mock.calls[1];
-      expect(onboardingsSql).toContain("context ->> 'k' IS DISTINCT FROM $1");
-      expect(auditSql).toContain("metadata ->> 'k' IS DISTINCT FROM $1");
+      const [customersSql, customersParams] = query.mock.calls[1];
+      const [auditSql, auditParams] = query.mock.calls[2];
+      for (const column of ['context', 'document_expiry']) {
+        expect(onboardingsSql).toContain(
+          `${column} ? '__tsh_enc' AND ${column} ->> 'k' IS DISTINCT FROM $1`,
+        );
+      }
+      expect(customersSql).toContain(
+        "document_expiry ? '__tsh_enc' AND document_expiry ->> 'k' IS DISTINCT FROM $1",
+      );
+      expect(auditSql).toContain("metadata ? '__tsh_enc' AND metadata ->> 'k' IS DISTINCT FROM $1");
       expect(onboardingsParams).toEqual(['key-2']);
+      expect(customersParams).toEqual(['key-2']);
       expect(auditParams).toEqual(['key-2']);
     });
 
-    it('sums the counted rows of both tables as numbers', async () => {
+    it('sums the counted rows of every table as numbers', async () => {
       const { sut, manager, query } = createHarness();
       query.mockResolvedValueOnce([{ total: '7', pending: '3' }]);
+      query.mockResolvedValueOnce([{ total: '2', pending: '1' }]);
       query.mockResolvedValueOnce([{ total: '20', pending: '4' }]);
 
       await expect(sut.countSweepStatus(manager, 'key-2')).resolves.toEqual({
-        pending: 7,
-        total: 27,
+        pending: 8,
+        total: 29,
       });
     });
 
@@ -347,6 +374,51 @@ describe('EncryptionKeysRepository', () => {
         pending: 0,
         total: 0,
       });
+    });
+  });
+
+  describe('a source with more than one sealed column', () => {
+    it('is pending when any column is plaintext, in the probe and the claim alike', async () => {
+      const { sut, manager, query } = createHarness();
+
+      for (const run of [
+        () => sut.hasPendingSweep(manager, ONBOARDINGS_SWEEP_SOURCE, STEADY_TARGET, []),
+        () => sut.claimPendingSweepIds(manager, ONBOARDINGS_SWEEP_SOURCE, STEADY_TARGET, 10, []),
+      ]) {
+        query.mockClear();
+        query.mockResolvedValue([{ exists: false }]);
+        await run();
+
+        const [sql] = query.mock.calls[0];
+        expect(sql).toContain(
+          "((NOT (context ? '__tsh_enc')) OR (NOT (document_expiry ? '__tsh_enc'))) AND NOT (id = ANY($1::uuid[]))",
+        );
+      }
+    });
+
+    it('claims a row whose document_expiry alone is on a source key during a re-encryption', async () => {
+      const { sut, manager, query } = createHarness();
+      query.mockResolvedValue([]);
+
+      await sut.claimPendingSweepIds(manager, ONBOARDINGS_SWEEP_SOURCE, REENCRYPT_TARGET, 10, []);
+
+      const [sql, params] = query.mock.calls[0];
+      expect(sql).toContain(
+        "document_expiry ? '__tsh_enc' AND document_expiry ->> 'k' = ANY($1::text[])",
+      );
+      expect(params).toEqual([['key-1'], [], 10]);
+    });
+
+    it('probes customers on document_expiry alone, which a NULL never satisfies', async () => {
+      const { sut, manager, query } = createHarness();
+      query.mockResolvedValue([{ exists: false }]);
+
+      await sut.hasPendingSweep(manager, CUSTOMERS_SWEEP_SOURCE, STEADY_TARGET, []);
+
+      const [sql] = query.mock.calls[0];
+      expect(sql).toContain('FROM customers WHERE');
+      expect(sql).toContain("NOT (document_expiry ? '__tsh_enc')");
+      expect(sql).not.toContain('IS NULL');
     });
   });
 
@@ -431,9 +503,23 @@ describe('EncryptionKeysRepository', () => {
 
   describe('SWEEP_SOURCES', () => {
     it('moves the three audit payload columns together, and keeps an onboarding updated_at as it was', () => {
-      expect(SWEEP_SOURCES).toEqual([ONBOARDINGS_SWEEP_SOURCE, AUDIT_LOG_SWEEP_SOURCE]);
+      expect(SWEEP_SOURCES).toEqual([
+        ONBOARDINGS_SWEEP_SOURCE,
+        CUSTOMERS_SWEEP_SOURCE,
+        AUDIT_LOG_SWEEP_SOURCE,
+      ]);
       expect(AUDIT_LOG_SWEEP_SOURCE.movedColumns).toEqual(['before', 'after', 'metadata']);
-      expect(ONBOARDINGS_SWEEP_SOURCE.movedColumns).toEqual(['context', 'updatedAt']);
+      expect(ONBOARDINGS_SWEEP_SOURCE.movedColumns).toEqual([
+        'context',
+        'documentExpiry',
+        'updatedAt',
+      ]);
+      expect(CUSTOMERS_SWEEP_SOURCE.movedColumns).toEqual(['documentExpiry']);
+    });
+
+    it('marks every sealed column an onboarding row can be written with on its own', () => {
+      expect(ONBOARDINGS_SWEEP_SOURCE.markerColumns).toEqual(['context', 'document_expiry']);
+      expect(CUSTOMERS_SWEEP_SOURCE.markerColumns).toEqual(['document_expiry']);
     });
   });
 });

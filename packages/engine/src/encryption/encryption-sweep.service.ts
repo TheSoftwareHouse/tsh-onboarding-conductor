@@ -40,7 +40,7 @@ const REENCRYPTION_AUDIT: SweepAuditActions = {
 };
 
 /**
- * How many unmovable row ids one process remembers, across both tables. Every probe and claim binds the whole
+ * How many unmovable row ids one process remembers, across every table. Every probe and claim binds the whole
  * set as a `uuid[]`, so remembering without limit grows the bind parameter of a query that runs
  * every poll interval, at the one time the sweep is already making no progress. A thousand is well
  * past the point where the cause is a misconfiguration an operator has to fix — a wrong
@@ -71,8 +71,9 @@ const isUnreadableStoredValue = (error: unknown): error is Error =>
   error instanceof EncryptionKeyUnwrapFailedError;
 
 /**
- * The background sweep that moves every encrypted row — `onboardings.context` and the three
- * `audit_log` payload columns — onto the active key: plaintext rows left by a deployment that
+ * The background sweep that moves every encrypted row — `onboardings.context` and
+ * `onboardings.document_expiry`, `customers.document_expiry` and the three `audit_log` payload
+ * columns — onto the active key: plaintext rows left by a deployment that
  * predates mandatory encryption or inserted with raw SQL, and, while an operator's re-encryption
  * request stands, rows on any other key. It never decrypts a row to plain JSON. Adding a key
  * sweeps nothing — rotation is lazy, and a row moves to the current key only when it is next

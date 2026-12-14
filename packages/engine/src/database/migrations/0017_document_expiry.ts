@@ -6,6 +6,13 @@ import { MigrationInterface, QueryRunner } from 'typeorm';
  * rewrite; each statement is metadata only and takes a brief ACCESS EXCLUSIVE lock. Runs in
  * TypeORM's one transaction; `lock_timeout` turns a blocked lock into a failed boot instead of a
  * hang.
+ *
+ * Two partial indexes keep the encryption sweep's steady-state probe free: they hold only a
+ * `document_expiry` still stored as plain JSON, so they are empty once every value is sealed and
+ * never list the many rows where the expiry is unknown (`NULL`). Like `0016`'s, they are built in
+ * this transaction rather than `CONCURRENTLY`, which TypeORM refuses here (see `0008`): the `SHARE`
+ * lock blocks writes to the table for the length of one scan, taken after the column is added and
+ * held until commit.
  */
 export class DocumentExpiry0017 implements MigrationInterface {
   name = '0017_document_expiry_2057270400000';
@@ -15,11 +22,24 @@ export class DocumentExpiry0017 implements MigrationInterface {
 
     await queryRunner.query('ALTER TABLE customers ADD COLUMN document_expiry JSONB NULL');
     await queryRunner.query('ALTER TABLE onboardings ADD COLUMN document_expiry JSONB NULL');
+
+    await queryRunner.query(`
+      CREATE INDEX idx_customers_plaintext_document_expiry
+      ON customers (id)
+      WHERE NOT (document_expiry ? '__tsh_enc')
+    `);
+    await queryRunner.query(`
+      CREATE INDEX idx_onboardings_plaintext_document_expiry
+      ON onboardings (id)
+      WHERE NOT (document_expiry ? '__tsh_enc')
+    `);
   }
 
   public async down(queryRunner: QueryRunner): Promise<void> {
     await queryRunner.query(`SET LOCAL lock_timeout = '5s'`);
 
+    await queryRunner.query('DROP INDEX IF EXISTS idx_onboardings_plaintext_document_expiry');
+    await queryRunner.query('DROP INDEX IF EXISTS idx_customers_plaintext_document_expiry');
     await queryRunner.query('ALTER TABLE onboardings DROP COLUMN IF EXISTS document_expiry');
     await queryRunner.query('ALTER TABLE customers DROP COLUMN IF EXISTS document_expiry');
   }

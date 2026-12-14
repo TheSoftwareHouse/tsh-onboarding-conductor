@@ -9,8 +9,10 @@ import { NestExpressApplication } from '@nestjs/platform-express';
 import { Test } from '@nestjs/testing';
 import request from 'supertest';
 import { DataSource } from 'typeorm';
+import { AuditLogEntity } from '../src/audit/entity/audit-log.entity';
 import { MockAsyncCallbackConnector } from '../src/connectors/adapters/fixtures/mock-async-callback.connector';
 import { CustomerEntity } from '../src/customers/entity/customer.entity';
+import { OnboardingEntity } from '../src/onboardings/entity/onboarding.entity';
 import { exceptionFactory } from '../src/validation/validation-exception.factory';
 import { ensureAgreementPublished } from './agreements.support';
 import { startE2eServer } from './e2e-server';
@@ -91,28 +93,30 @@ describe('customer essentials kept after a drop (e2e)', () => {
     expect([200, 201]).toContain(response.status);
   };
 
+  // Through the entity, not raw SQL: `context` is stored as an envelope.
   const readOnboarding = async (onboardingId: string) => {
-    const [row] = await query<{
-      status: string;
-      step: string;
-      context: Record<string, unknown>;
-      dropped_at: Date | null;
-    }>(
-      `SELECT status, current_step AS step, context, local_record_dropped_at AS dropped_at
-         FROM onboardings WHERE id = $1`,
-      [onboardingId],
-    );
+    const row = await getApp()
+      .get(DataSource)
+      .getRepository(OnboardingEntity)
+      .findOneByOrFail({ id: onboardingId });
 
-    return row;
+    return {
+      status: row.status,
+      step: row.currentStep,
+      context: row.context,
+      dropped_at: row.localRecordDroppedAt,
+    };
   };
 
+  // Through the entity, not raw SQL: `metadata` is stored as an envelope.
   const readCustomerAudit = (customerId: string): Promise<AuditRow[]> =>
-    query<AuditRow>(
-      `SELECT metadata FROM audit_log
-        WHERE resource_id = $1 AND action = 'customer.document_expiry_recorded'
-        ORDER BY occurred_at, id`,
-      [customerId],
-    );
+    getApp()
+      .get(DataSource)
+      .getRepository(AuditLogEntity)
+      .find({
+        where: { resourceId: customerId, action: 'customer.document_expiry_recorded' },
+        order: { occurredAt: 'ASC', id: 'ASC' },
+      }) as Promise<AuditRow[]>;
 
   const getCustomer = async (customerId: string) =>
     (await http().get(`/v1/admin/customers/${customerId}`).expect(200)).body as {

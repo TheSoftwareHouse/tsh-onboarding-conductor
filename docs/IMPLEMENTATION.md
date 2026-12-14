@@ -2094,8 +2094,8 @@ dropped `context`. The expiry is stored in `customers.document_expiry` and
   them to its transition resolution. `ConnectorExecutionContext` gains `documentExpiry?` and
   `acceptedAgreementKeys?`. Fixtures: `customer-essentials` (the first onboarding, KYC) and
   `customer-essentials-followup` (a second one that routes on the leaf).
-- **Not yet re-sealed.** `EncryptionSweepService` does not re-seal the two new columns; it must
-  (decision record 0070 §9, Story 4.3).
+- **Sweep.** `EncryptionSweepService` re-seals both columns (see "The sweep"; decision record
+  0070 §9).
 
 **Duplicates are possible.** A timeout after the endpoint stored the data, a retry, or a `2xx`
 followed by a failed commit can deliver the same data twice, so the receiver stores the data under
@@ -3280,13 +3280,20 @@ which must be kept as long as those backups are.
 `MODE=api-only` starts no sweep) polls every `ENCRYPTION_SWEEP_POLL_INTERVAL_MS` and moves up to
 `ENCRYPTION_SWEEP_BATCH_SIZE` rows per tick onto the active key, and it only ever encrypts: no code
 path writes an envelope back to plain JSON. It walks `SWEEP_SOURCES`
-(`encryption-keys.repository.ts`), each naming a table, the column whose envelope marker stands for
-the row, the entity that owns the encrypted columns and the columns it re-writes:
+(`encryption-keys.repository.ts`), each naming a table, the columns whose envelope markers decide
+whether a row is pending, the entity that owns the encrypted columns and the columns it re-writes:
 
-| Source        | Marker column | Columns moved                 | Plaintext index                                             |
-| ------------- | ------------- | ----------------------------- | ----------------------------------------------------------- |
-| `onboardings` | `context`     | `context`, `updated_at`       | `idx_onboardings_plaintext_context` (`0001_initial_schema`) |
-| `audit_log`   | `metadata`    | `before`, `after`, `metadata` | `idx_audit_log_plaintext_payload` (`0016`)                  |
+| Source        | Marker columns               | Columns moved                              | Plaintext indexes                                                                                                 |
+| ------------- | ---------------------------- | ------------------------------------------ | ----------------------------------------------------------------------------------------------------------------- |
+| `onboardings` | `context`, `document_expiry` | `context`, `document_expiry`, `updated_at` | `idx_onboardings_plaintext_context` (`0001_initial_schema`), `idx_onboardings_plaintext_document_expiry` (`0017`) |
+| `customers`   | `document_expiry`            | `document_expiry`                          | `idx_customers_plaintext_document_expiry` (`0017`)                                                                |
+| `audit_log`   | `metadata`                   | `before`, `after`, `metadata`              | `idx_audit_log_plaintext_payload` (`0016`)                                                                        |
+
+A row is pending when ANY of its marker columns is plaintext or, during a re-encryption, on a
+source key; a `NULL` column is never pending. `onboardings` needs both markers because `save()`
+rewrites only changed columns, so `document_expiry` can stay sealed under an older key while
+`context` moves to the active one. `customers.document_expiry` is mostly `NULL` (expiry unknown),
+so a customer without one is neither pending nor counted in `progress.total`.
 
 Plaintext rows are what the sweep seals: rows left by a deployment that predates mandatory
 encryption, and rows inserted with raw SQL. **A rotation of the data key sweeps nothing** (record
@@ -3302,14 +3309,14 @@ and a tamper-evident log built later has to hash the stored envelope or the decr
 say which. The sweep's own `encryption.*` audit rows are encrypted like any other.
 
 Rows are found by index, never by an inequality a btree cannot serve. On `onboardings` the claim
-uses `idx_onboardings_encryption_key` and the plaintext index; `audit_log` has no key-id index, so
-a re-encryption there is a scan. A row the sweep cannot read — tampered ciphertext, or a key this
+uses `idx_onboardings_encryption_key` and the plaintext indexes for `context`; `document_expiry`
+(both tables) and `audit_log` have no key-id index, so a re-encryption looking for them is a scan. A row the sweep cannot read — tampered ciphertext, or a key this
 process cannot unwrap — is skipped, audited once as `encryption.reencryption_failed` with metadata
 `{ table, onboardingId }` or `{ table, rowId }`, and left for a peer or a restart, so one such row
 never stalls the rest. Every change is asynchronous, and a row the sweep has not reached still
-reads normally. Progress is the sum of the pending counts over both sources, derived from the rows
+reads normally. Progress is the sum of the pending counts over every source, each row counted once, derived from the rows
 themselves — never a stored counter — and `GET /v1/admin/encryption` reports it as
-`progress.pending`/`total` (every onboarding and audit-log row); it reuses one count for two
+`progress.pending`/`total` (every onboarding and audit-log row, and every customer with a document expiry); it reuses one count for two
 seconds so the panel's poll from every open tab does not scan both tables once per reader, and
 every committed change drops it. The sweep waits longer than one ring refresh interval after first
 observing a target before it moves a row, so no row is written under a key a reading process has
@@ -3318,7 +3325,7 @@ recorded exactly once across replicas under an advisory lock; the `completed` ro
 whichever check first observes nothing pending, so a target that drains while this process holds no
 rows still closes its episode.
 
-**Known limits.** While the sweep has work, its progress is a full `count(*)` over `onboardings` and `audit_log` on every working tick and on every uncached `GET /v1/admin/encryption`, so the first sweep after an upgrade costs time that grows with the square of the table size. That is acceptable while no installation holds a large `audit_log`. `MODE=worker-only` runs no migrations, so a worker must start after the API has migrated; Compose enforces this with `engine-worker` depending on `engine: service_healthy`, and a worker started first fails with Postgres's "column kek_fingerprint does not exist". A process whose cached ring resolves no active key, for example during a stale ring window, writes plain JSON and the sweep encrypts those rows later; boot always provisions a key, so this is a transient window and not a way to switch encryption off.
+**Known limits.** While the sweep has work, its progress is a full `count(*)` over `onboardings`, `customers` and `audit_log` on every working tick and on every uncached `GET /v1/admin/encryption`, so the first sweep after an upgrade costs time that grows with the square of the table size. That is acceptable while no installation holds a large `audit_log`. `MODE=worker-only` runs no migrations, so a worker must start after the API has migrated; Compose enforces this with `engine-worker` depending on `engine: service_healthy`, and a worker started first fails with Postgres's "column kek_fingerprint does not exist". A process whose cached ring resolves no active key, for example during a stale ring window, writes plain JSON and the sweep encrypts those rows later; boot always provisions a key, so this is a transient window and not a way to switch encryption off.
 
 `POST /v1/admin/encryption/reencryption` is the one way to move stored rows off a key deliberately,
 for a data key whose material leaked. It stamps `encryption_keys.reencrypt_requested_at` on the

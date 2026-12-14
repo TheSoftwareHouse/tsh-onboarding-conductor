@@ -4102,6 +4102,7 @@ describe('OnboardingsController (e2e)', () => {
         'onboardings_pkey',
         'idx_onboardings_encryption_key',
         'idx_onboardings_plaintext_context',
+        'idx_onboardings_plaintext_document_expiry',
         'idx_onboardings_in_progress_version',
         'idx_onboardings_created_at_id',
         'idx_onboardings_organization',

@@ -109,11 +109,16 @@ boolean }`, so `GET /v1/admin/customers` and `GET /v1/admin/customers/:id` both 
 8. **Schema.** Migration `0017_document_expiry` adds the two nullable `jsonb` columns under
    `lock_timeout`. A nullable column without a default changes only the catalogue and rewrites no
    rows.
-9. **The encryption sweep is not extended here.** Under 0068, `EncryptionSweepService` re-seals
-   `onboardings.context` and the three `audit_log` payload columns. A value in the new columns is
-   sealed under the key that is active when it is written, and moves to a newer key only when it
-   is next written. An operator's re-encryption request does not move it. Adding the two columns
-   to the sweep's sources is a follow-up.
+9. **The encryption sweep covers both columns.** `EncryptionSweepService` re-seals the new
+   columns with `onboardings.context` and the `audit_log` payload columns. `onboardings` now has
+   two marker columns, `context` and `document_expiry`, and a row is pending when either holds
+   plain JSON or, during an operator's re-encryption, an envelope on a source key. One marker on
+   `context` would miss a row whose expiry stayed sealed under an older key while `save()`
+   rewrote only `context`. `customers` is a source of its own, marked by `document_expiry`. A
+   `NULL` column is never pending, so a customer with no recorded expiry is neither pending nor
+   counted in `progress.total`. Migration `0017` adds a partial plaintext index on each new
+   column, so the steady-state probe stays free; a re-encryption's key-id lookup on the new
+   columns is a scan, as it is on `audit_log`.
 
 ## Context
 
@@ -194,7 +199,7 @@ identity-document filter and the termless rule.
   `docs/IMPLEMENTATION.md` replaces its "stored nowhere until Story 3.4" note.
 - The field names come from documentation only. A live check against Sumsub and Veriff stays open
   until sandbox access exists. A different shape would be fixed in the adapter alone.
-- Until the sweep covers the two new columns (point 9), a value written before a key rotation stays
-  sealed under the retired key. Retiring that key would make the value unreadable.
+- The sweep covers the two new columns (point 9), so an operator's re-encryption moves their
+  values off a key about to be retired, like every other encrypted column.
 - Dropping the two columns and the leaf reverses this. The stored expiries are lost, and a workflow
   that uses the leaf stops loading.
