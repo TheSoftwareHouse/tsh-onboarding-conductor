@@ -10,20 +10,13 @@ import { AuditService } from '../audit/audit.service';
 import { AppConfig } from '../config/app.config';
 import { isKeyActive, isKeyPendingActivation } from './encryption-key-activation';
 import {
-  DEFAULT_ENCRYPTION_KEY_ROTATION_INTERVAL,
   isRotationDue,
   resolveNextRotationAt,
   type EncryptionKeyRotationInterval,
 } from './encryption-key-rotation';
-import { EncryptionKeyRingService } from './encryption-key-ring.service';
-import {
-  EncryptionKeysRepository,
-  isActiveKeyConflict,
-  type NewEncryptionKey,
-} from './encryption-keys.repository';
+import { ENGINE_ACTOR_ID, EncryptionKeyRingService } from './encryption-key-ring.service';
+import { EncryptionKeysRepository, isActiveKeyConflict } from './encryption-keys.repository';
 import type { EncryptionKeyEntity } from './entity/encryption-key.entity';
-import { EncryptionDisabledException } from './errors/encryption-disabled.exception';
-import { EncryptionKeyNotConfiguredException } from './errors/encryption-key-not-configured.exception';
 import { EncryptionKeyRingConflictException } from './errors/encryption-key-ring-conflict.exception';
 
 /** One row of `encryption_keys`, as the admin surface reports it — never its wrapped material. */
@@ -45,8 +38,8 @@ export type EncryptionKeyView = Readonly<{
 
 /**
  * The automatic-rotation schedule, as the admin surface reports it: the interval the active key
- * carries and the instant it next falls due. Both `null` while encryption is off, and `interval`
- * is `null` whenever an operator has turned automatic rotation off.
+ * carries and the instant it next falls due. Both are `null` when an operator has turned
+ * automatic rotation off.
  */
 export type EncryptionRotationView = Readonly<{
   interval: EncryptionKeyRotationInterval | null;
@@ -61,13 +54,6 @@ export type SweepProgressView = Readonly<{
 }>;
 
 export type EncryptionStateView = Readonly<{
-  /**
-   * The state the operator chose: `true` while a key row has not been retired, even during the
-   * grace window before it activates. What the sweep converges every row toward.
-   */
-  enabled: boolean;
-  /** Whether this process holds the key-encryption key; without it, nothing below can change. */
-  keyConfigured: boolean;
   keys: readonly EncryptionKeyView[];
   rotation: EncryptionRotationView;
   progress: SweepProgressView;
@@ -87,7 +73,15 @@ export type EncryptionStateView = Readonly<{
 type RotationActor = Readonly<{ actorType: EncryptionAuditActorType; actorId: string }>;
 
 /** What `EncryptionKeyRotationService`'s own rotations are filed under. */
-const SCHEDULED_ROTATION_ACTOR: RotationActor = { actorType: 'system', actorId: 'engine' };
+const SCHEDULED_ROTATION_ACTOR: RotationActor = { actorType: 'system', actorId: ENGINE_ACTOR_ID };
+
+/**
+ * Boot provisions an active key and rotation replaces it in one transaction, so the table never
+ * holds none; reaching this means that invariant broke, which is a 500, not a client error.
+ */
+function noActiveKeyError(): Error {
+  return new Error('encryption_keys holds no active key');
+}
 
 /**
  * How long one progress count is reused across concurrent reads of `GET /v1/admin/encryption`.
@@ -100,16 +94,16 @@ const SCHEDULED_ROTATION_ACTOR: RotationActor = { actorType: 'system', actorId: 
 const PROGRESS_COUNT_CACHE_TTL_MS = 2_000;
 
 /**
- * The admin read/write surface behind `/v1/admin/encryption`: `getState`, `setEnabled`,
- * `setRotationInterval` and `addKey`, plus `rotateIfDue` for the engine's own scheduler. Mirrors
+ * The admin read/write surface behind `/v1/admin/encryption`: `getState`,
+ * `setRotationInterval`, `addKey` and `requestReencryption`, plus `rotateIfDue` for the engine's own scheduler. Mirrors
  * `ConnectorSettingsAdminService`'s split from persistence — `EncryptionKeysRepository` moves
  * rows, this service orchestrates and writes the audit rows every change of its own produces
- * (`enabled`, `disabled`, `rotation_schedule_changed`, `key_added`, `key_superseded`); the sweep
+ * (`rotation_schedule_changed`, `key_added`, `key_superseded`, `reencryption_requested`); the sweep
  * writes its own.
  *
- * Every change to `encryption_keys` after the table was created goes through here. "Encryption
- * is on" means a row with `deleted_at IS NULL` exists — turning it on inserts one, turning it off
- * soft-deletes it, rotating does both in one transaction — so the state is derived from the same
+ * Every operator change to `encryption_keys` goes through here; boot provisions the first key. "The active
+ * key" is the row with `deleted_at IS NULL` — boot inserts the first, rotating soft-deletes it and
+ * inserts the next in one transaction — so the state is derived from the same
  * rows the ring loads rather than stored a second time. Each change reloads the local ring so
  * this process's own view is immediately current, then audits after the transaction has
  * committed, so a failed audit write can never roll back a change already made durable. The
@@ -141,7 +135,7 @@ const PROGRESS_COUNT_CACHE_TTL_MS = 2_000;
  *
  * A key's material is never removed once it stops being active — `EncryptionKeysRepository`
  * never deletes a row, only marks it — so `keyFor` keeps resolving it for as long as any row may
- * still name it, which is what lets the sweep decrypt rows after encryption is turned off.
+ * still name it, which is what lets the sweep re-encrypt rows still on a superseded key.
  *
  * ### Automatic rotation
  *
@@ -170,25 +164,27 @@ export class EncryptionAdminService {
   ) {}
 
   /**
-   * The chosen state, whether this process could change it, the full key history (most recent
-   * first) and the sweep's progress toward that state. Progress is counted against the chosen
-   * state, not against what the ring has activated yet, so an operator sees the work a change
-   * implies as soon as the change is made.
+   * The full key history (most recent first), the rotation schedule and the sweep's progress.
+   * Progress is counted against the key that is current in the table, not against what the ring
+   * has activated yet, so an operator sees the work a change implies as soon as it is made.
    */
   async getState(): Promise<EncryptionStateView> {
     const manager = this.dataSource.manager;
     const rows = await this.repository.findAll(manager);
     const now = new Date();
-    const targetKey = rows.find((row) => row.deletedAt === null) ?? null;
-    const reencrypting = targetKey?.reencryptRequestedAt != null;
-    const progress = await this.readProgress(targetKey?.id ?? null, reencrypting);
+    const targetKey = rows.find((row) => row.deletedAt === null);
+
+    if (targetKey === undefined) {
+      throw noActiveKeyError();
+    }
+
+    const reencrypting = targetKey.reencryptRequestedAt != null;
+    const progress = await this.readProgress(targetKey.id, reencrypting);
 
     return {
-      enabled: targetKey !== null,
-      keyConfigured: this.ring.isKeyEncryptionKeyConfigured(),
       keys: rows.map((row) => this.toView(row, now)),
       rotation: {
-        interval: targetKey?.rotationInterval ?? null,
+        interval: targetKey.rotationInterval,
         nextRotationAt: resolveNextRotationAt(targetKey),
       },
       progress,
@@ -197,27 +193,8 @@ export class EncryptionAdminService {
   }
 
   /**
-   * Turns encryption on — generating, wrapping and storing a first (or fresh) key — or off,
-   * retiring the active one. Idempotent: asking for the state that already holds changes nothing
-   * and audits nothing. Turning on needs the key-encryption key to wrap with; turning off does
-   * not, since it only marks a row. Returns the resulting state, as `getState` would.
-   */
-  async setEnabled(enabled: boolean, actorId: string): Promise<EncryptionStateView> {
-    const resolvedActorId = actorId === '' ? ADMIN_ACCESS_UNKNOWN_ACTOR : actorId;
-
-    if (enabled) {
-      await this.enable(resolvedActorId);
-    } else {
-      await this.disable(resolvedActorId);
-    }
-
-    return this.getState();
-  }
-
-  /**
    * Chooses how often the engine rotates the active key on its own, or `null` to stop rotating it
-   * automatically. Refuses while encryption is off: the schedule lives on the active key, so
-   * there is nothing to write it to. Idempotent — choosing the interval already in force changes
+   * automatically. Idempotent — choosing the interval already in force changes
    * nothing and audits nothing. The countdown is not restarted here: it is always the active
    * key's own age against the interval (`resolveNextRotationAt`), so shortening the interval past
    * that age makes the next scheduled tick rotate. Returns the resulting state, as `getState`
@@ -231,7 +208,7 @@ export class EncryptionAdminService {
     const active = await this.repository.findActive(this.dataSource.manager);
 
     if (active === null) {
-      throw new EncryptionDisabledException();
+      throw noActiveKeyError();
     }
 
     // Read off the row above, which a rotation may already have superseded by the time the write
@@ -249,10 +226,8 @@ export class EncryptionAdminService {
       rotationInterval,
     );
 
-    // No row means a concurrent request turned encryption off between the read above and this
-    // write; there is no longer a key to schedule, which is the same refusal as finding none.
     if (scheduledKeyId === null) {
-      throw new EncryptionDisabledException();
+      throw noActiveKeyError();
     }
 
     await this.auditService.logEncryption(this.dataSource, {
@@ -268,12 +243,9 @@ export class EncryptionAdminService {
 
   /**
    * Generates and wraps a new key, replaces the active row with it, reloads the ring, and audits
-   * both halves of the rotation. Refuses with a named 4xx rather than a 500 when encryption is
-   * off — there is no active key to supersede — or when this process holds no key-encryption key.
+   * both halves of the rotation.
    */
   async addKey(actorId: string): Promise<{ id: string }> {
-    this.assertKeyConfigured();
-
     const resolvedActorId = actorId === '' ? ADMIN_ACCESS_UNKNOWN_ACTOR : actorId;
     const rotated = await this.rotate(
       { actorType: 'operator', actorId: resolvedActorId },
@@ -281,9 +253,9 @@ export class EncryptionAdminService {
     );
 
     // `rotate` reports "nothing to replace" as `null`; asked for explicitly rather than by a
-    // schedule, that is the operator-facing refusal — encryption is off.
+    // schedule, that cannot happen while a key exists.
     if (rotated === null) {
-      throw new EncryptionDisabledException();
+      throw noActiveKeyError();
     }
 
     return rotated;
@@ -294,19 +266,16 @@ export class EncryptionAdminService {
    * to a data key whose material leaked, which lazy rotation (record `0026`) deliberately does not
    * give. Writes only the request: the sweep does the work, a batch per tick, decrypting and
    * re-encrypting each row inside one transaction, so no row is ever stored as plain JSON on the
-   * way across. Refuses when encryption is off, where there is no active key to move anything
-   * onto. Idempotent — asking again while a request stands re-stamps it and changes nothing else.
+   * way across. Idempotent — asking again while a request stands re-stamps it and changes nothing else.
    */
   async requestReencryption(actorId: string): Promise<EncryptionStateView> {
-    this.assertKeyConfigured();
-
     const affected = await this.repository.setReencryptRequestedAt(
       this.dataSource.manager,
       new Date(),
     );
 
     if (affected === 0) {
-      throw new EncryptionDisabledException();
+      throw noActiveKeyError();
     }
 
     await this.reloadRing();
@@ -333,96 +302,7 @@ export class EncryptionAdminService {
    * `EncryptionKeysRepository.lockKeyRotation`, and audited as `system` rather than `operator`.
    */
   async rotateIfDue(): Promise<{ id: string } | null> {
-    this.assertKeyConfigured();
-
     return this.rotate(SCHEDULED_ROTATION_ACTOR, { onlyWhenDue: true });
-  }
-
-  private async enable(actorId: string): Promise<void> {
-    this.assertKeyConfigured();
-
-    const { id, wrappedKey } = this.ring.generateWrappedKey();
-    const inserted = await this.insertFirstKey({
-      id,
-      wrappedKey,
-      createdBy: actorId,
-      activatedAt: this.graceThreshold(),
-      // Turning encryption on starts rotating it too: a deployment that never opens this page
-      // again still gets a fresh key every week, and the operator can widen, narrow or stop that
-      // from the same page.
-      rotationInterval: DEFAULT_ENCRYPTION_KEY_ROTATION_INTERVAL,
-    });
-
-    if (!inserted) {
-      return;
-    }
-
-    await this.reloadRing();
-    await this.auditService.logEncryption(this.dataSource, {
-      action: 'encryption.enabled',
-      actorType: 'operator',
-      actorId,
-      resourceId: id,
-      metadata: { keyId: id },
-    });
-  }
-
-  private async disable(actorId: string): Promise<void> {
-    const retiredKeyId = await this.dataSource.transaction(async (manager) => {
-      const active = await this.repository.findActive(manager);
-
-      if (active === null) {
-        return null;
-      }
-
-      // Zero rows marked means a concurrent request retired the key between this transaction's
-      // read and its write; that request audits the change, this one has nothing to report.
-      const retired = await this.repository.softDeleteActive(manager, this.graceThreshold());
-
-      return retired === 0 ? null : active.id;
-    });
-
-    if (retiredKeyId === null) {
-      return;
-    }
-
-    await this.reloadRing();
-    await this.auditService.logEncryption(this.dataSource, {
-      action: 'encryption.disabled',
-      actorType: 'operator',
-      actorId,
-      resourceId: retiredKeyId,
-      metadata: { keyId: retiredKeyId },
-    });
-  }
-
-  /**
-   * Stores `key` as the one `deleted_at IS NULL` row, or does nothing when one already exists
-   * (encryption is already on, or about to be). Returns whether it inserted. Two operators
-   * turning encryption on at the same instant both see no active row; the loser's insert collides
-   * with `uq_encryption_keys_active`, which is the same outcome as finding the winner's row first —
-   * encryption is on, exactly as asked — so it is reported as "already on", not as a conflict.
-   */
-  private async insertFirstKey(key: NewEncryptionKey): Promise<boolean> {
-    try {
-      return await this.dataSource.transaction(async (manager) => {
-        const active = await this.repository.findActive(manager);
-
-        if (active !== null) {
-          return false;
-        }
-
-        await this.repository.insert(manager, key);
-
-        return true;
-      });
-    } catch (error) {
-      if (isActiveKeyConflict(error)) {
-        return false;
-      }
-
-      throw error;
-    }
   }
 
   /**
@@ -522,11 +402,12 @@ export class EncryptionAdminService {
           return null;
         }
 
-        const { id, wrappedKey } = this.ring.generateWrappedKey();
+        const { id, wrappedKey, kekFingerprint } = await this.ring.generateWrappedKey();
 
         await this.repository.insert(manager, {
           id,
           wrappedKey,
+          kekFingerprint,
           createdBy: actor.actorId,
           activatedAt,
           rotationInterval: active.rotationInterval,
@@ -555,12 +436,12 @@ export class EncryptionAdminService {
    * `reloadRing` clears it.
    */
   private async readProgress(
-    activeKeyId: string | null,
+    activeKeyId: string,
     reencrypting: boolean,
   ): Promise<SweepProgressView> {
     const now = Date.now();
     const cached = this.cachedProgress;
-    const key = `${activeKeyId ?? ''}:${String(reencrypting)}`;
+    const key = `${activeKeyId}:${String(reencrypting)}`;
 
     if (cached && cached.key === key && now - cached.at < PROGRESS_COUNT_CACHE_TTL_MS) {
       return cached.value;
@@ -589,12 +470,6 @@ export class EncryptionAdminService {
           'periodic refresh will pick the change up',
         error instanceof Error ? error.stack : undefined,
       );
-    }
-  }
-
-  private assertKeyConfigured(): void {
-    if (!this.ring.isKeyEncryptionKeyConfigured()) {
-      throw new EncryptionKeyNotConfiguredException();
     }
   }
 

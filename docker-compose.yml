@@ -110,9 +110,10 @@ services:
       AUTH_MICROSOFT_TENANT_ID: ${AUTH_MICROSOFT_TENANT_ID:-}
       DATABASE_URL: postgres://orchestrator:orchestrator_pass@postgres:5432/orchestrator?sslmode=disable
       REDIS_URL: redis://redis:6379/0
-      # The key-encryption key, forwarded from `.env`; unset means this process cannot turn
-      # encryption on, which is the shipped default. Both engine services must hold the same value.
+      # The master key and, during a rotation, the one it replaces, forwarded from `.env`. Both
+      # engine services must hold the same values.
       ENCRYPTION_KEY: ${ENCRYPTION_KEY:-}
+      ENCRYPTION_KEY_PREVIOUS: ${ENCRYPTION_KEY_PREVIOUS:-}
       # The key ring's background refresh and the sweep's poll interval/batch size. Forwarded to
       # both engine services: the sweep runs on the worker, but the ring refresh keeps this
       # container's own reads and writes current with a change made from the admin panel.
@@ -202,9 +203,10 @@ services:
       AUTH_MICROSOFT_TENANT_ID: ${AUTH_MICROSOFT_TENANT_ID:-}
       DATABASE_URL: postgres://orchestrator:orchestrator_pass@postgres:5432/orchestrator?sslmode=disable
       REDIS_URL: redis://redis:6379/0
-      # The key-encryption key, forwarded from `.env`; unset means this process cannot turn
-      # encryption on, which is the shipped default. Both engine services must hold the same value.
+      # The master key and, during a rotation, the one it replaces, forwarded from `.env`. Both
+      # engine services must hold the same values.
       ENCRYPTION_KEY: ${ENCRYPTION_KEY:-}
+      ENCRYPTION_KEY_PREVIOUS: ${ENCRYPTION_KEY_PREVIOUS:-}
       # The key ring's background refresh and the sweep's poll interval/batch size. Forwarded to
       # both engine services: the sweep runs on the worker, but the ring refresh keeps this
       # container's own reads and writes current with a change made from the admin panel.
@@ -286,6 +288,9 @@ services:
       JEST_E2E_SPEC: '{smtp,otp-email}.e2e-spec.ts'
       DATABASE_URL: postgres://orchestrator:orchestrator_pass@postgres:5432/orchestrator?sslmode=disable
       REDIS_URL: redis://redis:6379/0
+      # The engine refuses to start without a master key (ADR 0068); this container has no `.env`
+      # of its own, so the key comes from the host's, the same one the engine services use.
+      ENCRYPTION_KEY: ${ENCRYPTION_KEY:?ENCRYPTION_KEY must be set in .env (copy it from .env.dist)}
       STORAGE_DRIVER: s3
       STORAGE_S3_BUCKET: ${STORAGE_S3_BUCKET:-orchestrator-files}
       STORAGE_S3_REGION: ${STORAGE_S3_REGION:-us-east-1}

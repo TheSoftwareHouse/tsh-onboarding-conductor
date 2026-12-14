@@ -10,6 +10,8 @@ import { Test } from '@nestjs/testing';
 import request from 'supertest';
 import { DataSource } from 'typeorm';
 import { createOperator, deleteOperators, type Operator } from './admin-session.support';
+import { AuditLogEntity } from '../src/audit/entity/audit-log.entity';
+import { OnboardingEntity } from '../src/onboardings/entity/onboarding.entity';
 import { startE2eServer } from './e2e-server';
 
 const WORKFLOW_ID = 'send-customer-data-e2e';
@@ -257,11 +259,21 @@ describe('send-customer-data (e2e)', () => {
       [onboardingId],
     );
 
-  const readAudit = (onboardingId: string, action: string) =>
-    query<AuditRow>(
-      'SELECT action, metadata FROM audit_log WHERE resource_id = $1 AND action = $2 ORDER BY occurred_at, id',
-      [onboardingId, action],
-    );
+  // Through the entity, so the transformer decrypts `metadata` (ADR 0068).
+  const readAudit = async (onboardingId: string, action: string): Promise<AuditRow[]> => {
+    const rows = await getApp()
+      .get(DataSource)
+      .getRepository(AuditLogEntity)
+      .find({
+        where: { resourceId: onboardingId, action },
+        order: { occurredAt: 'ASC', id: 'ASC' },
+      });
+
+    return rows.map((row) => ({
+      action: row.action,
+      metadata: row.metadata as Record<string, unknown>,
+    }));
+  };
 
   /** The failure audit is written without being awaited by the submit, so the row is polled for. */
   const waitForAudit = async (onboardingId: string, action: string): Promise<AuditRow[]> => {
@@ -290,13 +302,18 @@ describe('send-customer-data (e2e)', () => {
     }
   };
 
+  // Read through the entity, so the transformer decrypts `context` (ADR 0068): the column holds an
+  // envelope, never the plain JSON.
   const readRecord = async (onboardingId: string) => {
-    const [row] = await query<{ context: Record<string, unknown>; dropped_at: Date | null }>(
-      'SELECT context, local_record_dropped_at AS dropped_at FROM onboardings WHERE id = $1',
-      [onboardingId],
-    );
+    const row = await getApp()
+      .get(DataSource)
+      .getRepository(OnboardingEntity)
+      .findOneByOrFail({ id: onboardingId });
 
-    return row;
+    return {
+      context: row.context as Record<string, unknown>,
+      dropped_at: row.localRecordDroppedAt,
+    };
   };
 
   const readDocuments = (onboardingId: string) =>

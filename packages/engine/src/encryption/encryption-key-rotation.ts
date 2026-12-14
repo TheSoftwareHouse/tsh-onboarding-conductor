@@ -27,8 +27,8 @@ export const ENCRYPTION_KEY_ROTATION_INTERVALS = ['48h', '96h', '1w', '2w', '1mo
 export type EncryptionKeyRotationInterval = (typeof ENCRYPTION_KEY_ROTATION_INTERVALS)[number];
 
 /**
- * Chosen for a key created without an explicit schedule — that is, the first key, when an operator
- * turns encryption on. Off: rotating a data key changes which key new writes use and moves nothing
+ * Chosen for a key created without an explicit schedule — that is, the first key, which the engine
+ * creates at its first start (record 0068). Off: rotating a data key changes which key new writes use and moves nothing
  * (record 0026), so a schedule accumulates keys without reducing what any one of them protects. An
  * operator who wants a cadence for its own sake picks one; the engine does not assume it.
  */
@@ -50,7 +50,7 @@ type RotationFields = Pick<EncryptionKeyEntity, 'createdAt' | 'rotationInterval'
 
 /**
  * When the schedule `row` carries next falls due, or `null` when it carries none — automatic
- * rotation turned off, or no key at all because encryption is off.
+ * rotation turned off, or no key at all.
  *
  * Measured from the key's own `createdAt`, not from when the interval was chosen: the schedule
  * says how old the active key may get, so every new key — one an operator adds, and one this

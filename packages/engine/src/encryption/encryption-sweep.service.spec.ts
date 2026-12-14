@@ -7,7 +7,12 @@ import { AuditLogEntity } from '../audit/entity/audit-log.entity';
 import { AppConfig, AppMode } from '../config/app.config';
 import { OnboardingEntity } from '../onboardings/entity/onboarding.entity';
 import { EncryptionKeyRingService } from './encryption-key-ring.service';
-import { EncryptionKeysRepository } from './encryption-keys.repository';
+import {
+  AUDIT_LOG_SWEEP_SOURCE,
+  EncryptionKeysRepository,
+  ONBOARDINGS_SWEEP_SOURCE,
+  type SweepSource,
+} from './encryption-keys.repository';
 import { EncryptionSweepService, MAX_REMEMBERED_UNMOVABLE_IDS } from './encryption-sweep.service';
 import { EncryptionFailedError } from './errors/encryption-failed.error';
 
@@ -36,16 +41,14 @@ describe('EncryptionSweepService', () => {
   const createHarness = (
     options: {
       mode?: AppMode;
-      keyConfigured?: boolean;
       pollIntervalMs?: number;
       batchSize?: number;
       refreshIntervalMs?: number;
       /** What `countSweepStatus` reports as pending before any claim on this tick. */
       pending?: number;
-      /** `null` models encryption turned off: the sweep decrypts toward plain JSON. */
+      /** `null` models the window in which the ring holds no active key. */
       activeKeyId?: string | null;
       resolvableKeyIds?: string[];
-      latestDeactivatedKeyId?: string | null;
       /** Models an operator's standing request to move every row onto the active key. */
       reencrypting?: boolean;
     } = {},
@@ -76,6 +79,15 @@ describe('EncryptionSweepService', () => {
     const auditedEvents = new Set<string>();
 
     const auditLogRepositoryMock = {
+      findOneByOrFail: jest.fn().mockImplementation(async ({ id }: { id: string }) =>
+        Object.assign(new AuditLogEntity(), {
+          id,
+          before: null,
+          after: { status: 'x' },
+          metadata: { rowId: id },
+        }),
+      ),
+      update: jest.fn().mockResolvedValue({ affected: 1 }),
       count: jest
         .fn()
         .mockImplementation(async ({ where }: { where: { action: string; resourceId: string } }) =>
@@ -108,8 +120,17 @@ describe('EncryptionSweepService', () => {
       return pending > 0;
     });
 
+    // One queue per table, so a test scripting what the onboardings claim returns is not disturbed
+    // by the audit_log claim that follows it within the same tick.
+    const claimOnboardings = jest.fn().mockResolvedValue([]);
+    const claimAuditLog = jest.fn().mockResolvedValue([]);
+
     const repository = {
-      claimPendingSweepIds: jest.fn().mockResolvedValue([]),
+      claimPendingSweepIds: jest
+        .fn()
+        .mockImplementation(async (_manager: unknown, source: SweepSource) =>
+          source.table === 'onboardings' ? claimOnboardings() : claimAuditLog(),
+        ),
       countSweepStatus: countSweepStatusMock,
       hasPendingSweep: hasPendingSweepMock,
       lockSweepAudit: jest.fn().mockResolvedValue(undefined),
@@ -118,14 +139,12 @@ describe('EncryptionSweepService', () => {
 
     const activeKeyId = options.activeKeyId === undefined ? ACTIVE_KEY : options.activeKeyId;
     const keyRing = {
-      isKeyEncryptionKeyConfigured: jest.fn().mockReturnValue(options.keyConfigured ?? true),
       activeKeyId: jest.fn().mockReturnValue(activeKeyId),
       resolvableKeyIds: jest
         .fn()
         .mockReturnValue(
           options.resolvableKeyIds ?? [ACTIVE_KEY, OLD_KEY].filter((id) => id !== null),
         ),
-      latestDeactivatedKeyId: jest.fn().mockReturnValue(options.latestDeactivatedKeyId ?? null),
       isReencryptionRequested: jest.fn().mockReturnValue(options.reencrypting ?? false),
     } as unknown as EncryptionKeyRingService;
 
@@ -183,9 +202,11 @@ describe('EncryptionSweepService', () => {
       keyRing: keyRing as unknown as {
         activeKeyId: jest.Mock;
         resolvableKeyIds: jest.Mock;
-        latestDeactivatedKeyId: jest.Mock;
         isReencryptionRequested: jest.Mock;
       },
+      claimOnboardings,
+      claimAuditLog,
+      auditLogRepositoryMock,
       dataSource: dataSource as unknown as { transaction: jest.Mock },
       manager,
       onboardingRepositoryMock,
@@ -218,15 +239,6 @@ describe('EncryptionSweepService', () => {
   };
 
   describe('lifecycle', () => {
-    it('does nothing at all when this process holds no key-encryption key', () => {
-      const harness = createHarness({ keyConfigured: false });
-
-      harness.service.onApplicationBootstrap();
-
-      expect(harness.configService.getOrThrow).not.toHaveBeenCalled();
-      expect(jest.getTimerCount()).toBe(0);
-    });
-
     it('starts no timer in api-only mode', () => {
       const harness = createHarness({ mode: AppMode.API_ONLY });
 
@@ -361,12 +373,15 @@ describe('EncryptionSweepService', () => {
       // `OLD_KEY` and `older` are both readable, and under the eager sweep both would have been
       // sources. Rotation is lazy: a row already carrying an envelope stays on whichever key it
       // names until it is next written, so only plaintext rows are claimed.
-      expect(harness.repository.claimPendingSweepIds).toHaveBeenCalledWith(
-        harness.manager,
-        { activeKeyId: ACTIVE_KEY, sourceKeyIds: [] },
-        100,
-        [],
-      );
+      for (const source of [ONBOARDINGS_SWEEP_SOURCE, AUDIT_LOG_SWEEP_SOURCE]) {
+        expect(harness.repository.claimPendingSweepIds).toHaveBeenCalledWith(
+          harness.manager,
+          source,
+          { activeKeyId: ACTIVE_KEY, sourceKeyIds: [] },
+          100,
+          [],
+        );
+      }
     });
 
     it("widens back to every readable key while an operator's re-encryption request stands", async () => {
@@ -380,12 +395,16 @@ describe('EncryptionSweepService', () => {
 
       // The one state where a row already carrying an envelope is work again, because the operator
       // asked for every row to leave the key it names.
-      expect(harness.repository.claimPendingSweepIds).toHaveBeenCalledWith(
-        harness.manager,
-        { activeKeyId: ACTIVE_KEY, sourceKeyIds: [OLD_KEY, 'older'] },
-        100,
-        [],
-      );
+      // Both tables: a re-encryption moves the audit trail's payloads off the old keys too.
+      for (const source of [ONBOARDINGS_SWEEP_SOURCE, AUDIT_LOG_SWEEP_SOURCE]) {
+        expect(harness.repository.claimPendingSweepIds).toHaveBeenCalledWith(
+          harness.manager,
+          source,
+          { activeKeyId: ACTIVE_KEY, sourceKeyIds: [OLD_KEY, 'older'] },
+          100,
+          [],
+        );
+      }
       expect(harness.repository.countSweepStatus).toHaveBeenCalledWith(
         harness.manager,
         ACTIVE_KEY,
@@ -406,40 +425,24 @@ describe('EncryptionSweepService', () => {
       );
     });
 
-    it('never clears a request while merely decrypting, where sources are wide for another reason', async () => {
-      const harness = createHarness({
-        pending: 0,
-        activeKeyId: null,
-        resolvableKeyIds: [OLD_KEY],
-        latestDeactivatedKeyId: OLD_KEY,
-      });
+    it('keeps the re-encryption request while any table still has rows to move', async () => {
+      const harness = createHarness({ pending: 1, reencrypting: true });
 
       await startAndTick(harness.service);
 
       expect(harness.repository.setReencryptRequestedAt).not.toHaveBeenCalled();
     });
 
-    it('moves rows off every key it can read, toward plain JSON, while encryption is off', async () => {
-      const harness = createHarness({
-        pending: 1,
-        activeKeyId: null,
-        resolvableKeyIds: [OLD_KEY],
-        latestDeactivatedKeyId: OLD_KEY,
-      });
+    it('moves nothing, and never decrypts toward plain JSON, while the ring holds no active key', async () => {
+      const harness = createHarness({ pending: 1, activeKeyId: null, resolvableKeyIds: [OLD_KEY] });
 
       await startAndTick(harness.service);
+      await tick();
 
-      expect(harness.repository.countSweepStatus).toHaveBeenCalledWith(
-        harness.manager,
-        null,
-        false,
-      );
-      expect(harness.repository.claimPendingSweepIds).toHaveBeenCalledWith(
-        harness.manager,
-        { activeKeyId: null, sourceKeyIds: [OLD_KEY] },
-        100,
-        [],
-      );
+      expect(harness.repository.countSweepStatus).not.toHaveBeenCalled();
+      expect(harness.repository.claimPendingSweepIds).not.toHaveBeenCalled();
+      expect(harness.repository.hasPendingSweep).not.toHaveBeenCalled();
+      expect(harness.auditRepository.insert).not.toHaveBeenCalled();
     });
   });
 
@@ -448,7 +451,7 @@ describe('EncryptionSweepService', () => {
       // `save()` would diff the (unchanged) decrypted value against a freshly reloaded copy and
       // silently skip the write; only `update()` reaches the transformer unconditionally.
       const harness = createHarness({ pending: 1 });
-      harness.repository.claimPendingSweepIds.mockResolvedValueOnce(['o1']);
+      harness.claimOnboardings.mockResolvedValueOnce(['o1']);
 
       await startAndTick(harness.service);
 
@@ -460,12 +463,43 @@ describe('EncryptionSweepService', () => {
       expect(harness.onboardingRepositoryMock).not.toHaveProperty('save');
     });
 
+    it('moves a plaintext audit row with all three payload columns, through update()', async () => {
+      const harness = createHarness({ pending: 1 });
+      harness.claimAuditLog.mockResolvedValueOnce(['a1']);
+
+      await startAndTick(harness.service);
+
+      expect(harness.auditLogRepositoryMock.findOneByOrFail).toHaveBeenCalledWith({ id: 'a1' });
+      // Nullable `before` is named too: omitting it would leave that column unsealed.
+      expect(harness.auditLogRepositoryMock.update).toHaveBeenCalledWith('a1', {
+        before: null,
+        after: { status: 'x' },
+        metadata: { rowId: 'a1' },
+      });
+      expect(harness.onboardingRepositoryMock.update).not.toHaveBeenCalled();
+    });
+
+    it('moves rows of both tables in one tick, and counts the progress of both together', async () => {
+      const harness = createHarness({ pending: 2 });
+      harness.claimOnboardings.mockResolvedValueOnce(['o1']);
+      harness.claimAuditLog.mockResolvedValueOnce(['a1']);
+
+      await startAndTick(harness.service);
+
+      expect(harness.repository.countSweepStatus).toHaveBeenCalledTimes(1);
+      expect(harness.onboardingRepositoryMock.update).toHaveBeenCalledTimes(1);
+      expect(harness.auditLogRepositoryMock.update).toHaveBeenCalledTimes(1);
+      expect(harness.insertedActions('encryption.reencryption_started')).toEqual([
+        expect.objectContaining({ metadata: { keyId: ACTIVE_KEY, rowsMoved: 2 } }),
+      ]);
+    });
+
     it("threads the row's own updatedAt through, so TypeORM does not re-stamp it", async () => {
       // `UpdateQueryBuilder.createUpdateExpression` (TypeORM 0.3.25) appends
       // `updated_at = CURRENT_TIMESTAMP` only when `@UpdateDateColumn` is not already among the
       // partial entity's own keys.
       const harness = createHarness({ pending: 1 });
-      harness.repository.claimPendingSweepIds.mockResolvedValueOnce(['o1']);
+      harness.claimOnboardings.mockResolvedValueOnce(['o1']);
 
       await startAndTick(harness.service);
 
@@ -475,9 +509,7 @@ describe('EncryptionSweepService', () => {
 
     it('is idempotent: a second sweep over rows already in the target state performs no second write', async () => {
       const harness = createHarness({ pending: 1 });
-      harness.repository.claimPendingSweepIds
-        .mockResolvedValueOnce(['o1'])
-        .mockResolvedValueOnce([]); // already on the active key the second time around
+      harness.claimOnboardings.mockResolvedValueOnce(['o1']).mockResolvedValueOnce([]); // already on the active key the second time around
 
       await startAndTick(harness.service);
       expect(harness.onboardingRepositoryMock.update).toHaveBeenCalledTimes(1);
@@ -489,7 +521,7 @@ describe('EncryptionSweepService', () => {
 
     it('skips a row whose stored value it cannot read, audits it once, and moves the rest of the batch', async () => {
       const harness = createHarness({ pending: 3 });
-      harness.repository.claimPendingSweepIds.mockResolvedValueOnce(['o1', 'poison', 'o3']);
+      harness.claimOnboardings.mockResolvedValueOnce(['o1', 'poison', 'o3']);
       harness.onboardingRepositoryMock.findOneByOrFail.mockImplementation(
         async ({ id }: { id: string }) => {
           if (id === 'poison') {
@@ -511,15 +543,60 @@ describe('EncryptionSweepService', () => {
         actorType: 'system',
         actorId: 'engine',
         resourceId: ACTIVE_KEY,
-        metadata: { keyId: ACTIVE_KEY, onboardingId: 'poison', reason: 'EncryptionFailedError' },
+        metadata: {
+          keyId: ACTIVE_KEY,
+          table: 'onboardings',
+          onboardingId: 'poison',
+          reason: 'EncryptionFailedError',
+        },
       });
+    });
+
+    it('names an unreadable audit row with its table, so it cannot be mistaken for an onboarding', async () => {
+      const harness = createHarness({ pending: 1 });
+      harness.claimAuditLog.mockResolvedValueOnce(['bad-audit']);
+      harness.auditLogRepositoryMock.findOneByOrFail.mockRejectedValue(
+        new EncryptionFailedError('ciphertext failed authentication'),
+      );
+
+      await startAndTick(harness.service);
+
+      expect(harness.auditService.logEncryption).toHaveBeenCalledWith(
+        harness.dataSource,
+        expect.objectContaining({
+          action: 'encryption.reencryption_failed',
+          metadata: {
+            keyId: ACTIVE_KEY,
+            table: 'audit_log',
+            rowId: 'bad-audit',
+            reason: 'EncryptionFailedError',
+          },
+        }),
+      );
+
+      // Excluded from the audit_log claim only: the two tables' ids are remembered apart.
+      await tick();
+      expect(harness.repository.claimPendingSweepIds).toHaveBeenLastCalledWith(
+        harness.manager,
+        AUDIT_LOG_SWEEP_SOURCE,
+        expect.anything(),
+        100,
+        ['bad-audit'],
+      );
+      expect(harness.repository.claimPendingSweepIds).toHaveBeenCalledWith(
+        harness.manager,
+        ONBOARDINGS_SWEEP_SOURCE,
+        expect.anything(),
+        100,
+        [],
+      );
     });
 
     it('stops remembering unreadable rows at the cap, so the bind parameter cannot grow without limit', async () => {
       const overflowing = MAX_REMEMBERED_UNMOVABLE_IDS + 1;
       const ids = Array.from({ length: overflowing }, (_, index) => `poison-${index}`);
       const harness = createHarness({ pending: overflowing });
-      harness.repository.claimPendingSweepIds.mockResolvedValueOnce(ids).mockResolvedValue([]);
+      harness.claimOnboardings.mockResolvedValueOnce(ids).mockResolvedValue([]);
       harness.onboardingRepositoryMock.findOneByOrFail.mockRejectedValue(
         new EncryptionFailedError('unreadable'),
       );
@@ -539,16 +616,22 @@ describe('EncryptionSweepService', () => {
 
       jest.advanceTimersByTime(1000);
       await drainMicrotasks();
-      const claims = harness.repository.claimPendingSweepIds.mock.calls;
-      const [, , , excluded] = claims[claims.length - 1] as [unknown, unknown, unknown, string[]];
+      const claims = (
+        harness.repository.claimPendingSweepIds.mock.calls as [
+          unknown,
+          SweepSource,
+          unknown,
+          number,
+          string[],
+        ][]
+      ).filter(([, source]) => source.table === 'onboardings');
+      const excluded = claims[claims.length - 1][4];
       expect(excluded).toHaveLength(MAX_REMEMBERED_UNMOVABLE_IDS);
     });
 
     it('excludes an unreadable row from every later probe and claim, so it never heads a batch again', async () => {
       const harness = createHarness({ pending: 2 });
-      harness.repository.claimPendingSweepIds
-        .mockResolvedValueOnce(['poison', 'o2'])
-        .mockResolvedValueOnce([]);
+      harness.claimOnboardings.mockResolvedValueOnce(['poison', 'o2']).mockResolvedValueOnce([]);
       harness.onboardingRepositoryMock.findOneByOrFail.mockImplementation(
         async ({ id }: { id: string }) => {
           if (id === 'poison') {
@@ -564,8 +647,9 @@ describe('EncryptionSweepService', () => {
       harness.repository.countSweepStatus.mockResolvedValue({ pending: 1, total: 2 }); // still counted
       await tick();
 
-      expect(harness.repository.claimPendingSweepIds).toHaveBeenLastCalledWith(
+      expect(harness.repository.claimPendingSweepIds).toHaveBeenCalledWith(
         harness.manager,
+        ONBOARDINGS_SWEEP_SOURCE,
         expect.anything(),
         100,
         ['poison'],
@@ -573,8 +657,9 @@ describe('EncryptionSweepService', () => {
 
       harness.repository.hasPendingSweep.mockResolvedValue(false); // nothing left this process can move
       await tick();
-      expect(harness.repository.hasPendingSweep).toHaveBeenLastCalledWith(
+      expect(harness.repository.hasPendingSweep).toHaveBeenCalledWith(
         harness.manager,
+        ONBOARDINGS_SWEEP_SOURCE,
         expect.anything(),
         ['poison'],
       );
@@ -584,7 +669,7 @@ describe('EncryptionSweepService', () => {
 
     it('lets a database failure fail the whole tick, audits it, and resumes on the next tick', async () => {
       const harness = createHarness({ pending: 2 });
-      harness.repository.claimPendingSweepIds
+      harness.claimOnboardings
         .mockResolvedValueOnce(['batch1'])
         .mockResolvedValueOnce(['batch2'])
         .mockResolvedValueOnce([]);
@@ -618,7 +703,7 @@ describe('EncryptionSweepService', () => {
   describe('the steady-state probe', () => {
     it('uses the full count, not the probe, while the target has not yet been found idle', async () => {
       const harness = createHarness({ pending: 1 });
-      harness.repository.claimPendingSweepIds.mockResolvedValue(['o1']);
+      harness.claimOnboardings.mockResolvedValue(['o1']);
 
       await startAndTick(harness.service);
 
@@ -635,22 +720,26 @@ describe('EncryptionSweepService', () => {
 
       harness.repository.hasPendingSweep.mockResolvedValue(false);
       await tick();
-      expect(harness.repository.hasPendingSweep).toHaveBeenCalledTimes(1);
-      expect(harness.repository.hasPendingSweep).toHaveBeenCalledWith(
-        harness.manager,
-        { activeKeyId: ACTIVE_KEY, sourceKeyIds: [] },
-        [],
-      );
+      // One probe per table, each over its own partial index.
+      expect(harness.repository.hasPendingSweep).toHaveBeenCalledTimes(2);
+      for (const source of [ONBOARDINGS_SWEEP_SOURCE, AUDIT_LOG_SWEEP_SOURCE]) {
+        expect(harness.repository.hasPendingSweep).toHaveBeenCalledWith(
+          harness.manager,
+          source,
+          { activeKeyId: ACTIVE_KEY, sourceKeyIds: [] },
+          [],
+        );
+      }
       expect(harness.repository.countSweepStatus).toHaveBeenCalledTimes(1);
 
       await tick();
-      expect(harness.repository.hasPendingSweep).toHaveBeenCalledTimes(2);
+      expect(harness.repository.hasPendingSweep).toHaveBeenCalledTimes(4);
       expect(harness.repository.countSweepStatus).toHaveBeenCalledTimes(1);
     });
 
     it('records completed when the probe, not the count, is what finds the target drained', async () => {
       const harness = createHarness({ pending: 5 });
-      harness.repository.claimPendingSweepIds.mockResolvedValue([]);
+      harness.claimOnboardings.mockResolvedValue([]);
 
       await startAndTick(harness.service);
       expect(harness.insertedActions('encryption.reencryption_started')).toHaveLength(1);
@@ -667,15 +756,29 @@ describe('EncryptionSweepService', () => {
 
     it('switches to the probe once a claim comes back empty while rows are still pending, since a peer holds them', async () => {
       const harness = createHarness({ pending: 5 });
-      harness.repository.claimPendingSweepIds.mockResolvedValue([]);
+      harness.claimOnboardings.mockResolvedValue([]);
 
       await startAndTick(harness.service);
       expect(harness.repository.countSweepStatus).toHaveBeenCalledTimes(1);
 
       harness.repository.hasPendingSweep.mockResolvedValue(false);
       await tick();
-      expect(harness.repository.hasPendingSweep).toHaveBeenCalledTimes(1);
+      expect(harness.repository.hasPendingSweep).toHaveBeenCalledTimes(2);
       expect(harness.repository.countSweepStatus).toHaveBeenCalledTimes(1);
+    });
+
+    it('treats the target as still pending when only the audit log has a plaintext row left', async () => {
+      const harness = createHarness({ pending: 0 });
+
+      await startAndTick(harness.service);
+
+      harness.repository.hasPendingSweep.mockImplementation(
+        async (_manager: unknown, source: SweepSource) => source.table === 'audit_log',
+      );
+      harness.repository.countSweepStatus.mockResolvedValue({ pending: 1, total: 1 });
+      await tick();
+
+      expect(harness.repository.countSweepStatus).toHaveBeenCalledTimes(2);
     });
 
     it('falls back to the full count once the probe finds new work', async () => {
@@ -690,7 +793,8 @@ describe('EncryptionSweepService', () => {
       harness.repository.hasPendingSweep.mockResolvedValue(true);
       harness.repository.countSweepStatus.mockResolvedValue({ pending: 2, total: 2 });
       await tick();
-      expect(harness.repository.hasPendingSweep).toHaveBeenCalledTimes(2);
+      // Two probes found nothing, then the first probe of the next tick found work and stopped.
+      expect(harness.repository.hasPendingSweep).toHaveBeenCalledTimes(3);
       expect(harness.repository.countSweepStatus).toHaveBeenCalledTimes(2);
     });
   });
@@ -698,7 +802,7 @@ describe('EncryptionSweepService', () => {
   describe('auditing', () => {
     it('records started on its first positive reading after boot when no peer has, so a restart mid-sweep never loses the episode', async () => {
       const harness = createHarness({ pending: 2 });
-      harness.repository.claimPendingSweepIds
+      harness.claimOnboardings
         .mockResolvedValueOnce(['o1'])
         .mockResolvedValueOnce(['o2'])
         .mockResolvedValueOnce([]);
@@ -722,7 +826,7 @@ describe('EncryptionSweepService', () => {
 
     it('audits started exactly once per sweep, not once per tick, then completed once, when this process observes the sweep begin', async () => {
       const harness = createHarness({ pending: 0 });
-      harness.repository.claimPendingSweepIds
+      harness.claimOnboardings
         .mockResolvedValueOnce(['o1'])
         .mockResolvedValueOnce(['o2'])
         .mockResolvedValueOnce([]);
@@ -754,7 +858,7 @@ describe('EncryptionSweepService', () => {
       // mid-sweep saw a positive previous count and never recorded `started` — and therefore never
       // `completed` either. A change of target is a new episode with a fresh baseline.
       const harness = createHarness({ pending: 50 });
-      harness.repository.claimPendingSweepIds.mockResolvedValue(['o1']);
+      harness.claimOnboardings.mockResolvedValue(['o1']);
       harness.keyRing.activeKeyId.mockReturnValue('key-a');
 
       await startAndTick(harness.service); // key-a: 50 pending, started recorded for key-a
@@ -780,58 +884,9 @@ describe('EncryptionSweepService', () => {
       ]);
     });
 
-    it('audits a decryption sweep with the decryption actions, filed against the key it retires', async () => {
-      const harness = createHarness({
-        pending: 0,
-        activeKeyId: null,
-        resolvableKeyIds: [OLD_KEY],
-        latestDeactivatedKeyId: OLD_KEY,
-      });
-      harness.repository.claimPendingSweepIds.mockResolvedValueOnce(['o1']).mockResolvedValue([]);
-
-      await startAndTick(harness.service); // baseline 0
-      harness.repository.countSweepStatus.mockResolvedValue({ pending: 1, total: 1 });
-      harness.repository.hasPendingSweep.mockResolvedValue(true);
-      await tick();
-      harness.repository.countSweepStatus.mockResolvedValue({ pending: 0, total: 1 });
-      await tick();
-
-      expect(harness.insertedActions('encryption.decryption_started')).toEqual([
-        expect.objectContaining({
-          resourceId: OLD_KEY,
-          metadata: { keyId: OLD_KEY, rowsMoved: 1 },
-        }),
-      ]);
-      expect(harness.insertedActions('encryption.decryption_completed')).toEqual([
-        expect.objectContaining({ resourceId: OLD_KEY }),
-      ]);
-      expect(harness.insertedActions('encryption.reencryption_started')).toHaveLength(0);
-    });
-
-    it('treats turning encryption off mid-sweep as a new episode: started for the decryption, filed against the retired key', async () => {
-      const harness = createHarness({ pending: 0 });
-      harness.repository.claimPendingSweepIds.mockResolvedValue(['o1']);
-
-      await startAndTick(harness.service); // on, baseline 0
-      harness.repository.countSweepStatus.mockResolvedValue({ pending: 3, total: 3 });
-      harness.repository.hasPendingSweep.mockResolvedValue(true);
-      await tick(); // reencryption started under ACTIVE_KEY
-      expect(harness.insertedActions('encryption.reencryption_started')).toHaveLength(1);
-
-      harness.keyRing.activeKeyId.mockReturnValue(null); // turned off
-      harness.keyRing.latestDeactivatedKeyId.mockReturnValue(ACTIVE_KEY);
-      await tick(); // observes the new target
-      await tick(); // first count toward plain JSON
-
-      expect(harness.insertedActions('encryption.decryption_started')).toEqual([
-        expect.objectContaining({ resourceId: ACTIVE_KEY }),
-      ]);
-      expect(harness.insertedActions('encryption.reencryption_completed')).toHaveLength(0);
-    });
-
     it('records completed for a sweep this process did not see start, as long as the audit log already has a started for it', async () => {
       const harness = createHarness({ pending: 2 });
-      harness.repository.claimPendingSweepIds.mockResolvedValueOnce(['o1']).mockResolvedValue([]);
+      harness.claimOnboardings.mockResolvedValueOnce(['o1']).mockResolvedValue([]);
       harness.auditedEvents.add(`encryption.reencryption_started:${ACTIVE_KEY}`);
 
       await startAndTick(harness.service);
@@ -857,7 +912,7 @@ describe('EncryptionSweepService', () => {
 
       await startAndTick(harness.service); // baseline 0
 
-      harness.repository.claimPendingSweepIds.mockResolvedValueOnce(['o1']);
+      harness.claimOnboardings.mockResolvedValueOnce(['o1']);
       harness.repository.countSweepStatus.mockResolvedValue({ pending: 1, total: 1 });
       harness.repository.hasPendingSweep.mockResolvedValue(true);
       await tick();

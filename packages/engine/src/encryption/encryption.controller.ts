@@ -13,18 +13,16 @@ import {
   EncryptionStateResponseDto,
   toEncryptionStateResponse,
 } from './dto/encryption-state.response.dto';
-import { SetEncryptionEnabledRequestDto } from './dto/set-encryption-enabled.request.dto';
 import { SetEncryptionRotationRequestDto } from './dto/set-encryption-rotation.request.dto';
-import { EncryptionDisabledException } from './errors/encryption-disabled.exception';
-import { EncryptionKeyNotConfiguredException } from './errors/encryption-key-not-configured.exception';
 import { EncryptionKeyRingConflictException } from './errors/encryption-key-ring-conflict.exception';
 
 /**
- * Admin surface for the encryption of `onboardings.context`: whether it is on, the key history
- * with derived sweep progress, the switch that turns it on or off, how often the engine rotates
- * the key on its own, and the one write that rotates it now. Turning encryption on or off, or adding a key, is the only trigger for the background
- * sweep — there is no separate "start" endpoint — so these are the most consequential writes this
- * surface has, guarded like every other admin route.
+ * Admin surface for the encryption of `onboardings.context` and `audit_log` payloads: the key
+ * history with derived sweep progress, how often the engine rotates the key on its own, the write
+ * that rotates it now and the one that re-encrypts every row onto it. Encryption itself is
+ * mandatory, so there is no switch. Adding a key or asking for re-encryption is the only trigger
+ * for the background sweep — there is no separate "start" endpoint — so these are the most
+ * consequential writes this surface has, guarded like every other admin route.
  */
 @ApiTags(API_TAGS.adminEncryption.name)
 @Controller('v1/admin/encryption')
@@ -35,55 +33,20 @@ export class EncryptionController {
   @AdminRoute({ resource: 'encryption', action: 'read' })
   @ApiOperation({
     operationId: 'getEncryptionState',
-    summary: 'Read the encryption state and key history',
+    summary: 'Read the encryption key history and sweep progress',
     description:
-      'Whether encryption is turned on, whether this process holds the key-encryption key, every ' +
-      'key that has ever protected `onboardings.context` (most recent first, retired ones ' +
-      'included — retiring never destroys material), how often the key rotates on its own and ' +
-      'when it next does, and how many onboardings the background sweep still has to move toward ' +
-      'the chosen state. `progress` and `rotation.nextRotationAt` are both derived from the rows ' +
-      'themselves, never stored counters.',
+      'Every key that has ever protected `onboardings.context` or an `audit_log` payload (most ' +
+      'recent first, retired ones included — retiring never destroys material), how often the ' +
+      'key rotates on its own and when it next does, and how many rows the background sweep ' +
+      'still has to encrypt. `progress` and `rotation.nextRotationAt` are both derived from the ' +
+      'rows themselves, never stored counters.',
   })
   @ApiOkResponse({
     type: EncryptionStateResponseDto,
-    description:
-      'The chosen state, the key history, the rotation schedule and the sweep progress toward ' +
-      'that state.',
+    description: 'The key history, the rotation schedule and the sweep progress.',
   })
   async getState(): Promise<EncryptionStateResponseDto> {
     return toEncryptionStateResponse(await this.encryptionAdminService.getState());
-  }
-
-  @Patch()
-  @AdminRoute({ resource: 'encryption', action: 'write' })
-  @ApiOperation({
-    operationId: 'setEncryptionEnabled',
-    summary: 'Turn encryption on or off',
-    description:
-      'Turning it on generates a data key, wraps it under the key-encryption key and stores it; ' +
-      'turning it off retires the active key. Neither takes effect instantly: for ' +
-      '`ENCRYPTION_KEY_RING_REFRESH_INTERVAL_MS` the previous state keeps governing new writes so ' +
-      'every engine process learns of the change first. From the change onward the background ' +
-      'sweep moves every stored onboarding toward the chosen state — encrypting plain JSON rows, ' +
-      'or decrypting every row back to plain JSON — with no further ' +
-      'operator action. Idempotent: asking for the state that already holds changes nothing. ' +
-      'Returns the resulting state, as `GET` would.',
-  })
-  @ApiOkResponse({
-    type: EncryptionStateResponseDto,
-    description: 'The state after the change.',
-  })
-  @ApiErrorResponses(VALIDATION_ERROR, EncryptionKeyNotConfiguredException)
-  async setEnabled(
-    @Body() body: SetEncryptionEnabledRequestDto,
-    @Req() request: AdminAuthenticatedRequest,
-  ): Promise<EncryptionStateResponseDto> {
-    const view = await this.encryptionAdminService.setEnabled(
-      body.enabled,
-      resolveOperatorId(request.adminSession),
-    );
-
-    return toEncryptionStateResponse(view);
   }
 
   @Patch('rotation')
@@ -98,7 +61,7 @@ export class EncryptionController {
       'it due immediately and the engine rotates on its next check ' +
       '(`ENCRYPTION_KEY_ROTATION_CHECK_INTERVAL_MS`). A rotation — scheduled or asked for with ' +
       '`POST /keys` — creates a key that carries the same schedule forward and restarts the ' +
-      'countdown from its own creation. Turning encryption on schedules no rotation at all. ' +
+      'countdown from its own creation. ' +
       'Idempotent: choosing the interval already in force changes nothing. Returns the resulting ' +
       'state, as `GET` would.',
   })
@@ -106,7 +69,7 @@ export class EncryptionController {
     type: EncryptionStateResponseDto,
     description: 'The state after the change, including the new `rotation.nextRotationAt`.',
   })
-  @ApiErrorResponses(VALIDATION_ERROR, EncryptionDisabledException)
+  @ApiErrorResponses(VALIDATION_ERROR)
   async setRotation(
     @Body() body: SetEncryptionRotationRequestDto,
     @Req() request: AdminAuthenticatedRequest,
@@ -139,11 +102,7 @@ export class EncryptionController {
     type: EncryptionKeyIdResponseDto,
     description: 'The newly added key, pending activation.',
   })
-  @ApiErrorResponses(
-    EncryptionDisabledException,
-    EncryptionKeyNotConfiguredException,
-    EncryptionKeyRingConflictException,
-  )
+  @ApiErrorResponses(EncryptionKeyRingConflictException)
   async addKey(@Req() request: AdminAuthenticatedRequest): Promise<EncryptionKeyIdResponseDto> {
     const { id } = await this.encryptionAdminService.addKey(
       resolveOperatorId(request.adminSession),
@@ -157,16 +116,15 @@ export class EncryptionController {
   @HttpCode(HttpStatus.OK)
   @ApiOperation({
     operationId: 'requestEncryptionReencryption',
-    summary: 'Re-encrypt every stored onboarding onto the active key',
+    summary: 'Re-encrypt every stored row onto the active key',
     description:
-      'Records a standing request for the background sweep to move every stored onboarding onto ' +
+      'Records a standing request for the background sweep to move every stored row onto ' +
       'the active key, including rows still naming a superseded one. Rotation alone does not do ' +
       'this: it changes which key new writes use and leaves stored rows where they are until ' +
       'something rewrites them. This is the answer to a data key whose material leaked, where ' +
       'those rows must stop naming it without waiting. The work is a batch per sweep tick, each ' +
       'row decrypted and re-encrypted inside one transaction, so no row is ever stored as plain ' +
-      'JSON on the way across — unlike turning encryption off and on again, which writes every ' +
-      'onboarding to disk unencrypted in between. `progress.pending` counts rows not yet on the ' +
+      'JSON on the way across. `progress.pending` counts rows not yet on the ' +
       'active key for as long as the request stands, and the sweep clears it once none are left. ' +
       'Idempotent: asking again while one stands re-stamps it and changes nothing else.',
   })
@@ -174,7 +132,6 @@ export class EncryptionController {
     type: EncryptionStateResponseDto,
     description: 'The state with the request recorded.',
   })
-  @ApiErrorResponses(EncryptionDisabledException, EncryptionKeyNotConfiguredException)
   async requestReencryption(
     @Req() request: AdminAuthenticatedRequest,
   ): Promise<EncryptionStateResponseDto> {

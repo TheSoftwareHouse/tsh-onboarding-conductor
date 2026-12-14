@@ -1,5 +1,6 @@
 import 'reflect-metadata';
 import { AppConfig, validateConfig } from './app.config';
+import { DEVELOPMENT_ENCRYPTION_KEY } from './encryption.config';
 import { NodeEnv } from './environment.config';
 
 describe('validateConfig', () => {
@@ -14,6 +15,7 @@ describe('validateConfig', () => {
     // Off for the cases below, which are about other settings. The admin-auth rules have their
     // own block at the end of this file and set the flag themselves.
     ADMIN_AUTH_ENABLED: 'false',
+    ENCRYPTION_KEY: Buffer.alloc(32, 1).toString('base64'),
   };
 
   const betterAuthConfig = {
@@ -634,25 +636,22 @@ describe('validateConfig', () => {
   });
 
   describe('data encryption', () => {
-    it('requires no key-encryption key by default', () => {
-      const config = validateConfig(baseConfig);
+    const key = Buffer.alloc(32, 1).toString('base64');
+    const previousKey = Buffer.alloc(32, 2).toString('base64');
 
-      expect(config.ENCRYPTION_KEY).toBeUndefined();
+    it.each([undefined, '', '   '])('refuses to start without a master key (%j)', (value) => {
+      expect(() => validateConfig({ ...baseConfig, ENCRYPTION_KEY: value })).toThrow(
+        /ENCRYPTION_KEY/,
+      );
     });
 
-    it('treats an empty key-encryption key as absent, as docker-compose forwards it', () => {
-      const config = validateConfig({ ...baseConfig, ENCRYPTION_KEY: '' });
-
-      expect(config.ENCRYPTION_KEY).toBe('');
-    });
-
-    it('refuses to start with a malformed key-encryption key', () => {
+    it('refuses to start with a malformed master key', () => {
       expect(() => validateConfig({ ...baseConfig, ENCRYPTION_KEY: 'not-valid-base64!!' })).toThrow(
         'ENCRYPTION_KEY must be valid base64',
       );
     });
 
-    it('refuses to start with a wrong-length key-encryption key', () => {
+    it('refuses to start with a wrong-length master key', () => {
       const shortKey = Buffer.alloc(16, 1).toString('base64');
 
       expect(() => validateConfig({ ...baseConfig, ENCRYPTION_KEY: shortKey })).toThrow(
@@ -660,12 +659,54 @@ describe('validateConfig', () => {
       );
     });
 
-    it('accepts a valid key-encryption key', () => {
-      const key = Buffer.alloc(32, 1).toString('base64');
-
+    it('accepts a valid master key and leaves the previous one unset', () => {
       const config = validateConfig({ ...baseConfig, ENCRYPTION_KEY: key });
 
       expect(config.ENCRYPTION_KEY).toBe(key);
+      expect(config.ENCRYPTION_KEY_PREVIOUS).toBeUndefined();
+    });
+
+    it('treats a blank previous key as unset, as docker-compose forwards it', () => {
+      expect(validateConfig({ ...baseConfig, ENCRYPTION_KEY_PREVIOUS: '' }).ENCRYPTION_KEY).toBe(
+        key,
+      );
+    });
+
+    it('accepts a valid previous key', () => {
+      const config = validateConfig({ ...baseConfig, ENCRYPTION_KEY_PREVIOUS: previousKey });
+
+      expect(config.ENCRYPTION_KEY_PREVIOUS).toBe(previousKey);
+    });
+
+    it('refuses to start with a malformed previous key', () => {
+      expect(() =>
+        validateConfig({ ...baseConfig, ENCRYPTION_KEY_PREVIOUS: 'not-valid-base64!!' }),
+      ).toThrow('ENCRYPTION_KEY_PREVIOUS must be valid base64');
+    });
+
+    it('refuses to start with a previous key equal to the master key', () => {
+      expect(() => validateConfig({ ...baseConfig, ENCRYPTION_KEY_PREVIOUS: key })).toThrow(
+        'ENCRYPTION_KEY_PREVIOUS must differ from ENCRYPTION_KEY',
+      );
+    });
+
+    it('refuses the shipped development key under NODE_ENV=production only', () => {
+      const withDevelopmentKey = { ...baseConfig, ENCRYPTION_KEY: DEVELOPMENT_ENCRYPTION_KEY };
+
+      expect(() =>
+        validateConfig({
+          ...withDevelopmentKey,
+          ...betterAuthConfig,
+          NODE_ENV: 'production',
+          ADMIN_AUTH_ENABLED: 'true',
+        }),
+      ).toThrow('cannot be used when NODE_ENV=production');
+      expect(
+        validateConfig({ ...withDevelopmentKey, NODE_ENV: 'development' }).ENCRYPTION_KEY,
+      ).toBe(DEVELOPMENT_ENCRYPTION_KEY);
+      expect(validateConfig({ ...withDevelopmentKey, NODE_ENV: 'test' }).ENCRYPTION_KEY).toBe(
+        DEVELOPMENT_ENCRYPTION_KEY,
+      );
     });
   });
 

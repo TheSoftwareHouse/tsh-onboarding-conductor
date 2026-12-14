@@ -5,7 +5,6 @@ import {
   addEncryptionKey,
   ENCRYPTION_ENDPOINTS,
   fetchEncryptionState,
-  setEncryptionEnabled,
   setEncryptionRotationInterval,
   type EncryptionKey,
   type EncryptionState,
@@ -43,8 +42,6 @@ const SUPERSEDED_KEY: EncryptionKey = {
 };
 
 const ON_STATE: EncryptionState = {
-  enabled: true,
-  keyConfigured: true,
   keys: [ACTIVE_KEY, SUPERSEDED_KEY],
   rotation: { interval: '1w', nextRotationAt: '2026-09-24T09:00:36.572Z' },
   progress: { pending: 3, total: 12 },
@@ -96,10 +93,9 @@ describe('fetchEncryptionState', () => {
     await expect(fetchEncryptionState()).resolves.toEqual(ON_STATE);
   });
 
-  it('reports the off state with no keys and nothing pending', async () => {
+  it('reports a state with no rotation schedule and nothing pending', async () => {
     mockedGet.mockResolvedValueOnce(
       stateResponse({
-        enabled: false,
         keys: [],
         rotation: { interval: null, nextRotationAt: null },
         progress: { pending: 0, total: 12 },
@@ -107,8 +103,6 @@ describe('fetchEncryptionState', () => {
     );
 
     await expect(fetchEncryptionState()).resolves.toEqual({
-      enabled: false,
-      keyConfigured: true,
       keys: [],
       rotation: { interval: null, nextRotationAt: null },
       progress: { pending: 0, total: 12 },
@@ -150,7 +144,7 @@ describe('fetchEncryptionState', () => {
   });
 
   it('reports a payload missing a top-level field as malformed', async () => {
-    mockedGet.mockResolvedValueOnce(stateResponse({ keyConfigured: undefined }));
+    mockedGet.mockResolvedValueOnce(stateResponse({ reencrypting: undefined }));
 
     await expect(fetchEncryptionState()).rejects.toMatchObject({
       kind: 'invalid-payload',
@@ -226,75 +220,10 @@ describe('setEncryptionRotationInterval', () => {
     });
   });
 
-  it('explains a 409 ENCRYPTION_DISABLED as there being no key to schedule', async () => {
-    mockedPatch.mockRejectedValueOnce(axiosFailure(409, { code: 'ENCRYPTION_DISABLED' }));
-
-    await expect(setEncryptionRotationInterval('1w')).rejects.toMatchObject({
-      code: 'ENCRYPTION_DISABLED',
-      status: 409,
-      message: 'Encryption is turned off, so there is no key to rotate.',
-    } satisfies Partial<ApiError>);
-  });
-});
-
-describe('setEncryptionEnabled', () => {
-  it.each([true, false])('sends a PATCH with { enabled: %s } as its body', async (enabled) => {
-    mockedPatch.mockResolvedValueOnce(stateResponse({ enabled }));
-
-    await setEncryptionEnabled(enabled);
-
-    expect(mockedPatch).toHaveBeenCalledWith(ENCRYPTION_ENDPOINTS.adminEncryption, { enabled });
-  });
-
-  it('returns the new state the engine answers with, projected like the GET', async () => {
-    mockedPatch.mockResolvedValueOnce(
-      stateResponse({
-        enabled: false,
-        keys: [{ ...SUPERSEDED_KEY, extra: 'dropped' }],
-        progress: { pending: 12, total: 12 },
-      }),
-    );
-
-    await expect(setEncryptionEnabled(false)).resolves.toEqual({
-      enabled: false,
-      keyConfigured: true,
-      keys: [SUPERSEDED_KEY],
-      rotation: ON_STATE.rotation,
-      progress: { pending: 12, total: 12 },
-      reencrypting: false,
-    });
-  });
-
-  it('reports a malformed response as a write error rather than a blank success', async () => {
-    mockedPatch.mockResolvedValueOnce({ data: { enabled: true } });
-
-    await expect(setEncryptionEnabled(true)).rejects.toMatchObject({
-      name: 'ApiError',
-      code: null,
-      message: 'Response contains malformed encryption settings.',
-    });
-  });
-
-  it('explains a 503 ENCRYPTION_KEY_NOT_CONFIGURED as the missing key-encryption key', async () => {
-    mockedPatch.mockRejectedValueOnce(
-      axiosFailure(503, {
-        code: 'ENCRYPTION_KEY_NOT_CONFIGURED',
-        message: 'ENCRYPTION_KEY_NOT_CONFIGURED',
-      }),
-    );
-
-    await expect(setEncryptionEnabled(true)).rejects.toMatchObject({
-      code: 'ENCRYPTION_KEY_NOT_CONFIGURED',
-      status: 503,
-      message:
-        'The engine has no ENCRYPTION_KEY configured. Set it and restart the engine before turning encryption on.',
-    } satisfies Partial<ApiError>);
-  });
-
   it('explains a 409 ENCRYPTION_KEY_RING_CONFLICT as a retryable clash', async () => {
     mockedPatch.mockRejectedValueOnce(axiosFailure(409, { code: 'ENCRYPTION_KEY_RING_CONFLICT' }));
 
-    await expect(setEncryptionEnabled(false)).rejects.toMatchObject({
+    await expect(setEncryptionRotationInterval('1w')).rejects.toMatchObject({
       code: 'ENCRYPTION_KEY_RING_CONFLICT',
       status: 409,
       message:
@@ -305,29 +234,18 @@ describe('setEncryptionEnabled', () => {
   it('falls back to the generic message for a 409 the engine did not name', async () => {
     mockedPatch.mockRejectedValueOnce(axiosFailure(409, { code: 'SOMETHING_ELSE' }));
 
-    await expect(setEncryptionEnabled(true)).rejects.toMatchObject({
+    await expect(setEncryptionRotationInterval('1w')).rejects.toMatchObject({
       code: 'SOMETHING_ELSE',
       status: 409,
       message: 'Request failed with status 409.',
     });
   });
 
-  it('reads a 503 without a named code as the token guard being unable to verify sign-ins', async () => {
-    mockedPatch.mockRejectedValueOnce(axiosFailure(503));
-
-    await expect(setEncryptionEnabled(true)).rejects.toMatchObject({
-      code: null,
-      status: 503,
-      message:
-        'The sign-in service is unavailable right now. This is not a problem with your account — try again shortly.',
-    });
-  });
-
   it('ignores a named code on a status the engine never sends one with', async () => {
-    mockedPatch.mockRejectedValueOnce(axiosFailure(400, { code: 'ENCRYPTION_DISABLED' }));
+    mockedPatch.mockRejectedValueOnce(axiosFailure(400, { code: 'ENCRYPTION_KEY_RING_CONFLICT' }));
 
-    await expect(setEncryptionEnabled(true)).rejects.toMatchObject({
-      code: 'ENCRYPTION_DISABLED',
+    await expect(setEncryptionRotationInterval('1w')).rejects.toMatchObject({
+      code: 'ENCRYPTION_KEY_RING_CONFLICT',
       status: 400,
       message: 'Request failed with status 400.',
     });
@@ -338,7 +256,7 @@ describe('setEncryptionEnabled', () => {
     async (status, message) => {
       mockedPatch.mockRejectedValueOnce(axiosFailure(status));
 
-      await expect(setEncryptionEnabled(true)).rejects.toMatchObject({
+      await expect(setEncryptionRotationInterval('1w')).rejects.toMatchObject({
         code: null,
         status,
         message,
@@ -371,22 +289,20 @@ describe('addEncryptionKey', () => {
     });
   });
 
-  it.each([
-    [409, 'ENCRYPTION_DISABLED', 'Encryption is turned off, so there is no key to rotate.'],
-    [
-      409,
-      'ENCRYPTION_KEY_RING_CONFLICT',
-      'Another change to the encryption keys landed at the same moment. Reload the page and try again.',
-    ],
-    [
-      503,
-      'ENCRYPTION_KEY_NOT_CONFIGURED',
-      'The engine has no ENCRYPTION_KEY configured. Set it and restart the engine before turning encryption on.',
-    ],
-  ])('explains a %s %s response with its own copy', async (status, code, message) => {
-    mockedPost.mockRejectedValueOnce(axiosFailure(status, { code, message: code }));
+  it('explains a 409 ENCRYPTION_KEY_RING_CONFLICT response with its own copy', async () => {
+    mockedPost.mockRejectedValueOnce(
+      axiosFailure(409, {
+        code: 'ENCRYPTION_KEY_RING_CONFLICT',
+        message: 'ENCRYPTION_KEY_RING_CONFLICT',
+      }),
+    );
 
-    await expect(addEncryptionKey()).rejects.toMatchObject({ code, status, message });
+    await expect(addEncryptionKey()).rejects.toMatchObject({
+      code: 'ENCRYPTION_KEY_RING_CONFLICT',
+      status: 409,
+      message:
+        'Another change to the encryption keys landed at the same moment. Reload the page and try again.',
+    });
   });
 
   it('does not name an unrelated 409 as one of the known refusals', async () => {

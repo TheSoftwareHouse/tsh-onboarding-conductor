@@ -2,7 +2,6 @@ import { getMetadataArgsStorage, ValueTransformer } from 'typeorm';
 import { AesGcmEncryptionService } from '../../encryption/aes-gcm-encryption.service';
 import { setEncryptionPort } from '../../encryption/encryption.registry';
 import { EncryptionKeyRing } from '../../encryption/encryption-key-ring.service';
-import { UnconfiguredEncryptionService } from '../../encryption/unconfigured-encryption.service';
 import { OnboardingEntity } from './onboarding.entity';
 
 const KEY_ID = 'key-1';
@@ -65,16 +64,6 @@ describe('OnboardingEntity — context column', () => {
 
   it('passes the context object through unchanged while no key is active', () => {
     setEncryptionPort(new AesGcmEncryptionService(fakeRing(false)));
-    const transformer = getContextTransformer();
-
-    const stored = transformer.to(representativeContext);
-    expect(stored).toBe(representativeContext);
-
-    expect(transformer.from(stored)).toBe(representativeContext);
-  });
-
-  it('passes the context object through unchanged when no key-encryption key is configured', () => {
-    setEncryptionPort(new UnconfiguredEncryptionService());
     const transformer = getContextTransformer();
 
     const stored = transformer.to(representativeContext);

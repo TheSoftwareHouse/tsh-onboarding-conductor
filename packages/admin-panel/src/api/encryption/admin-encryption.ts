@@ -16,7 +16,7 @@ export interface EncryptionKey {
   id: string;
   createdAt: string;
   /**
-   * The operator who turned encryption on or added this key, as their better-auth user id,
+   * The operator who added this key, as their better-auth user id,
    * or the engine's unknown-actor marker when admin authentication is off. `null` only for a row
    * inserted outside the API: every key the engine creates records who asked for it.
    */
@@ -52,26 +52,16 @@ export interface EncryptionRotation {
 }
 
 export interface EncryptionProgress {
-  /**
-   * Onboardings the background sweep still has to move: rows not yet on the active key while
-   * encryption is on, rows still encrypted while it is off.
-   */
+  /** Onboardings and audit-log rows the background sweep still has to move onto the active key. */
   pending: number;
-  /** Every stored onboarding. */
+  /** Every stored onboarding and audit-log row. */
   total: number;
 }
 
 export interface EncryptionState {
-  /** The target state the operator chose — a key row exists that has not been retired. */
-  enabled: boolean;
-  /**
-   * Whether the engine process has its key-encryption key (`ENCRYPTION_KEY`) configured. Without
-   * it encryption can be neither turned on nor rotated.
-   */
-  keyConfigured: boolean;
   /** Full history, most recent first. */
   keys: EncryptionKey[];
-  /** The automatic-rotation schedule the active key carries; empty while encryption is off. */
+  /** The automatic-rotation schedule the active key carries. */
   rotation: EncryptionRotation;
   progress: EncryptionProgress;
   /**
@@ -113,8 +103,6 @@ const encryptionProgressSchema = z.object({
 });
 
 const encryptionStateResponseSchema = z.object({
-  enabled: z.boolean(),
-  keyConfigured: z.boolean(),
   keys: z.array(encryptionKeySchema),
   rotation: encryptionRotationSchema,
   progress: encryptionProgressSchema,
@@ -125,19 +113,12 @@ const addEncryptionKeyResponseSchema = z.object({
   id: z.string(),
 });
 
-export const ENCRYPTION_WRITE_ERROR_CODES = [
-  'ENCRYPTION_DISABLED',
-  'ENCRYPTION_KEY_NOT_CONFIGURED',
-  'ENCRYPTION_KEY_RING_CONFLICT',
-] as const;
+export const ENCRYPTION_WRITE_ERROR_CODES = ['ENCRYPTION_KEY_RING_CONFLICT'] as const;
 
 /** The refusals the engine names in a 409 or 503 body; each gets its own operator-facing copy. */
 export type EncryptionRefusalCode = (typeof ENCRYPTION_WRITE_ERROR_CODES)[number];
 
 const WRITE_ERROR_MESSAGES: Record<EncryptionRefusalCode, string> = {
-  ENCRYPTION_DISABLED: 'Encryption is turned off, so there is no key to rotate.',
-  ENCRYPTION_KEY_NOT_CONFIGURED:
-    'The engine has no ENCRYPTION_KEY configured. Set it and restart the engine before turning encryption on.',
   ENCRYPTION_KEY_RING_CONFLICT:
     'Another change to the encryption keys landed at the same moment. Reload the page and try again.',
 };
@@ -162,8 +143,6 @@ function projectEncryptionState(
   record: z.infer<typeof encryptionStateResponseSchema>,
 ): EncryptionState {
   return {
-    enabled: record.enabled,
-    keyConfigured: record.keyConfigured,
     keys: record.keys.map(projectEncryptionKey),
     rotation: {
       interval: record.rotation.interval,
@@ -212,33 +191,14 @@ function toWriteError(cause: unknown): ApiError {
 }
 
 /**
- * Fetches the whole encryption state in one GET: the target state, whether the engine can act on
- * it, the full key history and the background sweep's progress. Unpaginated — a handful of key
+ * Fetches the whole encryption state in one GET: the full key history, the rotation schedule and the
+ * background sweep's progress. Unpaginated — a handful of key
  * rows across the ring's whole lifetime.
  */
 export async function fetchEncryptionState(): Promise<EncryptionState> {
   const payload = await requestPayload(
     () => httpClient.get<unknown>(ENCRYPTION_ENDPOINTS.adminEncryption),
     toFetchError,
-  );
-
-  const parsedPayload = encryptionStateResponseSchema.safeParse(payload);
-  if (!parsedPayload.success) {
-    throw invalidPayloadError('Response contains malformed encryption settings.');
-  }
-
-  return projectEncryptionState(parsedPayload.data);
-}
-
-/**
- * Turns encryption on or off. On, the engine creates a key and starts encrypting every stored
- * onboarding in the background; off, it retires the ring and starts decrypting them. Idempotent,
- * and answers with the same shape as the GET so the caller can show the new state at once.
- */
-export async function setEncryptionEnabled(enabled: boolean): Promise<EncryptionState> {
-  const payload = await requestPayload(
-    () => httpClient.patch<unknown>(ENCRYPTION_ENDPOINTS.adminEncryption, { enabled }),
-    toWriteError,
   );
 
   const parsedPayload = encryptionStateResponseSchema.safeParse(payload);

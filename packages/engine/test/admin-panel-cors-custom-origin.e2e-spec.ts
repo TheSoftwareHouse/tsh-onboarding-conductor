@@ -12,6 +12,12 @@ process.env.ADMIN_PANEL_ORIGIN = 'http://admin.example:8080';
 
 import { createApp } from '../src/main';
 import { validateConfig } from '../src/config/app.config';
+import { DEVELOPMENT_ENCRYPTION_KEY } from '../src/config/encryption.config';
+
+// This suite validates `process.env` with `ignoreEnvFile: true`, so the master key a real boot
+// reads from `.env` must be present for `validateConfig` to accept the configuration. The shipped
+// development key stands in for it; a key already in the environment wins.
+process.env.ENCRYPTION_KEY = process.env.ENCRYPTION_KEY ?? DEVELOPMENT_ENCRYPTION_KEY;
 
 @Controller()
 class TestHealthController {

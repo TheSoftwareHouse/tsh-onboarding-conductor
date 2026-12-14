@@ -3,8 +3,6 @@
 const { spawnSync } = require('node:child_process');
 const { resolve } = require('node:path');
 
-const { ensureEncryptionCleared } = require('./e2e-encryption-preflight.cjs');
-
 const composeScript = resolve(__dirname, 'compose.cjs');
 
 function runStep(command, args, description) {
@@ -29,16 +27,11 @@ async function main() {
 
   try {
     runStep('node', [composeScript, 'up', '-d', '--build', '--wait', 'engine'], 'Start test stack');
-    // The suites set their own deterministic key-encryption key, so a key left behind by local use
-    // of the panel cannot be unwrapped and takes every suite down at `app.init()` — with an error
-    // about unwrapping that points nowhere near the cause. Clear it, decrypting every row first.
-    await ensureEncryptionCleared();
     // The worker drains the same outbox the engine's e2e suites assert on, so a developer whose
     // full stack is already up sees a dozen outbox, audit and webhook assertions fail on rows
     // already sent and attempts already made. Stopping it makes a run mean the same thing whether
     // or not the stack was up beforehand, the way `stack:integration:up` already does; the teardown
     // below removes the container either way. `stop` is a no-op when the container does not exist.
-    // It runs after the preflight, which needs the worker: only it sweeps (`MODE=worker-only`).
     runStep('node', [composeScript, 'stop', 'engine-worker'], 'Stop the worker container');
     runStep('pnpm', ['-r', '--if-present', 'run', 'test:e2e'], 'Run e2e suites');
   } catch (error) {

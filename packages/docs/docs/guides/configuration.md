@@ -36,7 +36,7 @@ Published ports follow one rule throughout: a `*_PORT` variable changes only wha
 | Admin sign-in, engine side | `ADMIN_AUTH_ENABLED`, `BETTER_AUTH_SECRET`, `BETTER_AUTH_URL`, `AUTH_SMTP_URL`, `AUTH_MAIL_FROM`, `AUTH_SUPERADMIN_EMAIL`, `AUTH_SUPERADMIN_PASSWORD`, `AUTH_MICROSOFT_CLIENT_ID`, `AUTH_MICROSOFT_CLIENT_SECRET`, `AUTH_MICROSOFT_TENANT_ID` | See below.                                                                                                                                                                                                                                                                        |
 | Admin sign-in, panel side  | `VITE_AUTH_ENABLED`, `VITE_ENGINE_API_BASE_URL`                                                                                                                                                                                               | Public values only. The engine adds `VITE_AUTH_MICROSOFT_ENABLED` to what it serves the panel, derived from the Microsoft settings, so the panel learns whether to show the button and never sees a secret.                                                                       |
 | Local inbox                | `MAILHOG_HTTP_PORT`                                                                                                                                                                                                                           | The MailHog UI. SMTP is never published to the host.                                                                                                                                                                                                                              |
-| Data encryption            | `ENCRYPTION_KEY`, `ENCRYPTION_KEY_RING_REFRESH_INTERVAL_MS`, `ENCRYPTION_SWEEP_POLL_INTERVAL_MS`, `ENCRYPTION_SWEEP_BATCH_SIZE`, `ENCRYPTION_KEY_ROTATION_CHECK_INTERVAL_MS`                                                                  | Turned on and off from the admin panel, not here. See [Encrypting data at rest](#encrypting-data-at-rest) for the key you must configure first.                                                                                                                                   |
+| Data encryption            | `ENCRYPTION_KEY`, `ENCRYPTION_KEY_PREVIOUS`, `ENCRYPTION_KEY_RING_REFRESH_INTERVAL_MS`, `ENCRYPTION_SWEEP_POLL_INTERVAL_MS`, `ENCRYPTION_SWEEP_BATCH_SIZE`, `ENCRYPTION_KEY_ROTATION_CHECK_INTERVAL_MS`                                       | Always on. `ENCRYPTION_KEY` is required; `ENCRYPTION_KEY_PREVIOUS` is for rotating it. See [Encrypting data at rest](#encrypting-data-at-rest).                                                                                                                                   |
 
 ## Environments
 
@@ -95,11 +95,11 @@ Browsers reach the sign-in endpoints at `/v1/auth` on the engine's own origin. A
 
 ## Encrypting data at rest
 
-The onboarding form data a user submits (`onboardings.context`) can be encrypted before it reaches the database. You turn this on and off from the admin panel's **Encryption** page, or by calling `PATCH /v1/admin/encryption` with `{ "enabled": true }` or `{ "enabled": false }`. Nothing in `.env` switches it; what `.env` holds is the key that makes it possible.
+The engine always encrypts what a user submits during an onboarding (`onboardings.context`) and the audit log's payloads (`audit_log.before`, `audit_log.after` and `audit_log.metadata`), and an engine without `ENCRYPTION_KEY` refuses to start. Nothing switches it off. What you decide is the key, and you supply it in `.env`.
 
 Encryption protects the database, not what leaves it. The admin panel's **Export CSV** button, `GET /v1/onboardings/export`, writes the collected data decrypted into the file; each export leaves an `onboardings.exported` audit row naming the operator and the filters, never the data.
 
-### Before you can turn it on: the key-encryption key
+### The required key
 
 Generate a key with:
 
@@ -107,29 +107,49 @@ Generate a key with:
 openssl rand -base64 32
 ```
 
-Put the result in `ENCRYPTION_KEY` on every engine process — `engine` and `engine-worker` alike — and restart. It must be exactly that: a base64-encoded 32-byte value, or the engine refuses to start and names the problem. Until it is set, the Encryption page shows that encryption cannot be turned on and says why.
+Put the result in `ENCRYPTION_KEY` on every engine process — `engine` and `engine-worker` alike — and restart. It must be exactly that: a base64-encoded 32-byte value, or the engine refuses to start and names the problem. This holds in every `MODE` and every `NODE_ENV`.
 
-`ENCRYPTION_KEY` does not encrypt your data directly. It is the key-encryption key: the engine uses it to wrap the data keys that actually protect `onboardings.context`, and stores those wrapped keys in the database rather than in the clear. Once any data key exists, the engine refuses to start without `ENCRYPTION_KEY`, because the data those keys protect would be unreadable.
+`ENCRYPTION_KEY` does not encrypt your data directly. It is the master key: the engine uses it to wrap the data keys that actually protect the data, and stores those wrapped keys in the database rather than in the clear. On first start the engine creates the first data key itself, and a background sweep encrypts everything already stored, a batch at a time. Every row stays readable while it runs, and a row the sweep has not reached yet is still plain JSON. The Encryption page shows how many rows are pending, and the count reaches zero.
 
-:::danger Back up ENCRYPTION_KEY before you turn encryption on
+`.env.dist` ships a development key so a fresh clone starts. It is public. The engine refuses it when `NODE_ENV=production`, so a production `.env` copied from the sample fails at start instead of running under a key anyone can read.
+
+:::danger Back up ENCRYPTION_KEY before you store real data
 There is no recovery path. Losing `ENCRYPTION_KEY` makes every data key it wrapped, and everything those keys ever encrypted, permanently unreadable — store it wherever you already keep other production secrets, and never in `.env.dist`, a commit, or a log.
 :::
 
-### Turning encryption on
+### What stays readable in a dump
 
-Turning it on creates the first data key and encrypts every onboarding already stored, as well as every new write from then on. The change is not instantaneous: for one key-ring refresh interval (see below) the page shows the new key as pending activation while every engine process learns of it, and a background sweep then encrypts the stored rows a batch at a time. The page shows how many rows are still pending and how many there are in total, refreshing itself every few seconds until nothing is pending, so you can watch it converge to zero. Every onboarding stays fully readable throughout — a row the sweep has not reached yet is simply still plain JSON.
+A database dump without the key shows no customer data in the encrypted columns, but it is not empty of identifiers. These stay readable:
 
-### Rotating the key
+- `applicantId` on `connector_applicant_references`, and the external ids (`customers.external_id`, `onboardings.customer_external_id`). The engine looks them up by equality.
+- Staff identifiers: the actor on each audit row, `created_by` and `updated_by`, and the admin users' tables.
+- Connector settings (`connectors.settings`), until credentials are encrypted in Story 4.4.
+- Uploaded document bytes, until Story 4.7.
+- Scores, pending-connector state and the webhook outbox payload, which hold numbers, ids and statuses.
 
-Rotate from the Encryption page's **Add key** action, or by calling `POST /v1/admin/encryption/keys`. Rotating adds a new data key, retires the previous one, and requires no downtime and no change to `ENCRYPTION_KEY`. The grace window applies as usual: the new key is reported as pending for one refresh interval before it protects new writes.
+### Rotating the master key
 
-Nothing else moves. Rotation is lazy — a stored onboarding keeps naming the key it was written under, and migrates to the current key only the next time it is written. An onboarding that is never written again, a completed one above all, stays on its original key indefinitely. Expect the key ids in the database to stay mixed after a rotation; that is the design, not a sweep still catching up.
+To replace `ENCRYPTION_KEY`, generate a new key, then restart **every** engine process at the same time (`engine` and `engine-worker`) with the new key in `ENCRYPTION_KEY` and the old one in `ENCRYPTION_KEY_PREVIOUS`. At start the engine re-wraps every stored data key, retired ones included, under the new key. No onboarding or audit row is rewritten. Once the engine is running, remove `ENCRYPTION_KEY_PREVIOUS` and restart again; from then on the new key alone reads everything.
 
-A retired key is never deleted — every key that has ever protected data stays in the key history, so a database dump still yields all of them. Rotation therefore limits exposure to data encrypted from that point forward, not exposure to what an earlier key already protected.
+Restart the processes together: one still running with the old key alone cannot open a data key another process has already re-wrapped.
+
+If a stored data key matches neither variable, the engine does not start. The error names the key's id and the fingerprint of the master key that wrapped it. Fingerprints are not secret, and they identify the key to supply as `ENCRYPTION_KEY_PREVIOUS`, or as `ENCRYPTION_KEY` if it is still the current one.
+
+:::warning Rotation does not reach backups
+A backup taken before the rotation still opens with the old master key. Keep the old key for as long as you keep those backups.
+:::
+
+### Rotating a data key
+
+Rotate from the Encryption page's **Add key** action, or by calling `POST /v1/admin/encryption/keys`. Rotating adds a new data key, retires the previous one, and requires no downtime and no change to `ENCRYPTION_KEY`. The new key is reported as pending for one refresh interval (see below) while every engine process learns of it, and only then protects new writes.
+
+Nothing else moves. Rotation is lazy — a stored row keeps naming the key it was written under, and migrates to the current key only the next time it is written. A row that is never written again, a completed onboarding above all, stays on its original key indefinitely. Expect the key ids in the database to stay mixed after a rotation; that is the design, not a sweep still catching up.
+
+A retired key is never deleted — every key that has ever protected data stays in the key history, so a database dump still yields all of them, wrapped. Rotation therefore limits exposure to data encrypted from that point forward, not exposure to what an earlier key already protected.
 
 ### Rotating on a schedule
 
-The engine can also rotate the key by itself. The Encryption page's **Automatic key rotation** select offers every 48 hours, every 96 hours, every week, every 2 weeks, every 30 days, or off; turning encryption on leaves it **off**, because a rotation moves no stored data and so accumulates keys without reducing what any one of them protects. The equivalent call is `PATCH /v1/admin/encryption/rotation` with `{ "interval": "1w" }`, or `{ "interval": null }` to stop.
+The engine can also rotate the data key by itself. The Encryption page's **Automatic key rotation** select offers every 48 hours, every 96 hours, every week, every 2 weeks, every 30 days, or off; the first key the engine creates starts **off**, because a rotation moves no stored data and so accumulates keys without reducing what any one of them protects. The equivalent call is `PATCH /v1/admin/encryption/rotation` with `{ "interval": "1w" }`, or `{ "interval": null }` to stop.
 
 The countdown is the active key's age, not the moment you chose the interval. Adding a key yourself therefore starts it over, and so does each automatic rotation — the new key carries the same schedule. The flip side: choosing an interval shorter than the active key has already been alive makes a rotation due immediately, and the engine performs it within one check (`ENCRYPTION_KEY_ROTATION_CHECK_INTERVAL_MS`, a minute by default). The page tells you which case you are in, either naming the date of the next rotation or saying it is due now.
 
@@ -140,21 +160,12 @@ An automatic rotation is a rotation like any other: the same grace window, the s
 Rotation deliberately leaves stored data alone, so if a data key's material is ever exposed, the
 rows written under it keep naming it. The Encryption page's **Re-encrypt all** action — or
 `POST /v1/admin/encryption/reencryption` — is what moves them: it records a standing request, and
-the background sweep works through every onboarding a batch at a time until all of them name the
-current key.
-
-Do this rather than turning encryption off and on again. Both end with everything on a fresh key,
-but the off-and-on route writes every onboarding to disk as plain JSON in between, for however long
-two full sweeps take — which is the opposite of what you want while responding to an exposed key.
-The re-encrypt path decrypts and re-encrypts each row inside one transaction, so no onboarding is
-ever stored unencrypted.
+the background sweep works through every onboarding and audit row a batch at a time until all of
+them name the current key. Each row is decrypted and re-encrypted inside one transaction, so
+nothing is ever stored unencrypted.
 
 The page shows the same pending count as any other sweep, and the request clears itself when
 nothing is left to move.
-
-### Turning encryption off
-
-Turning it off retires the active key and, after the same grace window, decrypts every stored onboarding back to plain JSON, a batch at a time. Once the page reports nothing pending, the database holds exactly what it would have held had encryption never been on. The key history remains, as a record; the audit log records who turned encryption on or off, and when.
 
 ### Tuning
 
@@ -164,4 +175,4 @@ Four settings tune the background work and how quickly a change reaches every ru
 - `ENCRYPTION_KEY_RING_REFRESH_INTERVAL_MS` — how often each engine process refreshes its view of the current keys, and therefore how long every change waits before it takes effect. Leave the default unless you are running multiple engine processes and need a change to reach all of them faster.
 - `ENCRYPTION_KEY_ROTATION_CHECK_INTERVAL_MS` — how often the engine checks whether the automatic-rotation schedule has come due. The schedule itself is not configured here; this only sets how promptly a due rotation is noticed.
 
-If a row cannot be moved — its ciphertext no longer verifies, or it was encrypted under a key this engine's `ENCRYPTION_KEY` cannot unwrap — the sweep skips it, records one `encryption.reencryption_failed` or `encryption.decryption_failed` audit row naming the onboarding, and moves on; the pending count on the Encryption page then stays above zero until the cause is fixed.
+If a row cannot be moved — its ciphertext no longer verifies, or it was encrypted under a data key this engine's `ENCRYPTION_KEY` cannot unwrap — the sweep skips it, records one `encryption.reencryption_failed` audit row naming the table and the row, and moves on; the pending count on the Encryption page then stays above zero until the cause is fixed.
