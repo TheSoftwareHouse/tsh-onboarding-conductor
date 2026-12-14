@@ -37,7 +37,7 @@ export class EncryptionKeyEntity {
   /**
    * How often the engine rotates this key on its own, or `null` for no automatic rotation. Carried
    * on the key rather than in a settings row so the one row with `deleted_at IS NULL` holds the
-   * whole of "encryption is on, and this is when it next rotates"; the next rotation is
+   * whole of "this is the active key, and this is when it next rotates"; the next rotation is
    * `created_at` plus this interval (`encryption-key-rotation.ts`), so every rotation restarts the
    * countdown by creating a row, and a retired key's value is simply the schedule that was in
    * force while it was active.

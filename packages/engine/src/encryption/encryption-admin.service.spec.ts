@@ -367,8 +367,8 @@ describe('EncryptionAdminService', () => {
     /**
      * The rotation is already committed and the ring already holds the new key by the time either
      * audit row is attempted. Answering with a `500` would invite the operator to press Add key
-     * again — and unlike turning encryption on or off, that retry is not idempotent: it would
-     * rotate a second time, for a second full re-encryption sweep of every onboarding.
+     * again — and that retry is not idempotent: it would rotate a second time, for a second full
+     * re-encryption sweep of every onboarding.
      */
     it('still returns the new key when an audit write fails: the rotation is already durable', async () => {
       const { service, auditService } = createHarness({

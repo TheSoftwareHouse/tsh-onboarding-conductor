@@ -138,7 +138,7 @@ describe('EncryptionKeysRepository', () => {
       expect(updateQueryBuilderMock.returning).toHaveBeenCalledWith(['id']);
     });
 
-    it('reports no row when encryption is off, rather than assuming one was written', async () => {
+    it('reports no row when no key is active, rather than assuming one was written', async () => {
       const { sut, manager, updateQueryBuilderMock } = createHarness();
       updateQueryBuilderMock.execute.mockResolvedValue({ raw: [] });
 

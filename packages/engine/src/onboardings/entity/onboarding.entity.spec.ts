@@ -52,7 +52,7 @@ describe('OnboardingEntity — context column', () => {
     expect(JSON.parse(port.decrypt(stored.d, AAD, stored.k))).toEqual(representativeContext);
   });
 
-  it('round-trips a representative context object through to/from when encryption is enabled', () => {
+  it('round-trips a representative context object through to/from under an active key', () => {
     setEncryptionPort(new AesGcmEncryptionService(fakeRing()));
     const transformer = getContextTransformer();
 

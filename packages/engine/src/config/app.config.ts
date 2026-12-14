@@ -503,8 +503,8 @@ export class AppConfig {
   ENCRYPTION_KEY_RING_REFRESH_INTERVAL_MS: number = ENCRYPTION_KEY_RING_REFRESH_INTERVAL_MS_DEFAULT;
 
   /**
-   * How often `EncryptionSweepService` polls for onboarding contexts not yet in the target state —
-   * still plaintext while encryption is on, still encrypted while it is off. A row on a superseded
+   * How often `EncryptionSweepService` polls for rows still plaintext — `onboardings.context` and
+   * the `audit_log` payloads written before encryption became mandatory. A row on a superseded
    * key is not swept: rotation is lazy, and it migrates when it is next written. Applies
    * to `MODE=worker-only` and `MODE=all`; `MODE=api-only` starts no sweep at all.
    */

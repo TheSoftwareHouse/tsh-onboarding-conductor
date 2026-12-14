@@ -703,7 +703,7 @@ describe('EncryptionKeyRingService', () => {
       expect(sut.activeKeyId()).toBe('active-key');
     });
 
-    it('is null before the first reload and while encryption is off', async () => {
+    it('is null before the first reload and while no key is active', async () => {
       const { sut, repository } = createHarness();
       expect(sut.activeKeyId()).toBeNull();
 

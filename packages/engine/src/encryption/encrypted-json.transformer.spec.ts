@@ -158,7 +158,7 @@ describe('createEncryptedJsonTransformer', () => {
     });
   });
 
-  describe('with the key-encryption key configured but encryption turned off', () => {
+  describe('while no data key is active (before the ring first loads one)', () => {
     let ring: FakeKeyRing;
 
     beforeEach(() => {
@@ -172,14 +172,14 @@ describe('createEncryptedJsonTransformer', () => {
       expect(transformer.to(representativeValue)).toBe(representativeValue);
     });
 
-    it('from(envelope) still decrypts a row written while encryption was on', () => {
+    it('from(envelope) still decrypts a row written while a key was active', () => {
       const stored = transformer.to(representativeValue);
       ring.deactivate();
 
       expect(transformer.from(stored)).toEqual(representativeValue);
     });
 
-    it('follows the ring per call: a write after encryption is turned back on is an envelope again', () => {
+    it('follows the ring per call: a write once a key is active is an envelope again', () => {
       ring.deactivate();
       expect(isEnvelope(transformer.to(representativeValue))).toBe(false);
 

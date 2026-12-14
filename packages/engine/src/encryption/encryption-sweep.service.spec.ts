@@ -362,7 +362,7 @@ describe('EncryptionSweepService', () => {
   });
 
   describe('the target', () => {
-    it('sweeps plaintext rows onto the active key and names no source key, so a rotation moves nothing, while encryption is on', async () => {
+    it('sweeps plaintext rows onto the active key and names no source key, so a rotation moves nothing', async () => {
       const harness = createHarness({
         pending: 1,
         resolvableKeyIds: [ACTIVE_KEY, OLD_KEY, 'older'],
@@ -836,7 +836,7 @@ describe('EncryptionSweepService', () => {
 
       harness.repository.countSweepStatus.mockResolvedValue({ pending: 2, total: 2 });
       harness.repository.hasPendingSweep.mockResolvedValue(true);
-      await tick(); // encryption turned on: 0 -> 2, batch 1
+      await tick(); // plain rows appear: 0 -> 2, batch 1
       harness.repository.countSweepStatus.mockResolvedValue({ pending: 1, total: 2 });
       await tick(); // batch 2 — same sweep, no second started
       harness.repository.countSweepStatus.mockResolvedValue({ pending: 0, total: 2 });

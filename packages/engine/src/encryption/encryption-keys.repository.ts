@@ -202,8 +202,8 @@ export class EncryptionKeysRepository {
   }
 
   /**
-   * The single row with `deleted_at IS NULL` — the key encryption is on with, or is about to be
-   * on with while its `activated_at` has not arrived — or `null` before boot has provisioned one.
+   * The single row with `deleted_at IS NULL` — the key new writes use, or are about to use while
+   * its `activated_at` has not arrived — or `null` before boot has provisioned one.
    */
   async findActive(manager: EntityManager): Promise<EncryptionKeyEntity | null> {
     return manager.getRepository(EncryptionKeyEntity).findOne({ where: { deletedAt: IsNull() } });

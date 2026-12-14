@@ -245,12 +245,11 @@ export const PENDING_CONNECTOR_ACTIONS = [
 export type PendingConnectorAuditAction = (typeof PENDING_CONNECTOR_ACTIONS)[number];
 
 /**
- * The key ring's story: an operator turning encryption on (which creates the first key) or off
- * (which retires the active one), an operator adding a key, the previous key that add
- * supersedes, and the background sweep that moves every row toward the chosen state —
- * `reencryption_*` while it moves rows onto the active key, `decryption_*` while it moves them
- * back to plaintext after encryption was turned off, and an operator choosing how often the
- * engine rotates the key on its own. The two `*_failed` actions are kept apart from the rest
+ * The key ring's story: an operator adding a key, the previous key that add supersedes, the
+ * background sweep that moves every row onto the active key (`reencryption_*`), and an operator
+ * choosing how often the engine rotates the key on its own. `enabled`, `disabled` and
+ * `decryption_*` stay declared only so audit rows written before encryption became mandatory
+ * (ADR 0068) still read; nothing writes them now. The two `*_failed` actions are kept apart from the rest
  * because a row the sweep could not move is an incident, not a step in a change that is
  * proceeding as intended.
  *
@@ -442,8 +441,8 @@ export const AUDIT_ACTION_ENTRY_TYPES: Record<AuditAction, AuditEntryType> = {
   'onboarding.pending_connector_reconciled': 'success',
   'onboarding.pending_connector_reconcile_noop': 'observed',
 
-  // Encryption: turning it on or off, adding and superseding a key, and each sweep reaching its
-  // target all go through as intended.
+  // Encryption: adding and superseding a key and each sweep reaching its target go through as
+  // intended; `enabled` and `disabled` remain for historical rows only (ADR 0068).
   'encryption.enabled': 'success',
   'encryption.disabled': 'success',
   'encryption.key_added': 'success',
@@ -454,7 +453,7 @@ export const AUDIT_ACTION_ENTRY_TYPES: Record<AuditAction, AuditEntryType> = {
   'encryption.reencryption_completed': 'success',
   'encryption.decryption_started': 'success',
   'encryption.decryption_completed': 'success',
-  // A row the sweep could not move to the chosen state is an incident, not a routine step.
+  // A row the sweep could not move onto the active key is an incident, not a routine step.
   'encryption.reencryption_failed': 'failed',
   'encryption.decryption_failed': 'failed',
 
@@ -1008,8 +1007,8 @@ export type PendingConnectorAuditInput =
 export const ENCRYPTION_KEY_RESOURCE_TYPE = 'encryption_key';
 
 /**
- * `operator` names a human acting through the admin API (turning encryption on or off, adding a
- * key); `system` is the engine acting on its own initiative (the background sweep). Kept as an
+ * `operator` names a human acting through the admin API (adding a key, changing the rotation
+ * schedule); `system` is the engine acting on its own initiative (the background sweep). Kept as an
  * explicit field, unlike the connector-settings family, because this family's actions are a mix
  * of both rather than always one or the other.
  */

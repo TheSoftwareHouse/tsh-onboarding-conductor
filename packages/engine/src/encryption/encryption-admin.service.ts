@@ -126,8 +126,8 @@ const PROGRESS_COUNT_CACHE_TTL_MS = 2_000;
  * `activatedAt` has arrived and only until its `deletedAt` arrives, so until that instant every
  * ring — including this process's freshly reloaded one — keeps resolving the previous state, and
  * every peer has a full interval to learn the new row exists before any write depends on it. On
- * a rotation the two flip together, so there is never an instant with two active keys; turning
- * encryption off leaves none. The database invariant `uq_encryption_keys_active` governs
+ * a rotation the two flip together, so there is never an instant with two active keys, nor one
+ * with none. The database invariant `uq_encryption_keys_active` governs
  * `deleted_at IS NULL` — still at most one row at a time — with this time-based one on top. A
  * second change issued before the first's window elapses composes without a special case: it
  * always acts on whichever row currently holds `deleted_at IS NULL`, so the chain of windows
@@ -140,8 +140,8 @@ const PROGRESS_COUNT_CACHE_TTL_MS = 2_000;
  * ### Automatic rotation
  *
  * The same active row carries how often the engine should rotate it on its own
- * (`rotation_interval`, migration `0024`), so "encryption is on" and "this is when it next
- * rotates" remain one piece of state rather than two that can disagree. `rotateIfDue` — called
+ * (`rotation_interval`, migration `0024`), so "this is the active key" and "this is when it
+ * next rotates" remain one piece of state rather than two that can disagree. `rotateIfDue` — called
  * by `EncryptionKeyRotationService`, never by a route — replaces the key through the identical
  * path an operator's `addKey` takes, under the advisory lock `lockKeyRotation` provides so
  * concurrent replicas cannot each rotate the same due key. Because the new row carries both the
@@ -344,12 +344,11 @@ export class EncryptionAdminService {
 
   /**
    * One half of a rotation's audit trail, written after the rotation has committed and logged
-   * rather than thrown — the same treatment `reloadRing` gets, for a sharper reason. Turning
-   * encryption on or off is idempotent, so answering a committed change with a `500` costs at
-   * worst a missing audit row when the operator retries. A rotation is not: `POST /keys` replaces
-   * the active key every time it is called, so reporting a committed rotation as failed invites a
-   * retry that rotates a *second* time, superseding a key that had barely been active. The two halves are passed here separately so a failure to record one still
-   * leaves the other recorded.
+   * rather than thrown — the same treatment `reloadRing` gets. A rotation is not idempotent:
+   * `POST /keys` replaces the active key every time it is called, so reporting a committed
+   * rotation as failed invites a retry that rotates a *second* time, superseding a key that had
+   * barely been active. The two halves are passed here separately so a failure to record one
+   * still leaves the other recorded.
    */
   private async auditRotationStep(input: EncryptionAuditInput): Promise<void> {
     try {
@@ -370,8 +369,9 @@ export class EncryptionAdminService {
    * leaves the previous one in place. The incoming key inherits the schedule the row it replaces
    * carried; its own `created_at` is what restarts the countdown.
    *
-   * `null` means there was nothing to replace: encryption is off, a concurrent request turned it
-   * off between this transaction's read and its write (`softDeleteActive` then marks nothing), or
+   * `null` means there was nothing to replace: boot has not provisioned a key yet, the active
+   * row was replaced between this transaction's read and its write (`softDeleteActive` then
+   * marks nothing), or
    * — under `onlyWhenDue` — the schedule has not come due, which is the ordinary outcome of
    * nearly every scheduled tick. `onlyWhenDue` additionally takes `lockKeyRotation` first, so a
    * replica arriving second reads the key the first one just created and finds it not due, and it
@@ -459,7 +459,7 @@ export class EncryptionAdminService {
 
   private async reloadRing(): Promise<void> {
     // Every committed change lands here, so this is where a count taken before it stops being
-    // usable: an operator must never read their own toggle back with the previous progress.
+    // usable: an operator must never read their own change back with the previous progress.
     this.cachedProgress = undefined;
 
     try {
