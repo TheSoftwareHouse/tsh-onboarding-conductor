@@ -1,6 +1,6 @@
 # 0067. A workflow creates its business through a root declaration, apart from any customer
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-10
 - **Tags:** businesses, workflows, ddl-schema, persistence, api, organizations
 - **Supersedes:** —
