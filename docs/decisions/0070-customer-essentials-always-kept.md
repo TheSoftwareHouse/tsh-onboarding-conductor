@@ -1,6 +1,6 @@
 # 0070. The customer's essentials are always kept
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-14
 - **Tags:** customers, persistence, kyc, workflows, ddl-schema, api, admin-panel
 - **Supersedes:** —
@@ -154,8 +154,8 @@ and have not been tested against a live account:
   driving licence needs a feature that Veriff enables per integration.
 - Sumsub sandbox access is still missing (Story 2.8, AC5).
 - The documentation does not say whether `idDocs` still lists an identity document that a later
-  attempt replaced. If it does, the replaced document's earlier date wins. A live check settles
-  this before the record is accepted.
+  attempt replaced. If it does, the replaced document's earlier date wins. The record was accepted
+  with this unchecked; a live check settles it, and a different answer changes the adapter only.
 
 So the implementation tests against the documented shapes, and a missing or unparseable date reads
 as unknown, never as an error.
