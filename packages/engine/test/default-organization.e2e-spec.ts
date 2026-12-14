@@ -87,7 +87,7 @@ describe('Default organization (e2e)', () => {
   });
 
   /**
-   * Migrations 0005 and 0011 key `customers` and `businesses` to `auth."organization"` with
+   * Migrations 0005 and 0015 key `customers` and `businesses` to `auth."organization"` with
    * `RESTRICT`, so emptying the organizations needs any customers and businesses out of the way first. Runs inside the rolled-back
    * transaction, like everything else here, so the shared volume keeps its rows.
    */

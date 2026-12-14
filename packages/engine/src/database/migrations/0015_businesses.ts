@@ -7,8 +7,8 @@ import { MigrationInterface, QueryRunner } from 'typeorm';
  * and no table rewrite. Runs in TypeORM's one transaction; `lock_timeout` turns a blocked lock
  * into a failed boot instead of a hang.
  */
-export class Businesses0011 implements MigrationInterface {
-  name = '0011_businesses_2056752000000';
+export class Businesses0015 implements MigrationInterface {
+  name = '0015_businesses_2057097600000';
 
   public async up(queryRunner: QueryRunner): Promise<void> {
     await queryRunner.query(`SET LOCAL lock_timeout = '5s'`);

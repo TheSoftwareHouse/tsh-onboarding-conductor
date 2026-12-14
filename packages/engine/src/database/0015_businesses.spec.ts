@@ -1,4 +1,4 @@
-import { Businesses0011 } from './migrations/0011_businesses';
+import { Businesses0015 } from './migrations/0015_businesses';
 
 // Sits beside the migrations directory rather than in it: the migrations glob loads every file
 // there as a migration, and a spec is not one.
@@ -8,15 +8,15 @@ const normalize = (sql: string): string => sql.replace(/\s+/g, ' ').trim();
 const runMigration = async (direction: 'up' | 'down'): Promise<string[]> => {
   const query = jest.fn<Promise<unknown>, [string]>(async () => undefined);
 
-  await new Businesses0011()[direction]({ query } as never);
+  await new Businesses0015()[direction]({ query } as never);
 
   return query.mock.calls.map(([sql]) => normalize(sql));
 };
 
-describe('0011_businesses', () => {
+describe('0015_businesses', () => {
   it('is named for TypeORM to run it in sequence', () => {
-    expect(Businesses0011.name).toBe('Businesses0011');
-    expect(new Businesses0011().name).toBe('0011_businesses_2056752000000');
+    expect(Businesses0015.name).toBe('Businesses0015');
+    expect(new Businesses0015().name).toBe('0015_businesses_2057097600000');
   });
 
   it('sets lock_timeout before anything else', async () => {

@@ -3870,7 +3870,7 @@ describe('OnboardingsController (e2e)', () => {
       { name: '0010_organization_settings_2056665600000' },
       { name: '0012_local_record_drop_2056838400000' },
       { name: '0013_validate_local_record_check_2056924800000' },
-      { name: '0011_businesses_2056752000000' },
+      { name: '0015_businesses_2057097600000' },
     ]);
 
     const tables = await dataSource.query(
