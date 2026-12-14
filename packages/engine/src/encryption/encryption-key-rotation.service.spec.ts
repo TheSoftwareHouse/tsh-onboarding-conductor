@@ -2,7 +2,6 @@ import 'reflect-metadata';
 import { ConfigService } from '@nestjs/config';
 import { AppConfig, AppMode } from '../config/app.config';
 import { EncryptionAdminService } from './encryption-admin.service';
-import { EncryptionKeyRingService } from './encryption-key-ring.service';
 import { EncryptionKeyRotationService } from './encryption-key-rotation.service';
 
 const CHECK_INTERVAL_MS = 60000;
@@ -23,16 +22,10 @@ describe('EncryptionKeyRotationService', () => {
     jest.useRealTimers();
   });
 
-  const createHarness = (
-    options: { mode?: AppMode; keyConfigured?: boolean; checkIntervalMs?: number } = {},
-  ) => {
+  const createHarness = (options: { mode?: AppMode; checkIntervalMs?: number } = {}) => {
     const encryptionAdminService = {
       rotateIfDue: jest.fn().mockResolvedValue(null),
     } as unknown as jest.Mocked<Pick<EncryptionAdminService, 'rotateIfDue'>>;
-
-    const keyRing = {
-      isKeyEncryptionKeyConfigured: jest.fn().mockReturnValue(options.keyConfigured ?? true),
-    } as unknown as EncryptionKeyRingService;
 
     const configService = {
       getOrThrow: jest.fn().mockImplementation((key: keyof AppConfig) => {
@@ -49,11 +42,10 @@ describe('EncryptionKeyRotationService', () => {
 
     const service = new EncryptionKeyRotationService(
       encryptionAdminService as unknown as EncryptionAdminService,
-      keyRing,
       configService,
     );
 
-    return { service, encryptionAdminService, keyRing, configService };
+    return { service, encryptionAdminService, configService };
   };
 
   it('checks immediately at bootstrap, so a key that came due while the engine was down rotates at once', async () => {
@@ -84,16 +76,6 @@ describe('EncryptionKeyRotationService', () => {
 
   it('never starts in api-only mode: rotation belongs with the background work', async () => {
     const { service, encryptionAdminService } = createHarness({ mode: AppMode.API_ONLY });
-
-    service.onApplicationBootstrap();
-    jest.advanceTimersByTime(CHECK_INTERVAL_MS * 5);
-    await settle();
-
-    expect(encryptionAdminService.rotateIfDue).not.toHaveBeenCalled();
-  });
-
-  it('never starts on a process holding no key-encryption key: it could not wrap a new key', async () => {
-    const { service, encryptionAdminService } = createHarness({ keyConfigured: false });
 
     service.onApplicationBootstrap();
     jest.advanceTimersByTime(CHECK_INTERVAL_MS * 5);

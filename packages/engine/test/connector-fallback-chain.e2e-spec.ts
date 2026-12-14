@@ -3,7 +3,8 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { NestExpressApplication } from '@nestjs/platform-express';
 import request from 'supertest';
-import { DataSource } from 'typeorm';
+import { DataSource, Like } from 'typeorm';
+import { AuditLogEntity } from '../src/audit/entity/audit-log.entity';
 import { MockEmailDeliveryConnector } from '../src/connectors/adapters/fixtures/mock-email-delivery.connector';
 import { WorkflowConnectorExecutorService } from '../src/connectors/workflow-connector-executor.service';
 import { startE2eServer } from './e2e-server';
@@ -115,15 +116,18 @@ describe('Connector fallback chain (e2e)', () => {
   const readConnectorAudit = async (onboardingId: string): Promise<ConnectorAuditRow[]> => {
     await getApp().get(WorkflowConnectorExecutorService).flushConnectorFailureAudits();
 
-    return (await getApp()
+    const rows = await getApp()
       .get(DataSource)
-      .query(
-        `SELECT action, metadata
-           FROM audit_log
-          WHERE resource_id = $1 AND action LIKE 'connector.%'
-          ORDER BY occurred_at, id`,
-        [onboardingId],
-      )) as ConnectorAuditRow[];
+      .getRepository(AuditLogEntity)
+      .find({
+        where: { resourceId: onboardingId, action: Like('connector.%') },
+        order: { occurredAt: 'ASC', id: 'ASC' },
+      });
+
+    return rows.map((row) => ({
+      action: row.action,
+      metadata: row.metadata as ConnectorAuditRow['metadata'],
+    }));
   };
 
   beforeAll(async () => {

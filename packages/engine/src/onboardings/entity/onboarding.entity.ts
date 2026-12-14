@@ -99,10 +99,10 @@ export class OnboardingEntity {
   currentStep!: string | null;
 
   /**
-   * Holds plain JSON while encryption is off, or an `EncryptedJsonEnvelope` (still a jsonb
-   * object, so `chk_onboardings_context_object` is unaffected) once an operator has turned it
-   * on. The transformer resolves which at write time via `requireEncryptionPort()`, and reads
-   * either form back regardless of the current state.
+   * Holds an `EncryptedJsonEnvelope` (still a jsonb object, so `chk_onboardings_context_object`
+   * is unaffected), or plain JSON on a row written before encryption became mandatory and not yet
+   * reached by the sweep (ADR 0068). The transformer encrypts at write time via
+   * `requireEncryptionPort()`, and reads either form back.
    */
   @Column({
     type: 'jsonb',

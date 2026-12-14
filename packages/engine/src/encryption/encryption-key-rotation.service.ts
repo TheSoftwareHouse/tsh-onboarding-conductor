@@ -2,7 +2,6 @@ import { Injectable, Logger, OnApplicationBootstrap, OnModuleDestroy } from '@ne
 import { ConfigService } from '@nestjs/config';
 import { AppConfig, AppMode } from '../config/app.config';
 import { EncryptionAdminService } from './encryption-admin.service';
-import { EncryptionKeyRingService } from './encryption-key-ring.service';
 
 /**
  * Rotates the encryption key on the schedule the active key carries (`rotation_interval`,
@@ -13,7 +12,7 @@ import { EncryptionKeyRingService } from './encryption-key-ring.service';
  * already lives.
  *
  * Same poller shape as `EncryptionSweepService`, for the same reasons: skipped in
- * `MODE=api-only` and on a process holding no key-encryption key, started from
+ * `MODE=api-only`, started from
  * `onApplicationBootstrap` rather than `onModuleInit` so the ring's boot-time reload has already
  * run, one immediate check then `setInterval`, every tick wrapped so a failure is logged and the
  * timer survives it, and `onModuleDestroy` clearing the timer and awaiting the in-flight check.
@@ -35,17 +34,10 @@ export class EncryptionKeyRotationService implements OnApplicationBootstrap, OnM
 
   constructor(
     private readonly encryptionAdminService: EncryptionAdminService,
-    private readonly keyRing: EncryptionKeyRingService,
     private readonly configService: ConfigService<AppConfig, true>,
   ) {}
 
   onApplicationBootstrap(): void {
-    // Without the key-encryption key this process cannot wrap a new data key, so it could never
-    // complete a rotation; the ring already refused to boot if the table had keys.
-    if (!this.keyRing.isKeyEncryptionKeyConfigured()) {
-      return;
-    }
-
     if (this.configService.getOrThrow<AppMode>('MODE') === AppMode.API_ONLY) {
       return;
     }

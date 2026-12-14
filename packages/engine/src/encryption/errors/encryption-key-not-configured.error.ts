@@ -1,15 +1,13 @@
 /**
- * Thrown at boot when `encryption_keys` already holds keys but this process has no key-encryption
- * key (`ENCRYPTION_KEY`) to unwrap them with. Every onboarding those keys protect would be
- * unreadable, so the engine refuses to start and names the fix rather than serving `500`s on
- * every read. Never carries material — there is none to carry.
+ * Thrown at boot when `ENCRYPTION_KEY` is empty: the engine encrypts everything it stores and
+ * cannot start without the master key that protects its data keys. Never carries material — there
+ * is none to carry.
  */
 export class EncryptionKeyNotConfiguredError extends Error {
-  constructor(keyCount: number) {
+  constructor() {
     super(
-      `encryption_keys holds ${keyCount} key(s) but ENCRYPTION_KEY is not configured; the data ` +
-        'they protect cannot be read without it — configure the key-encryption key this ' +
-        'deployment was using and restart',
+      'ENCRYPTION_KEY is required: the engine cannot start without the master key that wraps ' +
+        'its data keys — set it, or copy .env.dist for a development key',
     );
     this.name = 'EncryptionKeyNotConfiguredError';
   }

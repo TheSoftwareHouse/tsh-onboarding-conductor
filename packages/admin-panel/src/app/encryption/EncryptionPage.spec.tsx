@@ -13,13 +13,11 @@ import {
   ADD_KEY_SUCCESS_TITLE,
   ROTATION_OFF_SUCCESS_TITLE,
   rotationSetTitle,
-  TOGGLE_ACCEPTED_TITLE,
 } from './constants/encryption-toasts';
 import {
   addEncryptionKey,
   fetchEncryptionState,
   requestReencryption,
-  setEncryptionEnabled,
   setEncryptionRotationInterval,
   type EncryptionKey,
   type EncryptionState,
@@ -31,7 +29,6 @@ vi.mock('@/api/encryption/admin-encryption', async (importOriginal) => {
   return {
     ...actual,
     fetchEncryptionState: vi.fn(),
-    setEncryptionEnabled: vi.fn(),
     setEncryptionRotationInterval: vi.fn(),
     addEncryptionKey: vi.fn(),
     requestReencryption: vi.fn(),
@@ -39,10 +36,12 @@ vi.mock('@/api/encryption/admin-encryption', async (importOriginal) => {
 });
 
 const mockedFetchEncryptionState = vi.mocked(fetchEncryptionState);
-const mockedSetEncryptionEnabled = vi.mocked(setEncryptionEnabled);
 const mockedSetEncryptionRotationInterval = vi.mocked(setEncryptionRotationInterval);
 const mockedAddEncryptionKey = vi.mocked(addEncryptionKey);
 const mockedRequestReencryption = vi.mocked(requestReencryption);
+
+const RING_CONFLICT_MESSAGE =
+  'Another change to the encryption keys landed at the same moment. Reload the page and try again.';
 
 const ACTIVE_KEY_ID = '01a0ae98-ad4d-72ac-9f17-74e08efa00fd';
 const PENDING_KEY_ID = '01a0ae98-73f5-7287-b137-2b6ee967156e';
@@ -63,8 +62,6 @@ function createKey(overrides: Partial<EncryptionKey> = {}): EncryptionKey {
 
 function createState(overrides: Partial<EncryptionState> = {}): EncryptionState {
   return {
-    enabled: true,
-    keyConfigured: true,
     keys: [createKey()],
     rotation: { interval: '1w', nextRotationAt: '2026-09-24T09:00:36.572Z' },
     progress: { pending: 0, total: 12 },
@@ -73,7 +70,7 @@ function createState(overrides: Partial<EncryptionState> = {}): EncryptionState 
   };
 }
 
-const OFF_STATE = createState({ enabled: false, keys: [], progress: { pending: 0, total: 12 } });
+const EMPTY_STATE = createState({ keys: [], progress: { pending: 0, total: 12 } });
 
 function deferred<T>(): { promise: Promise<T>; resolve: (value: T) => void } {
   let resolve!: (value: T) => void;
@@ -147,7 +144,6 @@ async function renderReady(state: EncryptionState = createState()): Promise<void
 
 beforeEach(() => {
   mockedFetchEncryptionState.mockReset();
-  mockedSetEncryptionEnabled.mockReset();
   mockedSetEncryptionRotationInterval.mockReset();
   mockedAddEncryptionKey.mockReset();
   mockedRequestReencryption.mockReset();
@@ -164,7 +160,7 @@ describe('EncryptionPage', () => {
 
     await renderReady();
 
-    for (const name of [/turn encryption/i, 'Add key', 'Re-encrypt all']) {
+    for (const name of ['Add key', 'Re-encrypt all']) {
       expect(screen.queryByRole('button', { name })).not.toBeInTheDocument();
     }
     expect(screen.queryByRole('region', { name: 'Key rotation schedule' })).not.toBeInTheDocument();
@@ -174,7 +170,6 @@ describe('EncryptionPage', () => {
   it('shows the write controls with encryption:write', async () => {
     await renderReady();
 
-    expect(screen.getByRole('button', { name: /turn encryption off/i })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Add key' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Re-encrypt all' })).toBeInTheDocument();
     expect(screen.getByRole('region', { name: 'Key rotation schedule' })).toBeInTheDocument();
@@ -210,7 +205,7 @@ describe('EncryptionPage', () => {
     );
     renderPage();
     await screen.findByRole('alert');
-    mockedFetchEncryptionState.mockResolvedValueOnce(OFF_STATE);
+    mockedFetchEncryptionState.mockResolvedValueOnce(EMPTY_STATE);
 
     await userEvent.click(screen.getByRole('button', { name: 'Retry' }));
 
@@ -250,143 +245,23 @@ describe('EncryptionPage', () => {
     expect(within(supersededCard).getByText('Added outside the panel')).toBeInTheDocument();
   });
 
-  it('shows the off state with the empty key message and no Add key action', async () => {
-    await renderReady(OFF_STATE);
+  it('shows the empty key message when the ring has no keys yet', async () => {
+    await renderReady(EMPTY_STATE);
 
-    expect(statusLine()).toHaveTextContent('Encryption is off. Showing 0 encryption keys.');
-    expect(screen.getByText('No encryption keys yet')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Turn encryption on' })).toBeEnabled();
-    expect(screen.queryByRole('button', { name: 'Add key' })).not.toBeInTheDocument();
-  });
-
-  it('disables only the toggle when the engine has no ENCRYPTION_KEY, and says why', async () => {
-    await renderReady(createState({ ...OFF_STATE, keyConfigured: false }));
-
-    expect(screen.getByRole('button', { name: 'Turn encryption on' })).toBeDisabled();
-    expect(
-      screen.getByText(
-        'The engine has no ENCRYPTION_KEY configured, so encryption cannot be turned on. Set it and restart the engine.',
-      ),
-    ).toBeInTheDocument();
+    expect(statusLine()).toHaveTextContent('Encryption is on. Showing 0 encryption keys.');
     expect(screen.getByText('No encryption keys yet')).toBeInTheDocument();
   });
 
-  it('also disables Add key when encryption is on but the key-encryption key has gone missing', async () => {
-    await renderReady(createState({ keyConfigured: false }));
+  it('reads Encrypting while the sweep has rows left, and offers no switch to turn encryption off', async () => {
+    await renderReady(createState({ progress: { pending: 5, total: 12 } }));
 
-    expect(screen.getByRole('button', { name: 'Turn encryption off' })).toBeDisabled();
-    expect(screen.getByRole('button', { name: 'Add key' })).toBeDisabled();
-  });
-
-  it('turns encryption on behind a two-click confirm, sends the PATCH body, and reports success', async () => {
-    const user = userEvent.setup();
-    await renderReady(OFF_STATE);
-
-    const turnedOn = createState({
-      keys: [createKey({ active: false, pendingActivation: true })],
-      progress: { pending: 12, total: 12 },
-    });
-    mockedSetEncryptionEnabled.mockResolvedValueOnce(turnedOn);
-
-    await user.click(screen.getByRole('button', { name: 'Turn encryption on' }));
-    expect(mockedSetEncryptionEnabled).not.toHaveBeenCalled();
-    expect(
-      screen.getByText(
-        'This encrypts every stored onboarding in the background. Turn encryption on?',
-      ),
-    ).toBeInTheDocument();
-
-    await user.click(screen.getByRole('button', { name: 'Confirm turn on' }));
-
-    await waitFor(() => {
-      expect(mockedSetEncryptionEnabled).toHaveBeenCalledWith(true);
-    });
-    const toast = await findToast(TOGGLE_ACCEPTED_TITLE.on);
-    expect(toast).toHaveAttribute('data-type', 'progress');
-    // The header keeps reporting the summary, never a write's own outcome.
-    await waitFor(() => {
-      expect(statusLine()).toHaveTextContent('Encryption is turning on. Showing 1 encryption key.');
-    });
-    // The PATCH's answer is the new state; no separate re-read follows it.
-    expect(mockedFetchEncryptionState).toHaveBeenCalledTimes(1);
-    expect(screen.getByRole('button', { name: 'Turn encryption off' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Add key' })).toBeInTheDocument();
-    expect(
-      within(screen.getByRole('region', { name: 'Encryption status' })).getByText('Turning on'),
-    ).toBeInTheDocument();
-  });
-
-  it('turns encryption off behind a two-click confirm in danger colour, and reports success', async () => {
-    const user = userEvent.setup();
-    await renderReady();
-
-    const turnedOff = createState({ enabled: false, progress: { pending: 12, total: 12 } });
-    mockedSetEncryptionEnabled.mockResolvedValueOnce(turnedOff);
-
-    await user.click(screen.getByRole('button', { name: 'Turn encryption off' }));
-    expect(mockedSetEncryptionEnabled).not.toHaveBeenCalled();
-    expect(
-      screen.getByText(
-        'This decrypts every stored onboarding and stores it as plain JSON. Turn encryption off?',
-      ),
-    ).toHaveClass('text-tsh-red');
-
-    await user.click(screen.getByRole('button', { name: 'Confirm turn off' }));
-
-    await waitFor(() => {
-      expect(mockedSetEncryptionEnabled).toHaveBeenCalledWith(false);
-    });
-    const toast = await findToast(TOGGLE_ACCEPTED_TITLE.off);
-    expect(toast).toHaveAttribute('data-type', 'progress');
-    await waitFor(() => {
-      expect(statusLine()).toHaveTextContent(
-        'Encryption is turning off. Showing 1 encryption key.',
-      );
-    });
-    expect(mockedFetchEncryptionState).toHaveBeenCalledTimes(1);
-    expect(screen.getByRole('button', { name: 'Turn encryption on' })).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Add key' })).not.toBeInTheDocument();
-    expect(
-      within(screen.getByRole('region', { name: 'Encryption status' })).getByText('Turning off'),
-    ).toBeInTheDocument();
-  });
-
-  it('cancels a toggle without sending anything', async () => {
-    const user = userEvent.setup();
-    await renderReady();
-
-    await user.click(screen.getByRole('button', { name: 'Turn encryption off' }));
-    await user.click(screen.getByRole('button', { name: 'Cancel' }));
-
-    expect(mockedSetEncryptionEnabled).not.toHaveBeenCalled();
-    expect(screen.getByRole('button', { name: 'Turn encryption off' })).toBeInTheDocument();
-  });
-
-  it('reports a refused toggle without refetching', async () => {
-    const user = userEvent.setup();
-    await renderReady(OFF_STATE);
-
-    mockedSetEncryptionEnabled.mockRejectedValueOnce(
-      new ApiError(
-        'Another change to the encryption keys landed at the same moment. Reload the page and try again.',
-        { status: 409, code: 'ENCRYPTION_KEY_RING_CONFLICT' },
-      ),
+    expect(statusLine()).toHaveTextContent(
+      'Encryption is on. Stored data is still being encrypted. Showing 1 encryption key.',
     );
-
-    await user.click(screen.getByRole('button', { name: 'Turn encryption on' }));
-    await user.click(screen.getByRole('button', { name: 'Confirm turn on' }));
-
-    const toast = await findToast('Unable to turn encryption on:');
-    expect(toast).toHaveAttribute('data-type', 'error');
     expect(
-      within(toast).getByText(
-        'Another change to the encryption keys landed at the same moment. Reload the page and try again.',
-      ),
+      within(screen.getByRole('region', { name: 'Encryption status' })).getByText('Encrypting'),
     ).toBeInTheDocument();
-    // The header keeps showing the (unchanged) summary, never the failure.
-    expect(statusLine()).toHaveTextContent('Encryption is off. Showing 0 encryption keys.');
-    expect(mockedFetchEncryptionState).toHaveBeenCalledTimes(1);
-    expect(screen.getByRole('button', { name: 'Turn encryption on' })).toBeEnabled();
+    expect(screen.queryByRole('button', { name: /turn encryption/i })).not.toBeInTheDocument();
   });
 
   it('requires a two-click confirm before adding a key, then reports success and refetches', async () => {
@@ -415,7 +290,9 @@ describe('EncryptionPage', () => {
     const toast = await findToast(ADD_KEY_SUCCESS_TITLE);
     expect(toast).toHaveAttribute('data-type', 'success');
     await waitFor(() => {
-      expect(statusLine()).toHaveTextContent('Encryption is on. Showing 2 encryption keys.');
+      expect(statusLine()).toHaveTextContent(
+        'Encryption is on. Stored data is still being encrypted. Showing 2 encryption keys.',
+      );
     });
     expect(mockedFetchEncryptionState).toHaveBeenCalledTimes(2);
     expect(
@@ -428,9 +305,9 @@ describe('EncryptionPage', () => {
     await renderReady();
 
     mockedAddEncryptionKey.mockRejectedValueOnce(
-      new ApiError('Encryption is turned off, so there is no key to rotate.', {
+      new ApiError(RING_CONFLICT_MESSAGE, {
         status: 409,
-        code: 'ENCRYPTION_DISABLED',
+        code: 'ENCRYPTION_KEY_RING_CONFLICT',
       }),
     );
 
@@ -439,9 +316,7 @@ describe('EncryptionPage', () => {
 
     const toast = await findToast('Unable to add a key:');
     expect(toast).toHaveAttribute('data-type', 'error');
-    expect(
-      within(toast).getByText('Encryption is turned off, so there is no key to rotate.'),
-    ).toBeInTheDocument();
+    expect(within(toast).getByText(RING_CONFLICT_MESSAGE)).toBeInTheDocument();
     expect(mockedFetchEncryptionState).toHaveBeenCalledTimes(1);
   });
 
@@ -475,10 +350,10 @@ describe('EncryptionPage', () => {
     await renderReady();
 
     mockedRequestReencryption.mockRejectedValueOnce(
-      new ApiError(
-        'Another change to the encryption keys landed at the same moment. Reload the page and try again.',
-        { status: 409, code: 'ENCRYPTION_KEY_RING_CONFLICT' },
-      ),
+      new ApiError(RING_CONFLICT_MESSAGE, {
+        status: 409,
+        code: 'ENCRYPTION_KEY_RING_CONFLICT',
+      }),
     );
 
     await user.click(screen.getByRole('button', { name: 'Re-encrypt all' }));
@@ -532,9 +407,9 @@ describe('EncryptionPage', () => {
     await renderReady();
 
     mockedSetEncryptionRotationInterval.mockRejectedValueOnce(
-      new ApiError('Encryption is turned off, so there is no key to rotate.', {
+      new ApiError(RING_CONFLICT_MESSAGE, {
         status: 409,
-        code: 'ENCRYPTION_DISABLED',
+        code: 'ENCRYPTION_KEY_RING_CONFLICT',
       }),
     );
 
@@ -542,24 +417,8 @@ describe('EncryptionPage', () => {
 
     const toast = await findToast('Unable to change automatic key rotation:');
     expect(toast).toHaveAttribute('data-type', 'error');
-    expect(
-      within(toast).getByText('Encryption is turned off, so there is no key to rotate.'),
-    ).toBeInTheDocument();
+    expect(within(toast).getByText(RING_CONFLICT_MESSAGE)).toBeInTheDocument();
     expect(mockedFetchEncryptionState).toHaveBeenCalledTimes(1);
-  });
-
-  it('offers no rotation schedule while encryption is off: there is no key to schedule', async () => {
-    await renderReady(
-      createState({ ...OFF_STATE, rotation: { interval: null, nextRotationAt: null } }),
-    );
-
-    expect(screen.queryByLabelText('Automatic key rotation')).not.toBeInTheDocument();
-  });
-
-  it('cannot be scheduled when the engine has no ENCRYPTION_KEY', async () => {
-    await renderReady(createState({ keyConfigured: false }));
-
-    expect(screen.getByLabelText('Automatic key rotation')).toBeDisabled();
   });
 
   it('offers no Refresh control: the state is re-read only while a change is in flight', async () => {
@@ -568,17 +427,11 @@ describe('EncryptionPage', () => {
     expect(screen.queryByRole('button', { name: 'Refresh' })).not.toBeInTheDocument();
   });
 
-  it('words the progress line for the decrypting sweep while encryption is off', async () => {
-    await renderReady(
-      createState({
-        enabled: false,
-        keys: [createKey({ active: false, deletedAt: '2026-09-17T10:00:00.000Z' })],
-        progress: { pending: 5, total: 12 },
-      }),
-    );
+  it('words the progress line for the sweep onto the active key', async () => {
+    await renderReady(createState({ progress: { pending: 5, total: 12 } }));
 
     expect(
-      screen.getByText('Decrypting stored onboardings: 7 of 12 done, 5 remaining.'),
+      screen.getByText('Encrypting stored data onto the active key: 7 of 12 done, 5 remaining.'),
     ).toBeInTheDocument();
   });
 

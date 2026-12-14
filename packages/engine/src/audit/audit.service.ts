@@ -476,8 +476,8 @@ export class AuditService {
   }
 
   /**
-   * Records one step of the encryption story: an operator turning encryption on or off, adding a
-   * key, the key that add supersedes, or a step of the background sweep.
+   * Records one step of the encryption story: an operator adding a key, the key that add
+   * supersedes, a change to the rotation schedule, or a step of the background sweep.
    *
    * Writes in its own transaction, like `logConnectorSettingsChange` and `logAdminAccess`: every
    * caller invokes this *after* its own write has already committed - the key-ring change through
@@ -1173,8 +1173,14 @@ export class AuditService {
     if (metadata.rowsMoved !== undefined) {
       safeMetadata.rowsMoved = metadata.rowsMoved;
     }
+    if (metadata.table !== undefined) {
+      safeMetadata.table = metadata.table;
+    }
     if (metadata.onboardingId !== undefined) {
       safeMetadata.onboardingId = metadata.onboardingId;
+    }
+    if (metadata.rowId !== undefined) {
+      safeMetadata.rowId = metadata.rowId;
     }
     if (metadata.reason !== undefined) {
       safeMetadata.reason = metadata.reason;

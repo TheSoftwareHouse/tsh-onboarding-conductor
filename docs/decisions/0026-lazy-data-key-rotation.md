@@ -1,10 +1,10 @@
 # 0026. Data-key rotation is lazy; the sweep serves only the encryption on/off toggle
 
-- **Status:** Accepted
+- **Status:** Superseded
 - **Date:** 2026-09-22
 - **Tags:** encryption, security, onboardings, key-rotation
 - **Supersedes:** 0025
-- **Superseded by:** —
+- **Superseded by:** 0068
 
 ## Decision
 

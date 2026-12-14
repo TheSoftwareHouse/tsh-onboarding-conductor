@@ -1,6 +1,7 @@
 import { NestExpressApplication } from '@nestjs/platform-express';
 import request from 'supertest';
 import { DataSource } from 'typeorm';
+import { OnboardingEntity } from '../src/onboardings/entity/onboarding.entity';
 import { SmtpEmailOtpConnector } from '../src/connectors/adapters/built-in/smtp-email-otp.connector';
 import { startE2eServer } from './e2e-server';
 
@@ -170,10 +171,9 @@ describe('OTP connector over email (e2e)', () => {
 
     expect(await readChallenges(onboardingId)).toHaveLength(0);
 
-    const [onboarding] = await dataSource().query<Array<{ status: string; context: unknown }>>(
-      'SELECT status, context FROM onboardings WHERE id = $1',
-      [onboardingId],
-    );
+    const onboarding = await dataSource()
+      .getRepository(OnboardingEntity)
+      .findOneByOrFail({ id: onboardingId });
     expect(onboarding.status).toBe('approved');
     expect(JSON.stringify(onboarding.context)).not.toContain(mailedCode);
   });

@@ -7,6 +7,7 @@ import { NestExpressApplication } from '@nestjs/platform-express';
 import { Test } from '@nestjs/testing';
 import request from 'supertest';
 import { DataSource } from 'typeorm';
+import { AuditLogEntity } from '../src/audit/entity/audit-log.entity';
 import {
   MockAsyncCallback2Connector,
   MockAsyncCallbackConnector,
@@ -247,14 +248,22 @@ describe('Admin workflow connector selection (e2e)', () => {
       .send({ email: 'person@example.com' })
       .expect(201);
 
-  const readAuditRows = (workflowId: string): Promise<AuditRow[]> =>
-    dataSource.query(
-      `SELECT actor_type, actor_id, action, entry_type, resource_type, resource_id, metadata
-         FROM audit_log
-        WHERE resource_type = 'workflow' AND resource_id = $1
-        ORDER BY occurred_at, id`,
-      [workflowId],
-    );
+  const readAuditRows = async (workflowId: string): Promise<AuditRow[]> => {
+    const rows = await dataSource.getRepository(AuditLogEntity).find({
+      where: { resourceType: 'workflow', resourceId: workflowId },
+      order: { occurredAt: 'ASC', id: 'ASC' },
+    });
+
+    return rows.map((row) => ({
+      actor_type: row.actorType,
+      actor_id: row.actorId,
+      action: row.action,
+      entry_type: row.entryType,
+      resource_type: row.resourceType,
+      resource_id: row.resourceId,
+      metadata: row.metadata,
+    }));
+  };
 
   const readPendingConnector = async (
     onboardingId: string,

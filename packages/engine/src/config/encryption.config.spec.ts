@@ -1,4 +1,8 @@
-import { isEncryptionKeyConfigured, parseEncryptionKey } from './encryption.config';
+import {
+  DEVELOPMENT_ENCRYPTION_KEY,
+  isEncryptionKeyConfigured,
+  parseEncryptionKey,
+} from './encryption.config';
 
 describe('parseEncryptionKey', () => {
   it('returns a 32-byte Buffer for a valid base64 key', () => {
@@ -40,6 +44,16 @@ describe('parseEncryptionKey', () => {
     expect(() => parseEncryptionKey(longKey)).toThrow(
       'ENCRYPTION_KEY must decode to exactly 32 bytes (got 64)',
     );
+  });
+
+  it('names the variable it was asked to parse', () => {
+    expect(() => parseEncryptionKey('not-valid-base64!!', 'ENCRYPTION_KEY_PREVIOUS')).toThrow(
+      'ENCRYPTION_KEY_PREVIOUS must be valid base64',
+    );
+  });
+
+  it('ships a development key that is a valid master key', () => {
+    expect(parseEncryptionKey(DEVELOPMENT_ENCRYPTION_KEY).length).toBe(32);
   });
 
   it('trims surrounding whitespace before decoding', () => {

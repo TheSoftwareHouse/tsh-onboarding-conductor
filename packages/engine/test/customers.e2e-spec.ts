@@ -7,6 +7,7 @@ import { NestExpressApplication } from '@nestjs/platform-express';
 import { Test } from '@nestjs/testing';
 import request from 'supertest';
 import { DataSource } from 'typeorm';
+import { AuditLogEntity } from '../src/audit/entity/audit-log.entity';
 import { createOperator, deleteOperators, type Operator } from './admin-session.support';
 import { startE2eServer } from './e2e-server';
 
@@ -132,13 +133,21 @@ describe('admin customer API (e2e)', () => {
     return { customer, onboardingId };
   };
 
-  const changeAuditRows = (customerId: string): Promise<AuditRow[]> =>
-    query<AuditRow>(
-      `SELECT actor_id, resource_type, metadata FROM audit_log
-        WHERE action = 'customer.external_id_changed' AND resource_id = $1
-        ORDER BY occurred_at ASC`,
-      [customerId],
-    );
+  const changeAuditRows = async (customerId: string): Promise<AuditRow[]> => {
+    const rows = await getApp()
+      .get(DataSource)
+      .getRepository(AuditLogEntity)
+      .find({
+        where: { action: 'customer.external_id_changed', resourceId: customerId },
+        order: { occurredAt: 'ASC' },
+      });
+
+    return rows.map((row) => ({
+      actor_id: row.actorId,
+      resource_type: row.resourceType,
+      metadata: row.metadata,
+    }));
+  };
 
   beforeAll(async () => {
     workflowsDir = mkdtempSync(path.join(tmpdir(), 'engine-customers-workflows-'));

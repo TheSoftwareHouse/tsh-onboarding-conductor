@@ -26,6 +26,7 @@ process.env.ADMIN_AUTH_ENABLED = 'false';
 
 import { createApp } from '../src/main';
 import { validateConfig } from '../src/config/app.config';
+import { DEVELOPMENT_ENCRYPTION_KEY } from '../src/config/encryption.config';
 import {
   ADMIN_ACCESS_AUDIT,
   type AdminAccessAuditEvent,
@@ -34,6 +35,11 @@ import {
 import { ADMIN_SESSION_VERIFIER } from '../src/auth/admin-session-verifier.port';
 import { AdminSessionGuard } from '../src/auth/admin-session.guard';
 import { toAdminAccessAuditInput } from '../src/audit/admin-access-audit.adapter';
+
+// This suite validates `process.env` with `ignoreEnvFile: true`, so the master key a real boot
+// reads from `.env` must be present for `validateConfig` to accept the configuration. The shipped
+// development key stands in for it; a key already in the environment wins.
+process.env.ENCRYPTION_KEY = process.env.ENCRYPTION_KEY ?? DEVELOPMENT_ENCRYPTION_KEY;
 
 const recordedAccess: AdminAccessAuditEvent[] = [];
 

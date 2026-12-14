@@ -26,7 +26,7 @@ class FakeKeyRing implements EncryptionKeyRing {
     this.active = id;
   }
 
-  /** Models encryption being turned off: every key stays readable, none is written with. */
+  /** Models a ring with no active key: every key stays readable, none is written with. */
   deactivate(): void {
     this.active = null;
   }
@@ -97,7 +97,7 @@ describe('AesGcmEncryptionService', () => {
     expect(activeKeyId).toHaveBeenCalledTimes(1);
   });
 
-  it('still decrypts a value written under a key after encryption has been turned off', () => {
+  it('still decrypts a value written under a key after that key stopped being active', () => {
     const { payload, keyId } = encryptOrFail('written while on', AAD);
 
     ring.deactivate();

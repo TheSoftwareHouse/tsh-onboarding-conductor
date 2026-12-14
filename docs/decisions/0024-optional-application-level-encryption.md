@@ -1,10 +1,10 @@
 # 0024. Application-level encryption of the onboarding context, switched from the admin panel
 
-- **Status:** Accepted
+- **Status:** Superseded
 - **Date:** 2026-09-21
 - **Tags:** encryption, security, onboardings, admin-panel
 - **Supersedes:** —
-- **Superseded by:** —
+- **Superseded by:** 0068
 
 ## Decision
 

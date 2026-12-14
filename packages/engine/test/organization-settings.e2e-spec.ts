@@ -1,19 +1,17 @@
-import { createHash } from 'node:crypto';
 import { ValidationPipe } from '@nestjs/common';
 import { NestExpressApplication } from '@nestjs/platform-express';
 import { Test } from '@nestjs/testing';
 import request from 'supertest';
 import { DataSource } from 'typeorm';
 import { createOperator, deleteOperators, type Operator } from './admin-session.support';
+import { AuditLogEntity } from '../src/audit/entity/audit-log.entity';
+import { DEVELOPMENT_ENCRYPTION_KEY } from '../src/config/encryption.config';
 import { startE2eServer } from './e2e-server';
 
-// Same deterministic key-encryption key as `encryption.e2e-spec.ts`, so a key left in the shared
-// volume by another suite is one this app can unwrap at boot.
+// The engine refuses to start without a master key (ADR 0068). The stack's own key is the
+// `.env.dist` development key, so a data key left in the shared volume is one this app can unwrap.
 const ORIGINAL_ENCRYPTION_KEY = process.env.ENCRYPTION_KEY;
-const E2E_KEY_ENCRYPTION_KEY = createHash('sha256')
-  .update('tsh-onboarding-conductor e2e key-encryption key')
-  .digest('base64');
-process.env.ENCRYPTION_KEY = process.env.ENCRYPTION_KEY ?? E2E_KEY_ENCRYPTION_KEY;
+process.env.ENCRYPTION_KEY = process.env.ENCRYPTION_KEY ?? DEVELOPMENT_ENCRYPTION_KEY;
 
 const SETTINGS_URL = '/v1/admin/organization/settings';
 const SETTINGS_CHANGED_ACTION = 'organization.settings_changed';
@@ -47,11 +45,18 @@ describe('organization settings (e2e)', () => {
     );
 
   // The admin is created by this suite, so its audit rows are exactly the ones its calls wrote.
-  const changeRows = () =>
-    query<AuditRow>(
-      `SELECT resource_type, metadata FROM audit_log WHERE action = $1 AND actor_id = $2`,
-      [SETTINGS_CHANGED_ACTION, admin.userId],
-    );
+  // Through the entity, so the transformer decrypts `metadata` (ADR 0068).
+  const changeRows = async (): Promise<AuditRow[]> => {
+    const rows = await getApp()
+      .get(DataSource)
+      .getRepository(AuditLogEntity)
+      .find({ where: { action: SETTINGS_CHANGED_ACTION, actorId: admin.userId } });
+
+    return rows.map((row) => ({
+      resource_type: row.resourceType,
+      metadata: row.metadata as Record<string, unknown>,
+    }));
+  };
 
   beforeAll(async () => {
     process.env.ADMIN_AUTH_ENABLED = 'true';

@@ -14,6 +14,7 @@ import {
   ensureAgreementPublished,
 } from './agreements.support';
 import { AppMode } from '../src/config/app.config';
+import { OnboardingEntity } from '../src/onboardings/entity/onboarding.entity';
 import { AuditService } from '../src/audit/audit.service';
 import { HttpDeliveryService } from '../src/webhook/delivery/http-delivery.service';
 import { WebhookOutboxStatus } from '../src/webhook/entity/webhook-outbox.entity';
@@ -564,17 +565,16 @@ describe('Webhook outbox queue integration', () => {
     }
 
     expect(
-      await dataSource().query(
-        'SELECT status, current_step, context FROM onboardings WHERE id = $1',
-        [rollbackOnboardingId],
-      ),
-    ).toEqual([
+      await dataSource().getRepository(OnboardingEntity).findOneByOrFail({
+        id: rollbackOnboardingId,
+      }),
+    ).toEqual(
       expect.objectContaining({
         status: 'awaiting_user',
-        current_step: 'accept_terms',
+        currentStep: 'accept_terms',
         context: { email: 'rollback@example.com' },
       }),
-    ]);
+    );
     expect(await readOutboxRows(rollbackOnboardingId)).toHaveLength(0);
   });
 

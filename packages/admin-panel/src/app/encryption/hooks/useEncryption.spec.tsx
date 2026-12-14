@@ -8,7 +8,7 @@ import { CHANGE_IN_FLIGHT_POLL_INTERVAL_MS, useEncryption } from './useEncryptio
 import {
   addEncryptionKey,
   fetchEncryptionState,
-  setEncryptionEnabled,
+  requestReencryption,
   setEncryptionRotationInterval,
   type EncryptionKey,
   type EncryptionState,
@@ -20,14 +20,16 @@ vi.mock('@/api/encryption/admin-encryption', async (importOriginal) => {
   return {
     ...actual,
     fetchEncryptionState: vi.fn(),
-    setEncryptionEnabled: vi.fn(),
+    requestReencryption: vi.fn(),
     setEncryptionRotationInterval: vi.fn(),
     addEncryptionKey: vi.fn(),
   };
 });
 
 const mockedFetchEncryptionState = vi.mocked(fetchEncryptionState);
-const mockedSetEncryptionEnabled = vi.mocked(setEncryptionEnabled);
+const mockedRequestReencryption = vi.mocked(requestReencryption);
+const RING_CONFLICT_MESSAGE =
+  'Another change to the encryption keys landed at the same moment. Reload the page and try again.';
 const mockedSetEncryptionRotationInterval = vi.mocked(setEncryptionRotationInterval);
 const mockedAddEncryptionKey = vi.mocked(addEncryptionKey);
 
@@ -46,8 +48,6 @@ function createKey(overrides: Partial<EncryptionKey> = {}): EncryptionKey {
 
 function createState(overrides: Partial<EncryptionState> = {}): EncryptionState {
   return {
-    enabled: true,
-    keyConfigured: true,
     keys: [createKey()],
     rotation: { interval: '1w', nextRotationAt: '2026-09-24T09:00:36.572Z' },
     progress: { pending: 0, total: 12 },
@@ -83,7 +83,7 @@ async function renderReady(
 
 beforeEach(() => {
   mockedFetchEncryptionState.mockReset();
-  mockedSetEncryptionEnabled.mockReset();
+  mockedRequestReencryption.mockReset();
   mockedAddEncryptionKey.mockReset();
 });
 
@@ -138,24 +138,23 @@ describe('useEncryption', () => {
     expect(mockedFetchEncryptionState).toHaveBeenCalledTimes(2);
   });
 
-  it('shows the state a successful toggle answers with at once, without a separate refetch', async () => {
-    const { result } = await renderReady(createState({ enabled: false, keys: [] }));
+  it('shows the state a successful re-encrypt answers with at once, without a separate refetch', async () => {
+    const { result } = await renderReady(createState());
 
-    const pendingKey = createKey({ active: false, pendingActivation: true });
-    const toggledState = createState({ keys: [pendingKey], progress: { pending: 12, total: 12 } });
-    mockedSetEncryptionEnabled.mockResolvedValueOnce(toggledState);
+    const toggledState = createState({ reencrypting: true, progress: { pending: 12, total: 12 } });
+    mockedRequestReencryption.mockResolvedValueOnce(toggledState);
 
     let outcome;
     await act(async () => {
-      outcome = await result.current.setEnabled(true);
+      outcome = await result.current.reencrypt();
     });
 
     expect(outcome).toEqual({ ok: true, state: toggledState });
-    expect(mockedSetEncryptionEnabled).toHaveBeenCalledWith(true);
+    expect(mockedRequestReencryption).toHaveBeenCalledTimes(1);
     await waitFor(() => {
       expect(result.current.state).toEqual(toggledState);
     });
-    // The PATCH answers with the same shape GET would, so nothing needs re-reading right away;
+    // The POST answers with the same shape GET would, so nothing needs re-reading right away;
     // the in-flight poll below takes it from here.
     expect(mockedFetchEncryptionState).toHaveBeenCalledTimes(1);
   });
@@ -188,7 +187,7 @@ describe('useEncryption', () => {
         expect(result.current.state).toEqual(settled);
       });
 
-      // Settled: on, every row on the active key, nothing pending — no further reads.
+      // Settled: every row on the active key, nothing pending — no further reads.
       await act(async () => {
         await vi.advanceTimersByTimeAsync(CHANGE_IN_FLIGHT_POLL_INTERVAL_MS * 3);
       });
@@ -198,19 +197,19 @@ describe('useEncryption', () => {
     }
   });
 
-  it('reports a refused toggle without touching the cached state or refetching', async () => {
-    const initial = createState({ enabled: false, keys: [], keyConfigured: false });
+  it('reports a refused re-encrypt without touching the cached state or refetching', async () => {
+    const initial = createState();
     const { result } = await renderReady(initial);
 
-    const writeError = new ApiError(
-      'The engine has no ENCRYPTION_KEY configured. Set it and restart the engine before turning encryption on.',
-      { status: 503, code: 'ENCRYPTION_KEY_NOT_CONFIGURED' },
-    );
-    mockedSetEncryptionEnabled.mockRejectedValueOnce(writeError);
+    const writeError = new ApiError(RING_CONFLICT_MESSAGE, {
+      status: 409,
+      code: 'ENCRYPTION_KEY_RING_CONFLICT',
+    });
+    mockedRequestReencryption.mockRejectedValueOnce(writeError);
 
     let outcome;
     await act(async () => {
-      outcome = await result.current.setEnabled(true);
+      outcome = await result.current.reencrypt();
     });
 
     expect(outcome).toEqual({ ok: false, error: writeError });
@@ -246,9 +245,9 @@ describe('useEncryption', () => {
     const initial = createState();
     const { result } = await renderReady(initial);
 
-    const writeError = new ApiError('Encryption is turned off, so there is no key to rotate.', {
+    const writeError = new ApiError(RING_CONFLICT_MESSAGE, {
       status: 409,
-      code: 'ENCRYPTION_DISABLED',
+      code: 'ENCRYPTION_KEY_RING_CONFLICT',
     });
     mockedSetEncryptionRotationInterval.mockRejectedValueOnce(writeError);
 
@@ -288,9 +287,9 @@ describe('useEncryption', () => {
   it('reports a refused add without refetching', async () => {
     const { result } = await renderReady();
 
-    const writeError = new ApiError('Encryption is turned off, so there is no key to rotate.', {
+    const writeError = new ApiError(RING_CONFLICT_MESSAGE, {
       status: 409,
-      code: 'ENCRYPTION_DISABLED',
+      code: 'ENCRYPTION_KEY_RING_CONFLICT',
     });
     mockedAddEncryptionKey.mockRejectedValueOnce(writeError);
 
@@ -323,20 +322,19 @@ describe('useEncryption', () => {
   it('names the write in flight through pendingAction, and clears it when the write settles', async () => {
     const { result } = await renderReady();
 
-    const { promise: togglePromise, resolve: resolveToggle } = deferred<EncryptionState>();
-    mockedSetEncryptionEnabled.mockReturnValueOnce(togglePromise);
-    mockedFetchEncryptionState.mockResolvedValueOnce(createState({ enabled: false }));
+    const { promise: reencryptPromise, resolve: resolveReencrypt } = deferred<EncryptionState>();
+    mockedRequestReencryption.mockReturnValueOnce(reencryptPromise);
 
     let outcomePromise: Promise<unknown> | undefined;
     act(() => {
-      outcomePromise = result.current.setEnabled(false);
+      outcomePromise = result.current.reencrypt();
     });
 
     await waitFor(() => {
-      expect(result.current.pendingAction).toBe('toggle');
+      expect(result.current.pendingAction).toBe('reencrypt');
     });
 
-    resolveToggle(createState({ enabled: false }));
+    resolveReencrypt(createState());
     await act(async () => {
       await outcomePromise;
     });

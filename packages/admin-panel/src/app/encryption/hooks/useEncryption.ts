@@ -12,10 +12,9 @@ import { isEncryptionChangeInFlight } from '../utils/encryption-status';
 export type EncryptionPhase = 'loading' | 'error' | 'ready';
 
 /** Which write is in flight, or `null` while none is. No two are ever in flight together. */
-export type EncryptionPendingAction = 'toggle' | 'add-key' | 'rotation' | 'reencrypt' | null;
+export type EncryptionPendingAction = 'add-key' | 'rotation' | 'reencrypt' | null;
 
 /** Outcomes the page reacts to directly, without a second subscription to mutation state. */
-export type ToggleOutcome = { ok: true; state: EncryptionState } | { ok: false; error: ApiError };
 export type RotationOutcome = { ok: true; state: EncryptionState } | { ok: false; error: ApiError };
 export type AddKeyOutcome = { ok: true; id: string } | { ok: false; error: ApiError };
 export type ReencryptOutcome =
@@ -34,7 +33,6 @@ export interface UseEncryptionResult {
   error: ApiError | null;
   refetch: () => void;
   pendingAction: EncryptionPendingAction;
-  setEnabled: (enabled: boolean) => Promise<ToggleOutcome>;
   setRotationInterval: (interval: EncryptionKeyRotationInterval | null) => Promise<RotationOutcome>;
   addKey: () => Promise<AddKeyOutcome>;
   reencrypt: () => Promise<ReencryptOutcome>;
@@ -45,8 +43,8 @@ function toWriteError(cause: unknown): ApiError {
 }
 
 /**
- * Owns the encryption-state query and its three writes: the on/off toggle, the automatic-rotation
- * schedule, and rotating the key now.
+ * Owns the encryption-state query and its three writes: the automatic-rotation schedule, rotating
+ * the key now, and re-encrypting.
  *
  * Follows useConnectors' explicit-action philosophy with one bounded exception. In a settled
  * state nothing here refetches on its own. While a change is in flight — a key pending activation
@@ -55,9 +53,8 @@ function toWriteError(cause: unknown): ApiError {
  * and it stops the moment the state settles. This page shows counts, not
  * rows under a cursor, so the concern that rules out background refresh elsewhere in the panel
  * does not apply. Each write resolves to its own outcome so the page can react — report the new
- * state, or why the engine refused. The toggle seeds the cache with the state the PATCH answered
- * with, the same shape GET returns, and the in-flight poll takes it from there; so does the
- * schedule, which answers the same way. Rotating now answers with only the new key's id, so it
+ * state, or why the engine refused. The schedule and re-encrypt seed the cache with the state
+ * they answer with, the same shape GET returns, and the in-flight poll takes it from there. Rotating now answers with only the new key's id, so it
  * refetches once instead.
  */
 export function useEncryption(): UseEncryptionResult {
@@ -70,10 +67,6 @@ export function useEncryption(): UseEncryptionResult {
         : false,
   });
 
-  const { mutateAsync: toggle, isPending: toggling } = useMutation(
-    encryptionMutations.setEnabled(),
-  );
-
   const { mutateAsync: schedule, isPending: scheduling } = useMutation(
     encryptionMutations.setRotationInterval(),
   );
@@ -82,19 +75,6 @@ export function useEncryption(): UseEncryptionResult {
 
   const { mutateAsync: reencryptAll, isPending: reencrypting } = useMutation(
     encryptionMutations.reencrypt(),
-  );
-
-  const setEnabled = useCallback(
-    async (enabled: boolean): Promise<ToggleOutcome> => {
-      try {
-        const state = await toggle(enabled);
-        queryClient.setQueryData(encryptionQueries.state().queryKey, state);
-        return { ok: true, state };
-      } catch (cause) {
-        return { ok: false, error: toWriteError(cause) };
-      }
-    },
-    [queryClient, toggle],
   );
 
   const setRotationInterval = useCallback(
@@ -138,16 +118,13 @@ export function useEncryption(): UseEncryptionResult {
     state: data ?? null,
     error,
     refetch,
-    pendingAction: toggling
-      ? 'toggle'
-      : rotating
-        ? 'add-key'
-        : scheduling
-          ? 'rotation'
-          : reencrypting
-            ? 'reencrypt'
-            : null,
-    setEnabled,
+    pendingAction: rotating
+      ? 'add-key'
+      : scheduling
+        ? 'rotation'
+        : reencrypting
+          ? 'reencrypt'
+          : null,
     setRotationInterval,
     addKey,
     reencrypt,
