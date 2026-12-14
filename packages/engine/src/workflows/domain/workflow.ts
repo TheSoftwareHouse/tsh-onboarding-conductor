@@ -1,4 +1,5 @@
 import type {
+  LocalRecord,
   NormalizedFileField,
   NormalizedWorkflowAgreementDeclaration,
   NormalizedWorkflowConnectorDeclaration,
@@ -353,6 +354,18 @@ export class Workflow {
     }
 
     return this.definition.agreements.filter((declaration) => declaration.step === stepName);
+  }
+
+  /** The local-record choice the given step declares, `null` when it declares none. */
+  findStepLocalRecord(stepName: string | null): LocalRecord | null {
+    if (stepName === null) {
+      return null;
+    }
+
+    return (
+      this.definition.localRecords.find((declaration) => declaration.step === stepName)
+        ?.localRecord ?? null
+    );
   }
 
   getRootNotifyWebhook(): NormalizedWorkflowNotifyWebhookDeclaration | undefined {

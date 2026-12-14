@@ -760,6 +760,7 @@ const CUSTOMER_DETAILS = {
           { key: 'consent', label: 'Consent', value: true },
         ],
         otherData: { legacy_flag: 'kept' },
+        localRecordDroppedAt: null,
       },
     ],
   },

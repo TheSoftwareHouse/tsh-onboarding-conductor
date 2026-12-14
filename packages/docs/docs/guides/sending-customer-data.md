@@ -96,6 +96,30 @@ A BFF or front end that receives this `502` on a `send-customer-data` step shoul
 
 The operator sees the failure in the activity log as `customer_data.delivery_failed`, with the step, the connector, the reason (`timeout`, `network` or `status`) and, for `status`, the response status. It never carries a field value, the URL or your response. An acknowledged delivery leaves a `customer_data.delivered` row and a record with its time.
 
+## Keeping or dropping the data
+
+By default the Conductor keeps the data it collected after you have it. Add `localRecord` to the step to choose, per step:
+
+```json
+{
+  "name": "send_customer",
+  "type": "send-customer-data",
+  "config": {
+    "localRecord": "essentials",
+    "connector": { "fieldMapping": { "email": "email" } }
+  },
+  "edges": { "success": "approved" }
+}
+```
+
+- `full` keeps the collected data and uploaded documents.
+- `essentials` drops them once the onboarding has finished, whether it ends `approved`, `rejected` or `invalid`. The data stays available while the onboarding runs, so later steps still see it.
+- Without `localRecord`, the organization's setting applies (Organization page, **Customer data**). The value is read when your endpoint acknowledges the data, so changing the setting later does not affect a send already made.
+
+If any acknowledged send of an onboarding chose `essentials`, the record is dropped, even when a later send chose `full`. A failed send drops nothing. Only that onboarding is affected; the customer's other onboardings keep their data.
+
+An operator sees `customer_data.local_record_dropped` in the activity log, and the customer's details page says the data was sent on and is not kept. If a document file cannot be deleted, `customer_data.document_erase_failed` names it; nothing retries it yet, so an operator has to follow that up. The `submittedData` that callback entries in the activity log carry is not removed by a drop.
+
 ## Where to go next
 
 - The [API reference](/api) describes the submit route and its `502`.

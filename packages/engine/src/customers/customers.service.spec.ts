@@ -333,11 +333,13 @@ describe('CustomersService', () => {
       id: string,
       context: Record<string, unknown>,
       workflowKey = 'kyc',
+      localRecordDroppedAt: Date | null = null,
     ): OnboardingEntity {
       return {
         id,
         context,
         createdAt: new Date('2026-12-02T10:00:00.000Z'),
+        localRecordDroppedAt,
         getWorkflowKey: () => workflowKey,
         getWorkflowVersionNumber: () => 1,
       } as unknown as OnboardingEntity;
@@ -427,8 +429,26 @@ describe('CustomersService', () => {
             { key: 'lastName', label: 'Last name', value: 'Doe' },
           ],
           otherData: { stray: 5 },
+          localRecordDroppedAt: null,
         },
       ]);
+    });
+
+    it('returns no data and the drop timestamp for an onboarding whose local record was dropped', async () => {
+      const { sut, customersRepository, workflowRegistryService } = createSut();
+      customersRepository.findById.mockResolvedValue(createCustomer('X'));
+      customersRepository.findOnboardingsWithContext.mockResolvedValue([
+        createOnboarding('o-1', {}, 'kyc', new Date('2026-12-03T09:00:00.000Z')),
+      ]);
+      workflowRegistryService.getDefinitionForAdmin.mockResolvedValue(definition(['firstName']));
+
+      const result = await sut.readData(CUSTOMER_ID, 'op-1');
+
+      expect(result.onboardings[0]).toMatchObject({
+        fields: [],
+        otherData: null,
+        localRecordDroppedAt: '2026-12-03T09:00:00.000Z',
+      });
     });
 
     it('puts the whole context in other data when the definition is unknown', async () => {

@@ -42,8 +42,10 @@ import { AuditService, RejectedAttemptOutcome } from '../audit/audit.service';
 import type { AuditOnboardingSnapshot } from '../audit/audit.types';
 import { markAuditRecorded } from '../audit/audit-recorded.marker';
 import { toPaginatedMeta } from '../pagination';
+import { OrganizationSettingsService } from '../organization-settings/organization-settings.service';
 import { OrganizationsRepository } from '../organizations/organizations.repository';
 import { OnboardingAgreementsRepository } from './onboarding-agreements.repository';
+import { LocalRecordDropService } from './local-record-drop.service';
 import { OnboardingsRepository } from './onboardings.repository';
 import type { Workflow } from '../workflows/domain/workflow';
 import { WorkflowEntity } from '../workflows/entity/workflow.entity';
@@ -91,6 +93,8 @@ export class OnboardingsService {
     private readonly organizationsRepository: OrganizationsRepository,
     private readonly customersRepository: CustomersRepository,
     private readonly customerDataDeliveriesRepository: CustomerDataDeliveriesRepository,
+    private readonly organizationSettingsService: OrganizationSettingsService,
+    private readonly localRecordDropService: LocalRecordDropService,
   ) {}
 
   async start(dto: CreateOnboardingDto): Promise<CreateOnboardingResponseDto> {
@@ -346,6 +350,8 @@ export class OnboardingsService {
       onboarding.workflowVersionId,
     );
 
+    let recordDropped = false;
+
     try {
       const response = await this.dataSource.transaction(async (manager) => {
         await this.onboardingsRepository.lockAndRefreshPreflight(manager, onboarding);
@@ -395,12 +401,21 @@ export class OnboardingsService {
           manualTrigger: trigger,
         });
 
+        // The last write: it clears the context the writes above may still read.
+        recordDropped = await this.dropLocalRecordIfDue(manager, onboarding);
+
         return {
           appliedStep,
           status: onboarding.status,
           currentStep: onboarding.currentStep,
         };
       });
+
+      // Erased before notify: eraseDocuments never throws, notify may.
+
+      if (recordDropped) {
+        await this.localRecordDropService.eraseDocuments(onboarding.id);
+      }
 
       await this.webhookService.notify(onboarding, workflow);
 
@@ -445,6 +460,8 @@ export class OnboardingsService {
     const workflow = await this.workflowRegistryService.getByVersionId(
       onboarding.workflowVersionId,
     );
+
+    let recordDropped = false;
 
     try {
       const response = await this.dataSource.transaction(async (manager) => {
@@ -515,6 +532,7 @@ export class OnboardingsService {
 
         await this.recordCustomerDataDeliveries(
           manager,
+          workflow,
           evaluationResult.getCustomerDataDeliveries(),
           appliedStep ?? null,
           onboarding,
@@ -541,6 +559,9 @@ export class OnboardingsService {
           });
         }
 
+        // The last write: it clears the context the writes above may still read.
+        recordDropped = await this.dropLocalRecordIfDue(manager, onboarding);
+
         return {
           appliedStep: appliedStep ?? null,
           status: onboarding.status,
@@ -548,6 +569,12 @@ export class OnboardingsService {
           rejectionReason: onboarding.rejectionReason,
         } satisfies SubmitOnboardingResponseDto;
       });
+
+      // Erased before notify: eraseDocuments never throws, notify may.
+
+      if (recordDropped) {
+        await this.localRecordDropService.eraseDocuments(onboarding.id);
+      }
 
       await this.webhookService.notify(onboarding, workflow);
 
@@ -584,6 +611,20 @@ export class OnboardingsService {
 
       throw error;
     }
+  }
+
+  /** Drops the local record when the finishing step is due to, and persists the cleared row. */
+  private async dropLocalRecordIfDue(
+    manager: EntityManager,
+    onboarding: OnboardingEntity,
+  ): Promise<boolean> {
+    const dropped = await this.localRecordDropService.dropIfDue(manager, onboarding);
+
+    if (dropped) {
+      await this.onboardingsRepository.saveLocked(manager, onboarding);
+    }
+
+    return dropped;
   }
 
   /**
@@ -698,10 +739,12 @@ export class OnboardingsService {
 
   /**
    * Records each acknowledged delivery of the customer's data, in the transaction that applied
-   * the step, so a delivery is never on record for a move that rolled back.
+   * the step, so a delivery is never on record for a move that rolled back. What the local record
+   * keeps is frozen here: the step's own choice, else the organization's, read in this transaction.
    */
   private async recordCustomerDataDeliveries(
     manager: EntityManager,
+    workflow: Workflow,
     deliveries: readonly CustomerDataDelivery[],
     appliedStep: string | null,
     onboarding: OnboardingEntity,
@@ -717,6 +760,10 @@ export class OnboardingsService {
       );
     }
 
+    const localRecord =
+      workflow.findStepLocalRecord(appliedStep) ??
+      (await this.organizationSettingsService.getLocalRecord(manager, onboarding.organizationId));
+
     for (const delivery of deliveries) {
       await this.customerDataDeliveriesRepository.create(manager, {
         onboardingId: onboarding.id,
@@ -726,6 +773,7 @@ export class OnboardingsService {
         connectorId: delivery.connectorId,
         connectorName: delivery.connectorName,
         deliveredAt: delivery.deliveredAt,
+        localRecord,
       });
       await this.auditService.logCustomerDataDelivered(manager, {
         resourceId: onboarding.id,
@@ -733,6 +781,7 @@ export class OnboardingsService {
           stepName: appliedStep,
           connectorId: delivery.connectorId,
           connectorName: delivery.connectorName,
+          localRecord,
         },
       });
     }

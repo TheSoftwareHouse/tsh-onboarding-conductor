@@ -70,6 +70,7 @@ const DATA: CustomerData = {
         { key: 'tags', label: 'Tags', value: ['a', 'b'] },
       ],
       otherData: { legacyFlag: true },
+      localRecordDroppedAt: null,
     },
   ],
 };
@@ -218,6 +219,32 @@ describe('CustomerDetailsPage', () => {
 
     await screen.findByText('Full name');
     expect(screen.queryByText('Other data')).not.toBeInTheDocument();
+  });
+
+  it('shows a note instead of values for an onboarding whose local record was dropped', async () => {
+    resolveAll();
+    data.mockResolvedValue({
+      ...DATA,
+      onboardings: [
+        {
+          ...DATA.onboardings[0],
+          fields: [],
+          otherData: null,
+          localRecordDroppedAt: '2026-07-03T09:00:00.000Z',
+        },
+      ],
+    });
+
+    renderPage();
+
+    expect(
+      await screen.findByText(
+        "Collected data was sent on to the client's system and is not kept here.",
+      ),
+    ).toBeInTheDocument();
+    expect(screen.queryByText('No data collected.')).not.toBeInTheDocument();
+    expect(screen.queryByText('Full name')).not.toBeInTheDocument();
+    expect(screen.queryByText('Ada Lovelace')).not.toBeInTheDocument();
   });
 
   it('shows each section empty state', async () => {

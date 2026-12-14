@@ -16,6 +16,8 @@ import { WorkflowVersionEntity } from '../../workflows/entity/workflow-version.e
 import { WorkflowRegistryService } from '../../workflows/workflow-registry.service';
 import { CustomerDataDeliveriesRepository } from '../../customers/customer-data-deliveries.repository';
 import { CustomersRepository } from '../../customers/customers.repository';
+import { OrganizationSettingsService } from '../../organization-settings/organization-settings.service';
+import type { LocalRecord } from '../../organization-settings/domain/local-record';
 import { OrganizationsRepository } from '../../organizations/organizations.repository';
 import { WebhookService } from '../../webhook/webhook.service';
 import { OnboardingAgreementEntity } from '../entity/onboarding-agreement.entity';
@@ -24,6 +26,7 @@ import {
   OnboardingAgreementsRepository,
   type OnboardingAgreementSummary,
 } from '../onboarding-agreements.repository';
+import { LocalRecordDropService } from '../local-record-drop.service';
 import { OnboardingsRepository } from '../onboardings.repository';
 import { OnboardingsService } from '../onboardings.service';
 
@@ -146,6 +149,10 @@ export interface HarnessOptions {
   latestAgreements?: readonly AgreementVersionEntity[];
   /** Families `findSummaries` reports for the onboarding. Empty unless a test says so. */
   agreementSummaries?: readonly OnboardingAgreementSummary[];
+  /** What `getLocalRecord` reports for the organization; `full` is the no-settings-row default. */
+  organizationLocalRecord?: LocalRecord;
+  /** Whether `dropIfDue` reports a drop. A drop is off unless a test says so. */
+  localRecordDrops?: boolean;
 }
 
 export const createHarness = (options: HarnessOptions = {}) => {
@@ -155,6 +162,8 @@ export const createHarness = (options: HarnessOptions = {}) => {
     workflowRegistryOverrides = {},
     latestAgreements = [],
     agreementSummaries = [],
+    organizationLocalRecord = 'full',
+    localRecordDrops = false,
   } = options;
 
   const transactionOrder: string[] = [];
@@ -187,6 +196,7 @@ export const createHarness = (options: HarnessOptions = {}) => {
     findCustomerDeclaration: jest.fn().mockReturnValue(undefined),
     findStepAgreements: jest.fn().mockReturnValue([]),
     findStep: jest.fn().mockReturnValue(undefined),
+    findStepLocalRecord: jest.fn().mockReturnValue(null),
     evaluate: jest.fn().mockResolvedValue(
       WorkflowEvaluationResult.accepted(
         { contactAddress: 'person@example.com' },
@@ -309,6 +319,23 @@ export const createHarness = (options: HarnessOptions = {}) => {
     create: jest.fn().mockResolvedValue(undefined),
   } as unknown as jest.Mocked<CustomerDataDeliveriesRepository>;
 
+  const organizationSettingsService = {
+    getLocalRecord: jest.fn().mockResolvedValue(organizationLocalRecord),
+  } as unknown as jest.Mocked<OrganizationSettingsService>;
+
+  const localRecordDropService = {
+    dropIfDue: jest.fn().mockImplementation(async () => {
+      if (localRecordDrops) {
+        transactionOrder.push('local_record:drop');
+      }
+
+      return localRecordDrops;
+    }),
+    eraseDocuments: jest.fn().mockImplementation(async () => {
+      transactionOrder.push('local_record:erase');
+    }),
+  } as unknown as jest.Mocked<LocalRecordDropService>;
+
   return {
     service: new OnboardingsService(
       dataSource,
@@ -321,6 +348,8 @@ export const createHarness = (options: HarnessOptions = {}) => {
       organizationsRepository,
       customersRepository,
       customerDataDeliveriesRepository,
+      organizationSettingsService,
+      localRecordDropService,
     ),
     dataSource,
     transaction,
@@ -335,5 +364,7 @@ export const createHarness = (options: HarnessOptions = {}) => {
     organizationsRepository,
     customersRepository,
     customerDataDeliveriesRepository,
+    organizationSettingsService,
+    localRecordDropService,
   };
 };

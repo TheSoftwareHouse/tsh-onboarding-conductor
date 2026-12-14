@@ -26,6 +26,8 @@ import { AgreementsService } from '../src/agreements/agreements.service';
 import { OnboardingAgreementsRepository } from '../src/onboardings/onboarding-agreements.repository';
 import { OnboardingsRepository } from '../src/onboardings/onboardings.repository';
 import { CustomerDataDeliveriesRepository } from '../src/customers/customer-data-deliveries.repository';
+import { LocalRecordDropService } from '../src/onboardings/local-record-drop.service';
+import { OrganizationSettingsService } from '../src/organization-settings/organization-settings.service';
 import { CustomersRepository } from '../src/customers/customers.repository';
 import { OrganizationsRepository } from '../src/organizations/organizations.repository';
 import { OnboardingsService } from '../src/onboardings/onboardings.service';
@@ -3681,6 +3683,8 @@ describe('OnboardingsController (e2e)', () => {
       getApp().get(OrganizationsRepository),
       getApp().get(CustomersRepository),
       getApp().get(CustomerDataDeliveriesRepository),
+      getApp().get(OrganizationSettingsService),
+      getApp().get(LocalRecordDropService),
     );
 
     await expect(
@@ -3862,6 +3866,8 @@ describe('OnboardingsController (e2e)', () => {
       { name: '0008_index_onboardings_pending_connector_reference_2056492800000' },
       { name: '0009_customer_data_deliveries_2056579200000' },
       { name: '0010_organization_settings_2056665600000' },
+      { name: '0012_local_record_drop_2056838400000' },
+      { name: '0013_validate_local_record_check_2056924800000' },
     ]);
 
     const tables = await dataSource.query(
@@ -4014,6 +4020,13 @@ describe('OnboardingsController (e2e)', () => {
         column_name: 'customer_external_id',
         data_type: 'character varying',
         udt_name: 'varchar',
+        is_nullable: 'YES',
+        column_default: null,
+      },
+      {
+        column_name: 'local_record_dropped_at',
+        data_type: 'timestamp with time zone',
+        udt_name: 'timestamptz',
         is_nullable: 'YES',
         column_default: null,
       },

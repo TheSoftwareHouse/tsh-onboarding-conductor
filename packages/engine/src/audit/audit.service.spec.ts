@@ -2425,6 +2425,7 @@ describe('AuditService', () => {
           stepName: 'send',
           connectorId: 'http_customer_data',
           connectorName: 'crm',
+          localRecord: 'essentials',
           url: 'https://secret.example',
         } as never,
       });
@@ -2436,7 +2437,12 @@ describe('AuditService', () => {
         entryType: 'success',
         resourceType: 'onboarding',
         resourceId: ONBOARDING_ID,
-        metadata: { stepName: 'send', connectorId: 'http_customer_data', connectorName: 'crm' },
+        metadata: {
+          stepName: 'send',
+          connectorId: 'http_customer_data',
+          connectorName: 'crm',
+          localRecord: 'essentials',
+        },
         before: null,
         after: null,
         hashPrev: null,
@@ -2504,6 +2510,75 @@ describe('AuditService', () => {
         stepName: 'send',
         connectorId: 'http_customer_data',
         reason: 'timeout',
+      });
+    });
+  });
+
+  describe('local record drop', () => {
+    const ONBOARDING_ID = '01912345-6789-7abc-8def-0123456789aa';
+
+    function createSut() {
+      const repository = {
+        insert: jest.fn(),
+        findByFilters: jest.fn(),
+      } as unknown as jest.Mocked<Pick<AuditRepository, 'insert' | 'findByFilters'>>;
+      const manager = createManager();
+      const dataSource = {
+        transaction: jest.fn(async (callback: (tx: EntityManager) => unknown) => callback(manager)),
+      } as unknown as DataSource;
+
+      return {
+        repository,
+        manager,
+        dataSource,
+        sut: new AuditService(repository as unknown as AuditRepository),
+      };
+    }
+
+    it('files a drop as a success on the caller manager, keeping only the count', async () => {
+      const { sut, repository, manager } = createSut();
+
+      await sut.logLocalRecordDropped(manager, {
+        resourceId: ONBOARDING_ID,
+        metadata: { documentCount: 2, context: { secret: 'x' } } as never,
+      });
+
+      expect(repository.insert).toHaveBeenCalledWith(manager, {
+        actorType: 'system',
+        actorId: 'engine',
+        action: 'customer_data.local_record_dropped',
+        entryType: 'success',
+        resourceType: 'onboarding',
+        resourceId: ONBOARDING_ID,
+        metadata: { documentCount: 2 },
+        before: null,
+        after: null,
+        hashPrev: null,
+        hashSelf: null,
+      });
+    });
+
+    it('files an erase failure as failed in its own transaction, keeping only the document id', async () => {
+      const { sut, repository, manager, dataSource } = createSut();
+
+      await sut.logDocumentEraseFailed(dataSource, {
+        resourceId: ONBOARDING_ID,
+        metadata: { documentId: 'doc-1', objectKey: 'secret/key' } as never,
+      });
+
+      expect(dataSource.transaction).toHaveBeenCalledTimes(1);
+      expect(repository.insert).toHaveBeenCalledWith(manager, {
+        actorType: 'system',
+        actorId: 'engine',
+        action: 'customer_data.document_erase_failed',
+        entryType: 'failed',
+        resourceType: 'onboarding',
+        resourceId: ONBOARDING_ID,
+        metadata: { documentId: 'doc-1' },
+        before: null,
+        after: null,
+        hashPrev: null,
+        hashSelf: null,
       });
     });
   });

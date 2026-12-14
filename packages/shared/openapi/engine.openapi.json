@@ -8008,6 +8008,232 @@
         ]
       }
     },
+    "/v1/admin/organization/settings": {
+      "get": {
+        "description": "An organization that has never had a setting written reads as `localRecord: full`.",
+        "operationId": "getOrganizationSettings",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "The organization's current settings.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OrganizationSettingsResponseDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`ADMIN_SESSION_REQUIRED`: There is no valid admin session; sign in again.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ApiError"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "ADMIN_SESSION_REQUIRED"
+                          ]
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`ADMIN_ORIGIN_REFUSED`: A write sent from a page on another origin. The session cookie travels with any same-site request, so the origin is what tells the panel's own write from a forged one.\n\n`ADMIN_PERMISSION_MISSING`: The session is valid but neither the platform role nor the active organization grants the permission this route needs; signing in again cannot fix this.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ApiError"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "ADMIN_ORIGIN_REFUSED",
+                            "ADMIN_PERMISSION_MISSING"
+                          ]
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`AUTH_UNAVAILABLE`: The auth store could not be reached, so the session was never judged. Retry.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ApiError"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "AUTH_UNAVAILABLE"
+                          ]
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "adminSession": []
+          }
+        ],
+        "summary": "Read the organization's settings",
+        "tags": [
+          "Admin: organization settings"
+        ]
+      },
+      "patch": {
+        "description": "`localRecord` is required and must be `full` or `essentials`. Setting the value the organization already holds changes nothing and writes no audit row. A change is audited as `organization.settings_changed`.",
+        "operationId": "updateOrganizationSettings",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateOrganizationSettingsRequestDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The stored settings after the change.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OrganizationSettingsResponseDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The body or query violates its declared shape; `message` names each violated rule.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NestHttpError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`ADMIN_SESSION_REQUIRED`: There is no valid admin session; sign in again.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ApiError"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "ADMIN_SESSION_REQUIRED"
+                          ]
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`ADMIN_ORIGIN_REFUSED`: A write sent from a page on another origin. The session cookie travels with any same-site request, so the origin is what tells the panel's own write from a forged one.\n\n`ADMIN_PERMISSION_MISSING`: The session is valid but neither the platform role nor the active organization grants the permission this route needs; signing in again cannot fix this.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ApiError"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "ADMIN_ORIGIN_REFUSED",
+                            "ADMIN_PERMISSION_MISSING"
+                          ]
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`AUTH_UNAVAILABLE`: The auth store could not be reached, so the session was never judged. Retry.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ApiError"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "AUTH_UNAVAILABLE"
+                          ]
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "adminSession": []
+          }
+        ],
+        "summary": "Change the organization's settings",
+        "tags": [
+          "Admin: organization settings"
+        ]
+      }
+    },
     "/v1/webhooks/{providerKey}/callback": {
       "post": {
         "description": "A provider's asynchronous result for a connector step. The engine verifies the HMAC the adapter declares over the raw body first, maps the payload to the onboarding it belongs to and to step data, and then submits that data exactly as the flow's submit route would, so the same workflow outcomes and the same refusals apply. A replay of a callback already applied is acknowledged and ignored.",
@@ -8235,232 +8461,6 @@
         "summary": "Receive a provider callback",
         "tags": [
           "Provider callbacks"
-        ]
-      }
-    },
-    "/v1/admin/organization/settings": {
-      "get": {
-        "description": "An organization that has never had a setting written reads as `localRecord: full`.",
-        "operationId": "getOrganizationSettings",
-        "parameters": [],
-        "responses": {
-          "200": {
-            "description": "The organization's current settings.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/OrganizationSettingsResponseDto"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "`ADMIN_SESSION_REQUIRED`: There is no valid admin session; sign in again.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "allOf": [
-                    {
-                      "$ref": "#/components/schemas/ApiError"
-                    },
-                    {
-                      "type": "object",
-                      "properties": {
-                        "code": {
-                          "type": "string",
-                          "enum": [
-                            "ADMIN_SESSION_REQUIRED"
-                          ]
-                        }
-                      }
-                    }
-                  ]
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "`ADMIN_ORIGIN_REFUSED`: A write sent from a page on another origin. The session cookie travels with any same-site request, so the origin is what tells the panel's own write from a forged one.\n\n`ADMIN_PERMISSION_MISSING`: The session is valid but neither the platform role nor the active organization grants the permission this route needs; signing in again cannot fix this.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "allOf": [
-                    {
-                      "$ref": "#/components/schemas/ApiError"
-                    },
-                    {
-                      "type": "object",
-                      "properties": {
-                        "code": {
-                          "type": "string",
-                          "enum": [
-                            "ADMIN_ORIGIN_REFUSED",
-                            "ADMIN_PERMISSION_MISSING"
-                          ]
-                        }
-                      }
-                    }
-                  ]
-                }
-              }
-            }
-          },
-          "503": {
-            "description": "`AUTH_UNAVAILABLE`: The auth store could not be reached, so the session was never judged. Retry.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "allOf": [
-                    {
-                      "$ref": "#/components/schemas/ApiError"
-                    },
-                    {
-                      "type": "object",
-                      "properties": {
-                        "code": {
-                          "type": "string",
-                          "enum": [
-                            "AUTH_UNAVAILABLE"
-                          ]
-                        }
-                      }
-                    }
-                  ]
-                }
-              }
-            }
-          }
-        },
-        "security": [
-          {
-            "adminSession": []
-          }
-        ],
-        "summary": "Read the organization's settings",
-        "tags": [
-          "Admin: organization settings"
-        ]
-      },
-      "patch": {
-        "description": "`localRecord` is required and must be `full` or `essentials`. Setting the value the organization already holds changes nothing and writes no audit row. A change is audited as `organization.settings_changed`.",
-        "operationId": "updateOrganizationSettings",
-        "parameters": [],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/UpdateOrganizationSettingsRequestDto"
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "The stored settings after the change.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/OrganizationSettingsResponseDto"
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "The body or query violates its declared shape; `message` names each violated rule.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/NestHttpError"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "`ADMIN_SESSION_REQUIRED`: There is no valid admin session; sign in again.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "allOf": [
-                    {
-                      "$ref": "#/components/schemas/ApiError"
-                    },
-                    {
-                      "type": "object",
-                      "properties": {
-                        "code": {
-                          "type": "string",
-                          "enum": [
-                            "ADMIN_SESSION_REQUIRED"
-                          ]
-                        }
-                      }
-                    }
-                  ]
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "`ADMIN_ORIGIN_REFUSED`: A write sent from a page on another origin. The session cookie travels with any same-site request, so the origin is what tells the panel's own write from a forged one.\n\n`ADMIN_PERMISSION_MISSING`: The session is valid but neither the platform role nor the active organization grants the permission this route needs; signing in again cannot fix this.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "allOf": [
-                    {
-                      "$ref": "#/components/schemas/ApiError"
-                    },
-                    {
-                      "type": "object",
-                      "properties": {
-                        "code": {
-                          "type": "string",
-                          "enum": [
-                            "ADMIN_ORIGIN_REFUSED",
-                            "ADMIN_PERMISSION_MISSING"
-                          ]
-                        }
-                      }
-                    }
-                  ]
-                }
-              }
-            }
-          },
-          "503": {
-            "description": "`AUTH_UNAVAILABLE`: The auth store could not be reached, so the session was never judged. Retry.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "allOf": [
-                    {
-                      "$ref": "#/components/schemas/ApiError"
-                    },
-                    {
-                      "type": "object",
-                      "properties": {
-                        "code": {
-                          "type": "string",
-                          "enum": [
-                            "AUTH_UNAVAILABLE"
-                          ]
-                        }
-                      }
-                    }
-                  ]
-                }
-              }
-            }
-          }
-        },
-        "security": [
-          {
-            "adminSession": []
-          }
-        ],
-        "summary": "Change the organization's settings",
-        "tags": [
-          "Admin: organization settings"
         ]
       }
     }
@@ -11586,6 +11586,14 @@
             ],
             "additionalProperties": true,
             "description": "Collected keys the workflow definition does not declare. The whole collected data when the definition is no longer available. `null` when there are none."
+          },
+          "localRecordDroppedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When the collected data and documents were dropped after being sent on. `null` when they are kept."
           }
         },
         "required": [
@@ -11594,7 +11602,8 @@
           "workflowVersion",
           "createdAt",
           "fields",
-          "otherData"
+          "otherData",
+          "localRecordDroppedAt"
         ]
       },
       "CustomerDataResponseDto": {
@@ -12646,6 +12655,26 @@
             }
           }
         ]
+      },
+      "WorkflowDocument_localRecordDeclaration": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "step",
+          "localRecord"
+        ],
+        "properties": {
+          "step": {
+            "type": "string",
+            "minLength": 1
+          },
+          "localRecord": {
+            "enum": [
+              "full",
+              "essentials"
+            ]
+          }
+        }
       },
       "WorkflowDocument_agreementDeclaration": {
         "type": "object",
@@ -15102,6 +15131,13 @@
                           }
                         }
                       }
+                    },
+                    "localRecord": {
+                      "enum": [
+                        "full",
+                        "essentials"
+                      ],
+                      "description": "Keep the full local record or only the essentials after sending"
                     }
                   }
                 }
@@ -15428,6 +15464,13 @@
           },
           "customer": {
             "$ref": "#/components/schemas/CompiledWorkflowDocument_customerDeclaration"
+          },
+          "localRecords": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "$ref": "#/components/schemas/CompiledWorkflowDocument_localRecordDeclaration"
+            }
           },
           "steps": {
             "type": "array",
@@ -16183,6 +16226,26 @@
             }
           }
         ]
+      },
+      "CompiledWorkflowDocument_localRecordDeclaration": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "step",
+          "localRecord"
+        ],
+        "properties": {
+          "step": {
+            "type": "string",
+            "minLength": 1
+          },
+          "localRecord": {
+            "enum": [
+              "full",
+              "essentials"
+            ]
+          }
+        }
       },
       "CompiledWorkflowDocument_agreementDeclaration": {
         "type": "object",

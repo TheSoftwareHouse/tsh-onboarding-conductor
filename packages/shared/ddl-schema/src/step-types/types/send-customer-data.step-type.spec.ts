@@ -1,7 +1,7 @@
 import type { RawWorkflowStep } from '../../workflow-contract';
 import { compileWorkflow } from '../workflow.compiler';
 
-const compileSend = (config: Record<string, unknown>) =>
+const compileSendDefinition = (config: Record<string, unknown>) =>
   compileWorkflow({
     id: 'single',
     version: 1,
@@ -9,7 +9,10 @@ const compileSend = (config: Record<string, unknown>) =>
       { name: 'send', type: 'send-customer-data', config, edges: { success: 'done' } },
       { name: 'done', type: 'terminal', config: { outcome: 'approved' } },
     ] satisfies RawWorkflowStep[],
-  }).steps.find((step) => step.name === 'send');
+  });
+
+const compileSend = (config: Record<string, unknown>) =>
+  compileSendDefinition(config).steps.find((step) => step.name === 'send');
 
 describe('send-customer-data', () => {
   it('compiles one step carrying the delivery connector with the author mapping and a success port', () => {
@@ -41,5 +44,23 @@ describe('send-customer-data', () => {
         connector: { id: 'sendgrid_email', type: 'email_delivery', fieldMapping: { a: 'b' } },
       }),
     ).toThrow('WORKFLOW_INVALID');
+  });
+
+  describe('localRecord', () => {
+    const connector = { fieldMapping: { givenName: 'firstName' } };
+
+    it('declares nothing at the root when the option is absent', () => {
+      expect(compileSendDefinition({ connector }).localRecords).toBeUndefined();
+    });
+
+    it.each(['full', 'essentials'] as const)('declares %s at the root naming the step', (value) => {
+      expect(compileSendDefinition({ connector, localRecord: value }).localRecords).toEqual([
+        { step: 'send', localRecord: value },
+      ]);
+    });
+
+    it.each([['keep'], [true], [null]])('refuses %p', (value) => {
+      expect(() => compileSend({ connector, localRecord: value })).toThrow('WORKFLOW_INVALID');
+    });
   });
 });

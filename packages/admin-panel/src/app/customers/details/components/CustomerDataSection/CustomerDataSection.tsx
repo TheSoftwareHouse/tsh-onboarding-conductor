@@ -15,6 +15,15 @@ export interface CustomerDataSectionProps {
   customerId: string;
 }
 
+function DroppedRecordNote({ droppedAt }: { droppedAt: string }): ReactElement {
+  return (
+    <Typography variant="body-sm" className="text-fg-4">
+      Collected data was sent on to the client&apos;s system and is not kept here.{' '}
+      <span>({formatDate(droppedAt)})</span>
+    </Typography>
+  );
+}
+
 function OnboardingData({ onboarding }: { onboarding: CustomerOnboardingData }): ReactElement {
   const entries = onboarding.fields.map((field) => ({
     key: field.key,
@@ -43,11 +52,16 @@ function OnboardingData({ onboarding }: { onboarding: CustomerOnboardingData }):
       <Typography variant="mono" as="h3" className="text-fg-1">
         {onboarding.workflowKey} v{onboarding.workflowVersion} · {formatDate(onboarding.createdAt)}
       </Typography>
-      {entries.length === 0 && otherEntries.length === 0 && (
-        <Typography variant="body-sm" className="text-fg-4">
-          No data collected.
-        </Typography>
+      {onboarding.localRecordDroppedAt !== null && (
+        <DroppedRecordNote droppedAt={onboarding.localRecordDroppedAt} />
       )}
+      {onboarding.localRecordDroppedAt === null &&
+        entries.length === 0 &&
+        otherEntries.length === 0 && (
+          <Typography variant="body-sm" className="text-fg-4">
+            No data collected.
+          </Typography>
+        )}
       {entries.length > 0 && <DefinitionList entries={entries} />}
       {onboarding.otherData !== null && (
         <>

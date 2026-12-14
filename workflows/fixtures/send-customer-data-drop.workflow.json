@@ -1,0 +1,80 @@
+{
+  "id": "send-customer-data-drop",
+  "version": 1,
+  "name": "Send customer data, essentials local record",
+  "initial": "collect_name",
+  "steps": [
+    {
+      "name": "collect_name",
+      "type": "form",
+      "config": {
+        "fields": {
+          "fullName": {
+            "type": "text",
+            "required": true,
+            "persist": true
+          }
+        }
+      },
+      "edges": {
+        "success": "register"
+      }
+    },
+    {
+      "name": "register",
+      "type": "create-customer",
+      "edges": {
+        "success": "accept_terms"
+      }
+    },
+    {
+      "name": "accept_terms",
+      "type": "consents",
+      "config": {
+        "consents": [
+          {
+            "key": "terms",
+            "acknowledgement": "accepted"
+          }
+        ]
+      },
+      "edges": {
+        "success": "upload_document"
+      }
+    },
+    {
+      "name": "upload_document",
+      "type": "document-capture",
+      "config": {
+        "document": "PASSPORT",
+        "contentTypes": ["image/png", "image/jpeg"]
+      },
+      "edges": {
+        "success": "send"
+      }
+    },
+    {
+      "name": "send",
+      "type": "send-customer-data",
+      "config": {
+        "connector": {
+          "fieldMapping": {
+            "name": "fullName"
+          },
+          "errorHandler": "continue_on_error"
+        },
+        "localRecord": "essentials"
+      },
+      "edges": {
+        "success": "approved"
+      }
+    },
+    {
+      "name": "approved",
+      "type": "terminal",
+      "config": {
+        "outcome": "approved"
+      }
+    }
+  ]
+}

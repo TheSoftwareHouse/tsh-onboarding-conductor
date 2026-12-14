@@ -103,6 +103,25 @@ describe('compileWorkflow', () => {
     expect(compiled.scoring).toEqual({ risk: { min: 0, max: 100 } });
   });
 
+  it('names the compiled step in the root localRecords, not the authored one', () => {
+    const compiled = compileWorkflow(
+      graph([
+        {
+          name: 'send',
+          type: 'send-customer-data',
+          config: { connector: { fieldMapping: { a: 'b' } }, localRecord: 'essentials' },
+          edges: { success: 'done' },
+        },
+        terminal('done'),
+      ]),
+    );
+
+    expect(compiled.localRecords).toEqual([
+      { step: compiled.steps[0].name, localRecord: 'essentials' },
+    ]);
+    expect(compiled.steps.map((step) => step.name)).toContain(compiled.localRecords?.[0].step);
+  });
+
   it('names the initial step from the step `initial` names, not from its position', () => {
     const compiled = compileWorkflow({
       ...graph([terminal('done'), collectStep('start', { success: 'done' })]),
