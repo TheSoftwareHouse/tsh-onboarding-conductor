@@ -28,8 +28,8 @@ in a transition's `when`.
    - The value is `{ "expiresAt": "YYYY-MM-DD" }` or `{ "termless": true }`, and a null column
      means unknown.
    - Both new columns use `createEncryptedJsonTransformer`, as `onboardings.context` does. This
-     follows the rule in the proposed
-     [0068](https://github.com/TheSoftwareHouse/tsh-onboarding-conductor/pull/141) that a column
+     follows the rule in
+     [0068](./0068-mandatory-encryption-under-an-operator-supplied-master-key.md) that a column
      added later that holds a customer's personal data uses the same transformer.
    - A KYC verdict arrives on a callback while the onboarding is still running. The customer may
      not exist yet, because `create-customer` can come after the KYC step. So the value first
@@ -109,11 +109,11 @@ boolean }`, so `GET /v1/admin/customers` and `GET /v1/admin/customers/:id` both 
 8. **Schema.** Migration `0017_document_expiry` adds the two nullable `jsonb` columns under
    `lock_timeout`. A nullable column without a default changes only the catalogue and rewrites no
    rows.
-9. **The encryption sweep is not extended here.** `EncryptionSweepService` re-seals only
-   `onboardings.context`. A value in the new columns is sealed under the key that is active when
-   it is written. A later key rotation, or turning encryption on afterwards, does not re-seal it.
-   Extending the sweep to every sealed column belongs to 0068 (Story 4.3), which must list these
-   two columns.
+9. **The encryption sweep is not extended here.** Under 0068, `EncryptionSweepService` re-seals
+   `onboardings.context` and the three `audit_log` payload columns. A value in the new columns is
+   sealed under the key that is active when it is written, and moves to a newer key only when it
+   is next written. An operator's re-encryption request does not move it. Adding the two columns
+   to the sweep's sources is a follow-up.
 
 ## Context
 
