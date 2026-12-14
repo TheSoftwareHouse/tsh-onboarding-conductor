@@ -1,4 +1,4 @@
-import type { NormalizedWorkflowTransition } from '@tsh/ddl-schema';
+import type { DocumentExpiry, NormalizedWorkflowTransition } from '@tsh/ddl-schema';
 import type { ConnectorPendingExecution } from '../../connectors/ports/connector-execution-result';
 import type { CustomerDataDelivery } from '../../connectors/ports/customer-data-delivery';
 import type { WorkflowNextState } from './workflow';
@@ -34,6 +34,7 @@ export class WorkflowEvaluationResult {
   readonly appliedStep?: string;
   readonly nextState?: WorkflowNextState;
   readonly #customerDataDeliveries: readonly CustomerDataDelivery[];
+  readonly #documentExpiry: DocumentExpiry | null;
   readonly #status: WorkflowEvaluationStatus;
   readonly #errors: WorkflowEvaluationFieldErrors;
   readonly #reason?: WorkflowEvaluationInvalidReason;
@@ -52,8 +53,10 @@ export class WorkflowEvaluationResult {
     reason?: WorkflowEvaluationInvalidReason,
     rejectionReason?: WorkflowEvaluationRejectionReason,
     customerDataDeliveries: readonly CustomerDataDelivery[] = [],
+    documentExpiry: DocumentExpiry | null = null,
   ) {
     this.#customerDataDeliveries = customerDataDeliveries;
+    this.#documentExpiry = documentExpiry;
     this.acceptedData = acceptedData;
     this.appliedStep = appliedStep;
     this.nextState = nextState;
@@ -71,6 +74,7 @@ export class WorkflowEvaluationResult {
     nextState: WorkflowNextState,
     takenTransition?: NormalizedWorkflowTransition,
     customerDataDeliveries: readonly CustomerDataDelivery[] = [],
+    documentExpiry: DocumentExpiry | null = null,
   ): WorkflowEvaluationResult {
     return new WorkflowEvaluationResult(
       'accepted',
@@ -83,6 +87,7 @@ export class WorkflowEvaluationResult {
       undefined,
       undefined,
       customerDataDeliveries,
+      documentExpiry,
     );
   }
 
@@ -240,6 +245,11 @@ export class WorkflowEvaluationResult {
 
   getCustomerDataDeliveries(): readonly CustomerDataDelivery[] {
     return this.#customerDataDeliveries;
+  }
+
+  /** The expiry an approved KYC verdict reported, for the engine to record on the customer. */
+  getDocumentExpiry(): DocumentExpiry | null {
+    return this.#documentExpiry;
   }
 
   getErrors(): WorkflowEvaluationFieldErrors {

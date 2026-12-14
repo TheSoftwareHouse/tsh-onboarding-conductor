@@ -1,4 +1,4 @@
-import type { WorkflowStatus } from '@tsh/ddl-schema';
+import type { DocumentExpiry, WorkflowStatus } from '@tsh/ddl-schema';
 import type { NormalizedWorkflowTransition } from '@tsh/ddl-schema';
 import {
   Column,
@@ -110,6 +110,15 @@ export class OnboardingEntity {
     transformer: createEncryptedJsonTransformer('onboardings.context'),
   })
   context!: OnboardingContext;
+
+  /** The expiry an approved KYC verdict reported, waiting for the customer (ADR 0070). */
+  @Column({
+    name: 'document_expiry',
+    type: 'jsonb',
+    nullable: true,
+    transformer: createEncryptedJsonTransformer('onboardings.document_expiry'),
+  })
+  documentExpiry!: DocumentExpiry | null;
 
   @Column({ name: 'expires_at', type: 'timestamptz', nullable: true })
   expiresAt!: Date | null;

@@ -666,6 +666,7 @@ const CUSTOMERS = [
     id: '018f1e2a-c001-7000-8000-000000000001',
     externalId: 'acme-alpha-001',
     createdAt: '2026-03-04T10:00:00.000Z',
+    documentExpiry: { expiresAt: '2030-05-15', termless: false },
     latestOnboarding: {
       id: '018f1e2a-d001-7000-8000-000000000001',
       status: 'approved',
@@ -676,6 +677,7 @@ const CUSTOMERS = [
     id: '018f1e2a-c002-7000-8000-000000000002',
     externalId: 'acme-beta-002',
     createdAt: '2026-03-03T10:00:00.000Z',
+    documentExpiry: { expiresAt: null, termless: true },
     latestOnboarding: {
       id: '018f1e2a-d002-7000-8000-000000000002',
       status: 'awaiting_user',
@@ -686,12 +688,14 @@ const CUSTOMERS = [
     id: '018f1e2a-c003-7000-8000-000000000003',
     externalId: null,
     createdAt: '2026-03-02T10:00:00.000Z',
+    documentExpiry: null,
     latestOnboarding: null,
   },
   {
     id: '018f1e2a-c004-7000-8000-000000000004',
     externalId: `legacy-${SHARED_EXTERNAL_ID_FRAGMENT.toUpperCase()}-004`,
     createdAt: '2026-03-01T10:00:00.000Z',
+    documentExpiry: null,
     latestOnboarding: null,
   },
 ];
@@ -787,6 +791,7 @@ function respondToCustomerDetail(customerId, section, response) {
       id: customer.id,
       externalId: customer.externalId,
       createdAt: customer.createdAt,
+      documentExpiry: customer.documentExpiry,
     });
   } else if (section === 'data') {
     sendJson(response, 200, { customerId: customer.id, onboardings: details.data });

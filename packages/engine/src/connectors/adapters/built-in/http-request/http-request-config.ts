@@ -191,6 +191,8 @@ const assertUrlAbsolute = (
         stepName: 'probe',
         customerId: 'probe',
         customerExternalId: 'probe',
+        documentExpiry: { expiresAt: 'probe' },
+        acceptedAgreementKeys: [],
       },
     },
     { encodeExecutionValues: true },

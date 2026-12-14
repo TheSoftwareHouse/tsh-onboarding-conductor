@@ -35,8 +35,16 @@ export type SumsubApplicantStatus = Readonly<{
   reviewResult?: SumsubReviewResult;
 }>;
 
+/** One document of the applicant's `info.idDocs`; `validUntil` is `YYYY-MM-DD`. */
+export type SumsubIdDoc = Readonly<{
+  idDocType?: string;
+  validUntil?: string;
+  termless?: boolean;
+}>;
+
 /** The verified `info` block from `GET /one` — a provider-shaped, genuinely dynamic payload. */
-export type SumsubApplicantInfo = Readonly<Record<string, unknown>>;
+export type SumsubApplicantInfo = Readonly<Record<string, unknown>> &
+  Readonly<{ idDocs?: readonly SumsubIdDoc[] }>;
 
 export type SumsubRequiredIdDocsStatus = Readonly<Record<string, unknown>>;
 

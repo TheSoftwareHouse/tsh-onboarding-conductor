@@ -389,6 +389,11 @@ export class OnboardingsService {
     try {
       const response = await this.dataSource.transaction(async (manager) => {
         await this.onboardingsRepository.lockAndRefreshPreflight(manager, onboarding);
+
+        if (onboarding.customerId !== null) {
+          await this.customersRepository.lockCustomerVerification(manager, onboarding.customerId);
+        }
+
         onboarding.capturePreMutationWebhookSnapshot();
 
         if (onboarding.isApproved() || onboarding.isCompleted()) {
@@ -401,6 +406,10 @@ export class OnboardingsService {
             submittedData: {},
             onboardingContext: onboarding.context,
             onboardingScores: onboarding.scores,
+            customerEssentials:
+              onboarding.customerId === null
+                ? null
+                : await this.customersRepository.findEssentials(manager, onboarding.customerId),
           },
           trigger,
         );
@@ -435,6 +444,8 @@ export class OnboardingsService {
           appliedStep,
           manualTrigger: trigger,
         });
+
+        await this.recordDocumentExpiry(manager, onboarding);
 
         // The last write: it clears the context the writes above may still read.
         recordDropped = await this.dropLocalRecordIfDue(manager, onboarding);
@@ -536,6 +547,10 @@ export class OnboardingsService {
           onboardingScores: onboarding.scores,
           customerId: onboarding.customerId,
           customerExternalId: onboarding.customerExternalId,
+          customerEssentials:
+            onboarding.customerId === null
+              ? null
+              : await this.customersRepository.findEssentials(manager, onboarding.customerId),
           continuation:
             continuation?.resolvedConnector !== undefined
               ? { resolvedConnector: continuation.resolvedConnector }
@@ -558,6 +573,13 @@ export class OnboardingsService {
         onboarding.setLifecycleTakenTransition(evaluationResult.getTakenTransition());
 
         Object.assign(onboarding, nextState);
+
+        // The latest approved verdict of this onboarding wins; none leaves what it holds.
+        const documentExpiry = evaluationResult.getDocumentExpiry();
+
+        if (documentExpiry !== null) {
+          onboarding.documentExpiry = documentExpiry;
+        }
 
         // Only an accepted step takes one of its declared transitions: a park, a connector
         // rejection or a failure-made invalid outcome leaves the step unfinished.
@@ -594,6 +616,8 @@ export class OnboardingsService {
             resolvedConnector: continuation.resolvedConnector,
           });
         }
+
+        await this.recordDocumentExpiry(manager, onboarding);
 
         // The last write: it clears the context the writes above may still read.
         recordDropped = await this.dropLocalRecordIfDue(manager, onboarding);
@@ -647,6 +671,36 @@ export class OnboardingsService {
 
       throw error;
     }
+  }
+
+  /**
+   * Copies the expiry an approved KYC verdict left on the onboarding to its customer once the
+   * onboarding has finished, overwriting the customer's earlier value (ADR 0070). The customer's
+   * lock is taken here because a manual review does not take it at the start and the customer may
+   * have been created by this very transaction; the lock is re-entrant for a submit that holds it.
+   */
+  private async recordDocumentExpiry(
+    manager: EntityManager,
+    onboarding: OnboardingEntity,
+  ): Promise<void> {
+    if (
+      onboarding.completedAt === null ||
+      onboarding.customerId === null ||
+      onboarding.documentExpiry === null
+    ) {
+      return;
+    }
+
+    await this.customersRepository.lockCustomerVerification(manager, onboarding.customerId);
+    await this.customersRepository.setDocumentExpiry(
+      manager,
+      onboarding.customerId,
+      onboarding.documentExpiry,
+    );
+    await this.auditService.logCustomerDocumentExpiryRecorded(manager, {
+      customerId: onboarding.customerId,
+      metadata: { onboardingId: onboarding.id },
+    });
   }
 
   /** Drops the local record when the finishing step is due to, and persists the cleared row. */

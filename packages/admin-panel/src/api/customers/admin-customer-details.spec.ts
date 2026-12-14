@@ -90,15 +90,35 @@ afterEach(() => {
 describe('fetchAdminCustomer', () => {
   it('requests the customer by its encoded id and projects it', async () => {
     mockedGet.mockResolvedValueOnce({
-      data: { id: ID, externalId: null, createdAt: '2026-07-01T00:00:00.000Z', extra: 'x' },
+      data: {
+        id: ID,
+        externalId: null,
+        createdAt: '2026-07-01T00:00:00.000Z',
+        documentExpiry: { expiresAt: '2030-05-01', termless: false },
+        extra: 'x',
+      },
     });
 
     await expect(fetchAdminCustomer(ID)).resolves.toEqual({
       id: ID,
       externalId: null,
       createdAt: '2026-07-01T00:00:00.000Z',
+      documentExpiry: { expiresAt: '2030-05-01', termless: false },
     });
     expect(mockedGet).toHaveBeenCalledWith(`/v1/admin/customers/${ID}`);
+  });
+
+  it('keeps a termless and a null document expiry', async () => {
+    const base = { id: ID, externalId: null, createdAt: '2026-07-01T00:00:00.000Z' };
+    mockedGet.mockResolvedValueOnce({
+      data: { ...base, documentExpiry: { expiresAt: null, termless: true } },
+    });
+    mockedGet.mockResolvedValueOnce({ data: { ...base, documentExpiry: null } });
+
+    await expect(fetchAdminCustomer(ID)).resolves.toMatchObject({
+      documentExpiry: { expiresAt: null, termless: true },
+    });
+    await expect(fetchAdminCustomer(ID)).resolves.toMatchObject({ documentExpiry: null });
   });
 
   it('rejects a payload without an id', async () => {

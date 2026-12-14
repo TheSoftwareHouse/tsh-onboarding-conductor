@@ -206,6 +206,15 @@ own `when` may not name a score, since the score leaf only resolves server-side 
 publishes a field's `when` to the client as-is. `workflows/fixtures/scoring.workflow.json` is the
 worked example, as `custom` steps.
 
+A transition's `when` may also read the customer's stored essentials with a `customer` leaf:
+`{ "customer": "documentExpiry", "isSet": true }`, `{ "customer": "documentValidDays", "gte": 30 }`
+(`gte`, `gt`, `lte` or `lt`, an integer number of whole UTC days until expiry; a termless
+document passes a lower bound and fails an upper one) and `{ "customer": "agreementAccepted",
+"key": "<agreement key>" }`. Like the score leaf it is refused in a field's or a scoring rule's
+`when`, and a manual transition evaluates it as no customer.
+[`customer-essentials-followup.workflow.json`](../workflows/fixtures/customer-essentials-followup.workflow.json)
+is the worked example; `customer-essentials.workflow.json` beside it stores the expiry.
+
 A connector declaration may also name `errorHandler` — the `id` of a registered
 `ConnectorErrorHandler`, defaulting to `fallback_on_error` when omitted — and `fallback`, an
 ordered array of up to three further declarations of the same `type` but different `id`s, tried in
@@ -365,6 +374,7 @@ the call entirely in the workflow's `config`. Placeholders come from exactly thr
 | `{{payload.<key>}}`                                                                                                    | a `fieldMapping` key on this connector                                                                                                                                          |
 | `{{secrets.<alias>.<key>}}`                                                                                            | an entry of the `HTTP_CONNECTOR_SECRETS` env map                                                                                                                                |
 | `{{execution.onboardingId}}`, `{{execution.stepName}}`, `{{execution.customerId}}`, `{{execution.customerExternalId}}` | the current execution; the two customer keys are `null` until the onboarding has a customer (a whole-value placeholder resolves to `null`, one embedded in text fails the call) |
+| `{{execution.documentExpiresAt}}`, `{{execution.documentTermless}}`                                                    | the customer's stored document expiry: the `YYYY-MM-DD` date, or `null` when unknown or termless; `documentTermless` is a boolean, `false` when unknown                         |
 
 Outcomes map by status: `2xx` accepts, `4xx` becomes retryable field errors translated back to your
 workflow's field names, and `3xx`/`5xx`/network/timeout is an integration failure rather than the
@@ -755,6 +765,11 @@ actionable, hint?}`; set `actionable: false` for a webhook that decides nothing.
      provider** rather than trusting the webhook body, and maps the provider's own states onto
      `pending`, `needs_review`, `approved`, `declined` or `resubmission`. A state you cannot map is
      thrown, never defaulted: the callback answers 5xx and the provider redelivers;
+   - on an `approved` verdict, optionally `documentExpiry`: `{ expiresAt: 'YYYY-MM-DD' }` or
+     `{ termless: true }`, read from the provider's own verified document (omit it when the provider
+     reports none). The kernel keeps it only for a `verified` outcome and stores it on the
+     customer when the onboarding finishes; workflows read it through the `customer` leaf
+     (see [Add a workflow](#add-a-workflow));
    - optionally `onRetry(settings, event, target)`, for a provider that must reset something before
      the applicant tries again.
 2. **Subclass `KycConnector`** in `<name>-kyc.connector.ts`: an `@Injectable()` class

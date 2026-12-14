@@ -6,6 +6,7 @@ export {
   LOCAL_RECORD_VALUES,
   type LocalRecord,
 } from './customers/local-record';
+export type { CustomerEssentials, DocumentExpiry } from './customers/customer-essentials';
 export {
   WORKFLOW_INVALID,
   WorkflowInvalidError,

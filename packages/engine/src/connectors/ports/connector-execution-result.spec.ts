@@ -18,6 +18,28 @@ describe('ConnectorExecutionResult', () => {
   });
 });
 
+describe('ConnectorExecutionResult document expiry', () => {
+  it('carries the expiry an accepted result reports', () => {
+    const result = ConnectorExecutionResult.accepted(undefined, undefined, {
+      expiresAt: '2030-01-31',
+    });
+
+    expect(result.getDocumentExpiry()).toEqual({ expiresAt: '2030-01-31' });
+  });
+
+  it('reports null when none was given', () => {
+    expect(ConnectorExecutionResult.accepted().getDocumentExpiry()).toBeNull();
+  });
+
+  it('keeps the expiry when earlier deliveries are added', () => {
+    const result = ConnectorExecutionResult.accepted(undefined, undefined, {
+      termless: true,
+    }).withCustomerDataDeliveries([]);
+
+    expect(result.getDocumentExpiry()).toEqual({ termless: true });
+  });
+});
+
 describe('CustomerDataDeliveryFailedException', () => {
   it('is a 502 with a fixed code and carries the reason and status', () => {
     const exception = new CustomerDataDeliveryFailedException('status', 503);

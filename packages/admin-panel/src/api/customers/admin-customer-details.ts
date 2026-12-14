@@ -3,10 +3,16 @@ import { invalidPayloadError, toApiError } from '@/services/api/api-error';
 import { httpClient } from '@/services/api/http-client';
 import { ADMIN_CUSTOMERS_ENDPOINT } from './admin-customers';
 
+const documentExpirySchema = z.object({
+  expiresAt: z.string().nullable(),
+  termless: z.boolean(),
+});
+
 const adminCustomerDetailSchema = z.object({
   id: z.string(),
   externalId: z.string().nullable(),
   createdAt: z.string(),
+  documentExpiry: documentExpirySchema.nullable(),
 });
 
 const customerOnboardingSchema = z.object({
@@ -42,11 +48,18 @@ const customerDataSchema = z.object({
   ),
 });
 
-/** One customer, as `GET /v1/admin/customers/:id` reports it. */
+/** A customer's identity-document expiry; `expiresAt` is null when the document is `termless`. */
+export interface DocumentExpiry {
+  expiresAt: string | null;
+  termless: boolean;
+}
+
+/** One customer, as `GET /v1/admin/customers/:id` reports it. `documentExpiry` is null while unknown. */
 export interface AdminCustomerDetail {
   id: string;
   externalId: string | null;
   createdAt: string;
+  documentExpiry: DocumentExpiry | null;
 }
 
 /** One onboarding run of a customer. `status` is not narrowed: an unknown value shows as-is. */

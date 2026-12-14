@@ -1,6 +1,12 @@
+import type { DocumentExpiry } from '@tsh/ddl-schema';
+import { readIsoDate } from '../kyc/kyc-document-expiry';
 import type { KycVerdict } from '../kyc/kyc-provider.port';
-import type { SumsubApplicantInfo } from './sumsub-client';
-import type { SumsubDocSetKey, SumsubReviewRejectType } from './sumsub-contract';
+import type { SumsubApplicantInfo, SumsubIdDoc } from './sumsub-client';
+import {
+  SUMSUB_IDENTITY_DOC_TYPES,
+  type SumsubDocSetKey,
+  type SumsubReviewRejectType,
+} from './sumsub-contract';
 
 /** One AML/screening case entry, shape unverified against this tenant — read defensively. */
 export type SumsubScreeningHit = Readonly<Record<string, unknown>>;
@@ -78,6 +84,34 @@ const readInfoString = (info: SumsubApplicantInfo | undefined, key: string): str
   return typeof value === 'string' ? value : undefined;
 };
 
+const isIdentityDoc = (doc: unknown): doc is SumsubIdDoc =>
+  typeof doc === 'object' &&
+  doc !== null &&
+  SUMSUB_IDENTITY_DOC_TYPES.some((type) => type === Reflect.get(doc, 'idDocType'));
+
+/**
+ * The expiry of the applicant's identity documents: the earliest readable `validUntil`, or
+ * termless when every identity document is. No identity document, or one whose date is missing
+ * or unreadable and not termless, leaves it unknown.
+ */
+function readDocumentExpiry(info: SumsubApplicantInfo | undefined): DocumentExpiry | undefined {
+  const docs: readonly unknown[] = Array.isArray(info?.idDocs) ? info.idDocs : [];
+  const identityDocs = docs.filter(isIdentityDoc);
+  const dates = identityDocs
+    .filter((doc) => doc.termless !== true)
+    .map((doc) => readIsoDate(doc.validUntil))
+    .filter((date): date is string => date !== undefined)
+    .sort();
+
+  if (dates.length > 0) {
+    return { expiresAt: dates[0] };
+  }
+
+  const allTermless = identityDocs.length > 0 && identityDocs.every((doc) => doc.termless === true);
+
+  return allTermless ? { termless: true } : undefined;
+}
+
 /**
  * Maps a completed Sumsub review onto the kernel's verdict vocabulary, stopping at the first
  * match. The order is the point: an unresolved screening hit overrides a GREEN result rather than
@@ -124,12 +158,15 @@ export function mapSumsubOutcomeToVerdict(input: SumsubOutcomeInput): KycVerdict
   }
 
   if (input.reviewAnswer === REVIEW_ANSWER_GREEN) {
+    const documentExpiry = readDocumentExpiry(input.verifiedInfo);
+
     return {
       kind: 'approved',
       verifiedIdentity: {
         lastName: readInfoString(input.verifiedInfo, 'lastName'),
         dateOfBirth: readInfoString(input.verifiedInfo, 'dob'),
       },
+      ...(documentExpiry && { documentExpiry }),
     };
   }
 

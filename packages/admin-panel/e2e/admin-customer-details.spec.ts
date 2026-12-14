@@ -3,6 +3,8 @@ import { APP_URL } from './auth-helpers';
 
 const CUSTOMER_ID = '018f1e2a-c001-7000-8000-000000000001';
 const APPROVED_ONBOARDING_ID = '018f1e2a-d001-7000-8000-000000000001';
+const TERMLESS_CUSTOMER_ID = '018f1e2a-c002-7000-8000-000000000002';
+const UNKNOWN_EXPIRY_CUSTOMER_ID = '018f1e2a-c003-7000-8000-000000000003';
 const UNKNOWN_CUSTOMER_ID = '018f1e2a-c999-7000-8000-000000000999';
 
 async function openDetails(page: Page, customerId = CUSTOMER_ID) {
@@ -19,13 +21,27 @@ test.describe('admin customer details', () => {
     await expect(page.getByRole('heading', { name: CUSTOMER_ID, level: 1 })).toBeVisible();
   });
 
-  test('should show the ID, external ID and an unknown document expiry when the details open', async ({
+  test('should show the ID, external ID and the document expiry date when the details open', async ({
     page,
   }) => {
     await openDetails(page);
 
     await expect(page.getByRole('heading', { name: CUSTOMER_ID, level: 1 })).toBeVisible();
     await expect(page.getByText('acme-alpha-001')).toBeVisible();
+    await expect(page.getByText('Document expiry')).toBeVisible();
+    await expect(page.getByText('15 May 2030')).toBeVisible();
+  });
+
+  test('should show "No expiry" when the customer document is termless', async ({ page }) => {
+    await openDetails(page, TERMLESS_CUSTOMER_ID);
+
+    await expect(page.getByText('Document expiry')).toBeVisible();
+    await expect(page.getByText('No expiry')).toBeVisible();
+  });
+
+  test('should show "Not known" when the document expiry is not known', async ({ page }) => {
+    await openDetails(page, UNKNOWN_EXPIRY_CUSTOMER_ID);
+
     await expect(page.getByText('Document expiry')).toBeVisible();
     await expect(page.getByText('Not known')).toBeVisible();
   });

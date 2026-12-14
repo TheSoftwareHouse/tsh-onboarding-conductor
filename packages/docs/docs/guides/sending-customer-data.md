@@ -118,6 +118,8 @@ By default the Conductor keeps the data it collected after you have it. Add `loc
 
 If any acknowledged send of an onboarding chose `essentials`, the record is dropped, even when a later send chose `full`. A failed send drops nothing. Only that onboarding is affected; the customer's other onboardings keep their data.
 
+A drop never removes the customer's essentials: the customer ID, external ID, the agreement versions the customer accepted with their dates, the document expiry when a KYC step approved one (a date, "No expiry" for a document without one, or "Not known"), and the list of onboardings with their outcomes. A later workflow for the same customer can route on the expiry and the accepted agreements, so the customer does not repeat what you already hold.
+
 An operator sees `customer_data.local_record_dropped` in the activity log, and the customer's details page says the data was sent on and is not kept. If a document file cannot be deleted, `customer_data.document_erase_failed` names it; nothing retries it yet, so an operator has to follow that up. The `submittedData` that callback entries in the activity log carry is not removed by a drop.
 
 ## Where to go next

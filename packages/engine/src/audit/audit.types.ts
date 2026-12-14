@@ -217,6 +217,7 @@ export type AgreementAuditAction = (typeof AGREEMENT_AUDIT_ACTIONS)[number];
 export const CUSTOMER_AUDIT_ACTIONS = [
   'customer.external_id_changed',
   'customer.data_read',
+  'customer.document_expiry_recorded',
 ] as const;
 
 export type CustomerAuditAction = (typeof CUSTOMER_AUDIT_ACTIONS)[number];
@@ -431,6 +432,8 @@ export const AUDIT_ACTION_ENTRY_TYPES: Record<AuditAction, AuditEntryType> = {
   'customer.external_id_changed': 'success',
   // An operator read the customer's collected data: a read that went through.
   'customer.data_read': 'success',
+  // The engine copied a finished onboarding's document expiry onto the customer.
+  'customer.document_expiry_recorded': 'success',
 
   // Workflow drafts: each write went through.
   'workflow_draft.created': 'success',
@@ -940,6 +943,17 @@ export type CustomerAuditInput = {
 /** Which onboardings' data was read - ids only, never a field value. */
 export type CustomerDataReadAuditMetadata = {
   onboardingIds: string[];
+};
+
+/** The onboarding the expiry came from - never the expiry itself. */
+export type CustomerDocumentExpiryRecordedAuditMetadata = {
+  onboardingId: string;
+};
+
+export type CustomerDocumentExpiryRecordedAuditInput = {
+  /** The customer's id. */
+  customerId: string;
+  metadata: CustomerDocumentExpiryRecordedAuditMetadata;
 };
 
 export type CustomerDataReadAuditInput = {

@@ -1,0 +1,91 @@
+{
+  "id": "customer-essentials",
+  "version": 1,
+  "name": "Customer essentials kept after a drop",
+  "initial": "collect_name",
+  "agreements": [
+    { "key": "customer-essentials-terms", "step": "accept_terms", "acceptedWhen": "termsAccepted" }
+  ],
+  "steps": [
+    {
+      "name": "collect_name",
+      "type": "form",
+      "config": {
+        "fields": {
+          "fullName": {
+            "type": "text",
+            "required": true,
+            "persist": true
+          }
+        }
+      },
+      "edges": {
+        "success": "register"
+      }
+    },
+    {
+      "name": "register",
+      "type": "create-customer",
+      "edges": {
+        "success": "accept_terms"
+      }
+    },
+    {
+      "name": "accept_terms",
+      "type": "consents",
+      "config": {
+        "consents": [
+          {
+            "key": "terms",
+            "acknowledgement": "accepted"
+          }
+        ]
+      },
+      "edges": {
+        "success": "await_verification"
+      }
+    },
+    {
+      "name": "await_verification",
+      "type": "connector-call",
+      "config": {
+        "connectors": [
+          {
+            "name": "mock_async_callback",
+            "id": "mock_async_callback",
+            "type": "custom",
+            "order": 1,
+            "async": true,
+            "fieldMapping": {}
+          }
+        ]
+      },
+      "edges": {
+        "success": "send"
+      }
+    },
+    {
+      "name": "send",
+      "type": "send-customer-data",
+      "config": {
+        "connector": {
+          "fieldMapping": {
+            "name": "fullName"
+          },
+          "errorHandler": "continue_on_error"
+        },
+        "localRecord": "essentials"
+      },
+      "edges": {
+        "success": "approved"
+      }
+    },
+    {
+      "name": "approved",
+      "type": "terminal",
+      "config": {
+        "outcome": "approved"
+      }
+    }
+  ]
+}

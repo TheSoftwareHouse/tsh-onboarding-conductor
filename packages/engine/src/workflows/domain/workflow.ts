@@ -1,4 +1,6 @@
 import type {
+  CustomerEssentials,
+  DocumentExpiry,
   LocalRecord,
   NormalizedFileField,
   NormalizedWorkflowAgreementDeclaration,
@@ -58,6 +60,8 @@ export type WorkflowEvaluationInput = {
   customerId: string | null;
   customerExternalId: string | null;
   onboardingScores: Readonly<Record<string, number>>;
+  /** The customer's kept essentials, read under the customer lock; null with no customer. */
+  customerEssentials: CustomerEssentials | null;
   continuation?: Readonly<{
     resolvedConnector: Readonly<{
       connectorOrder: number;
@@ -73,6 +77,7 @@ export type WorkflowManualEvaluationInput = {
   submittedData?: unknown;
   onboardingContext?: Readonly<Record<string, unknown>>;
   onboardingScores: Readonly<Record<string, number>>;
+  customerEssentials?: CustomerEssentials | null;
 };
 
 /**
@@ -442,9 +447,12 @@ export class Workflow {
         onboardingId: input.onboardingId,
         customerId: input.customerId,
         customerExternalId: input.customerExternalId,
+        documentExpiry: input.customerEssentials?.documentExpiry ?? null,
+        acceptedAgreementKeys: input.customerEssentials?.acceptedAgreementKeys ?? [],
       },
       terminalInvalidState,
       input.onboardingScores,
+      input.customerEssentials,
       input.continuation,
     );
   }
@@ -485,6 +493,8 @@ export class Workflow {
       terminalInvalidState,
       'manual',
       persistedContext,
+      [],
+      input.customerEssentials ?? null,
     );
   }
 
@@ -526,6 +536,7 @@ export class Workflow {
     onboarding: Omit<ConnectorExecutionContext, 'stepName'>,
     terminalInvalidState: WorkflowNextState,
     onboardingScores: Readonly<Record<string, number>>,
+    customerEssentials: CustomerEssentials | null,
     continuation?: Readonly<{
       resolvedConnector: Readonly<{
         connectorOrder: number;
@@ -619,6 +630,8 @@ export class Workflow {
       'terminal',
       transitionContext,
       customerDataDeliveries,
+      customerEssentials,
+      continuation?.resolvedConnector.result.getDocumentExpiry() ?? null,
     );
   }
 
@@ -633,12 +646,15 @@ export class Workflow {
     invalidKind: 'terminal' | 'manual' = 'terminal',
     transitionContext?: Readonly<Record<string, unknown>>,
     customerDataDeliveries: readonly CustomerDataDelivery[] = [],
+    customerEssentials: CustomerEssentials | null = null,
+    documentExpiry: DocumentExpiry | null = null,
   ): WorkflowEvaluationResult {
     const transition = currentStep.resolveTransition(
       trigger,
       transitionContext,
       trigger === 'rejected' ? (rejectionReason ?? 'CONNECTOR_REJECTED') : undefined,
       scores,
+      customerEssentials,
     );
     if (!transition) {
       if (invalidKind === 'manual') {
@@ -699,6 +715,7 @@ export class Workflow {
       nextState,
       transition,
       customerDataDeliveries,
+      documentExpiry,
     );
   }
 

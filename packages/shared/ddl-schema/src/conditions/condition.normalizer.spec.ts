@@ -108,3 +108,92 @@ describe('normalizeCondition — score leaf', () => {
     });
   });
 });
+
+describe('normalizeCondition — customer leaf', () => {
+  const countryField = normalizeWorkflowField({ type: 'text', required: true }, 'root');
+  const baseContext: ConditionNormalizationContext = {
+    rootFieldNames: new Set(['country']),
+    fieldDefinitionsByName: { country: countryField },
+  };
+  const transitionContext: ConditionNormalizationContext = {
+    ...baseContext,
+    declaredScores: new Set(),
+  };
+
+  const expectReason = (fn: () => unknown, reason: string): void => {
+    try {
+      fn();
+      throw new Error('Expected normalizeCondition to fail');
+    } catch (error) {
+      expect(error).toBeInstanceOf(WorkflowInvalidError);
+      expect(error).toMatchObject({ reason });
+    }
+  };
+
+  it('refuses a customer leaf in a field when and in a scoring rule when', () => {
+    expectReason(
+      () => normalizeCondition({ customer: 'documentExpiry', isSet: true }, baseContext),
+      'UNKNOWN_PROPERTY',
+    );
+    expectReason(
+      () => normalizeCondition({ not: { customer: 'agreementAccepted', key: 'tos' } }, baseContext),
+      'UNKNOWN_PROPERTY',
+    );
+  });
+
+  it('normalizes a documentExpiry leaf', () => {
+    expect(
+      normalizeCondition({ customer: 'documentExpiry', isSet: false }, transitionContext),
+    ).toEqual({ customer: 'documentExpiry', isSet: false });
+  });
+
+  it.each(['gte', 'gt', 'lte', 'lt'])('normalizes a documentValidDays %s leaf', (comparator) => {
+    expect(
+      normalizeCondition({ customer: 'documentValidDays', [comparator]: 30 }, transitionContext),
+    ).toEqual({ customer: 'documentValidDays', [comparator]: 30 });
+  });
+
+  it('normalizes an agreementAccepted leaf nested in all, any and not', () => {
+    const leaf = { customer: 'agreementAccepted', key: 'tos' };
+
+    expect(
+      normalizeCondition({ all: [leaf, { not: leaf }, { any: [leaf] }] }, transitionContext),
+    ).toEqual({ all: [leaf, { not: leaf }, { any: [leaf] }] });
+  });
+
+  it('refuses an unknown subject, a wrong shape and a wrong value', () => {
+    expectReason(
+      () => normalizeCondition({ customer: 'name', isSet: true }, transitionContext),
+      'INVALID_VALUE',
+    );
+    expectReason(
+      () => normalizeCondition({ customer: 'documentExpiry' }, transitionContext),
+      'INVALID_SHAPE',
+    );
+    expectReason(
+      () => normalizeCondition({ customer: 'documentExpiry', isSet: 'yes' }, transitionContext),
+      'INVALID_VALUE',
+    );
+    expectReason(
+      () => normalizeCondition({ customer: 'agreementAccepted', isSet: true }, transitionContext),
+      'INVALID_SHAPE',
+    );
+    expectReason(
+      () => normalizeCondition({ customer: 'agreementAccepted', key: ' ' }, transitionContext),
+      'INVALID_VALUE',
+    );
+    expectReason(
+      () => normalizeCondition({ customer: 'documentValidDays' }, transitionContext),
+      'INVALID_SHAPE',
+    );
+    expectReason(
+      () =>
+        normalizeCondition({ customer: 'documentValidDays', gte: 1, lte: 5 }, transitionContext),
+      'INVALID_SHAPE',
+    );
+    expectReason(
+      () => normalizeCondition({ customer: 'documentValidDays', gte: 1.5 }, transitionContext),
+      'INVALID_VALUE',
+    );
+  });
+});

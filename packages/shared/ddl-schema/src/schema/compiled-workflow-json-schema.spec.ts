@@ -346,7 +346,20 @@ describe('workflow JSON schema', () => {
         { $ref: '#/definitions/transitionConditionNot' },
         { $ref: '#/definitions/conditionFieldComparison' },
         { $ref: '#/definitions/conditionScoreComparison' },
+        { $ref: '#/definitions/conditionCustomerComparison' },
       ]);
+    });
+
+    it("offers the customer leaf in a transition's `when` only, never in `condition`", () => {
+      const definitions = getDefinitions();
+
+      expect(Object.keys(getProperties('conditionCustomerComparison')).sort()).toEqual(
+        ['customer', 'isSet', 'key', ...WORKFLOW_SCORE_COMPARATORS].sort(),
+      );
+      expect(getProperties('conditionCustomerComparison').customer).toEqual({
+        enum: ['documentExpiry', 'documentValidDays', 'agreementAccepted'],
+      });
+      expect(JSON.stringify(definitions.condition)).not.toContain('conditionCustomerComparison');
     });
   });
 });

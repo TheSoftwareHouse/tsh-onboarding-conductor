@@ -661,8 +661,9 @@ The projection is shared with the CSV export (§8, Export): `listPersistedDataFi
 `src/onboardings/domain/collected-data-fields.ts`, and `onboardings-csv.ts` imports them. The page
 and the export therefore show the same fields. `CustomersModule` imports `WorkflowsModule` and must
 never import `OnboardingsModule`, which imports it; the onboarding and agreement entities are reached
-through the transaction's `manager`. No document expiry is stored, so the page shows "Not known"
-until Story 3.4. Decision record [0062](decisions/0062-customer-detail-reads.md) has the reasoning.
+through the transaction's `manager`. The page shows the customer's document expiry (§4, "Document
+expiry and the customer's essentials") and "Not known" when none is stored. Decision record
+[0062](decisions/0062-customer-detail-reads.md) has the reasoning.
 
 ### Organization settings
 
@@ -1383,6 +1384,8 @@ scopes, and holds each fixture's file name to its `id`, which the fixtures site 
 | `scoring`                            | `otp_verification`, `kyc`, `email_delivery` | Two root scores (`risk` 0-100, higher worse; `trust` 0-50, higher better) across an 11-step individual KYC flow; `collect_profile` scores both from applicant data and gates straight to `manual_review` or falls through to `request_code`; the sync `twilio_sms_otp` step (`verify_code`) carries a `trust` rule gated on `pepSelfDeclared` being `false`, so a proven phone raises identity confidence but a self-declared PEP cannot offset their exposure with it, and the async `sumsub_kyc` step (`submit_kyc`) also carries scoring rules, with `submit_kyc`'s `retry` outcomes looping back to `capture_identity` / `capture_selfie` and accumulating `risk` across attempts until a later `verified` pass can still land on `manual_review`; `manual_review` declares a score-gated `manual.invalid` arm (`risk <= 45`) ahead of its unconditional `manual.invalid` fallback, so an operator can send a borderline case back to `request_code` for another phone verification instead of only approving or rejecting |
 | `send-customer-data-drop`            | `customer_data_delivery`                    | Written in specialized step types: `form`, `create-customer`, `consents`, `document-capture`, then `send-customer-data` with `localRecord: essentials` and `errorHandler: continue_on_error` — an acknowledged send drops the onboarding's data and documents at finish, a failed one continues and drops nothing (Story 3.3)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
 | `send-customer-data-default`         | `customer_data_delivery`                    | The same flow with `localRecord` unset, so the send follows the organization's `localRecord` setting, frozen at the send (Story 3.3)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
+| `customer-essentials`                | `kyc`                                       | A KYC step whose approval stores the document expiry on the customer at finish; run by `mock_async_callback`, whose callback accepts `documentExpiry` (Story 3.4)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
+| `customer-essentials-followup`       | none                                        | `requires-existing` root whose first step routes on the `customer` leaf (`documentValidDays`, `agreementAccepted`, `documentExpiry isSet`) to a named form step, so the branch shows as the current step (Story 3.4)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
 
 ---
 
@@ -2060,6 +2063,39 @@ backlog. A failed send leaves no delivery row and drops nothing: it rolls the su
 metadata remain after a drop. The encryption sweep needs no change: it loads and writes each row
 under its claim's `FOR UPDATE SKIP LOCKED` lock in one transaction, so it serializes with a drop; a
 change to it must keep that.
+
+**Document expiry and the customer's essentials** (Story 3.4, decision record
+[0070](decisions/0070-customer-essentials-always-kept.md)). The customer's ID, external ID,
+accepted agreement versions and document expiry survive a drop, because none of them lives in the
+dropped `context`. The expiry is stored in `customers.document_expiry` and
+`onboardings.document_expiry` (migration `0017_document_expiry`, encrypted jsonb), as
+`{ "expiresAt": "YYYY-MM-DD" }` or `{ "termless": true }`; `null` means not known.
+
+- **Where it comes from.** `KycVerdict` `approved` carries an optional `documentExpiry`: Sumsub reads
+  it from `info.idDocs`, taking only the identity types in `SUMSUB_IDENTITY_DOC_TYPES`, and Veriff
+  from `document.validUntil`. The kernel hands it to the engine over a side channel,
+  `ConnectorExecutionResult.accepted(metadata?, deliveries?, documentExpiry?)` read with
+  `getDocumentExpiry()`, and only for a `verified` outcome: an approval the identity guard rewrites
+  to `human_review` carries none. The `mock_async_callback` fixture's callback accepts a
+  `documentExpiry` for tests. The submit stores it on the onboarding row.
+- **When it reaches the customer.** `recordDocumentExpiry` runs in `submit()` and `manualReview()`
+  when the onboarding has finished, has a customer and holds an expiry. It overwrites the customer's
+  earlier value under the customer's verification lock, before the local-record drop, and writes
+  `customer.document_expiry_recorded` with `{ onboardingId }`. The value is never in audit metadata
+  or `submittedData`.
+- **Use in a later workflow.** `WorkflowEvaluationInput.customerEssentials` carries the customer's
+  stored expiry and accepted agreement keys. A transition's `when` may name a `customer` leaf:
+  `{ customer: "documentExpiry", isSet: true }`, `{ customer: "documentValidDays", gte | gt | lte | lt:
+<integer> }` (whole UTC days from today to expiry; a termless document passes any lower bound and an unknown
+  expiry matches nothing) and `{ customer: "agreementAccepted", key }`. The leaf is refused in a
+  field's `when` and in a scoring rule's `when`, as the score leaf is. A manual transition evaluates
+  it against the same essentials: `manualReview()` loads them inside its transaction, under the
+  customer verification lock, when the onboarding has a customer, and `evaluateManual` passes
+  them to its transition resolution. `ConnectorExecutionContext` gains `documentExpiry?` and
+  `acceptedAgreementKeys?`. Fixtures: `customer-essentials` (the first onboarding, KYC) and
+  `customer-essentials-followup` (a second one that routes on the leaf).
+- **Not yet re-sealed.** `EncryptionSweepService` does not re-seal the two new columns; it must
+  (decision record 0070 §9, Story 4.3).
 
 **Duplicates are possible.** A timeout after the endpoint stored the data, a retry, or a `2xx`
 followed by a failed commit can deliver the same data twice, so the receiver stores the data under
@@ -4374,7 +4410,7 @@ and `describeAdminOnboardingStatusTone` in `src/lib/admin-onboarding-status.ts`.
 The customer details page (`/customers/:customerId`, `ADMIN_ROUTES.customers.details(id)`, registered in
 `ADMIN_DETAIL_ROUTES`) lives in `src/app/customers/details/`. Its header shows the customer ID, a
 breadcrumb back to the list, the external ID ("Not set" when none), the creation date and "Document
-expiry: Not known", a fixed value until Story 3.4 stores one. Three sections load independently,
+expiry" (the date, "No expiry" for a termless document, or "Not known"), from `CustomerResponseDto.documentExpiry`. Three sections load independently,
 each with the kit's loading, error and empty states; a `404` from `GET /v1/admin/customers/:id` renders
 the `LoadFailure` not-found state. Onboardings is a table (workflow key, version, status chip, started,
 completed) whose rows link to the onboarding details page by URL, with no import from

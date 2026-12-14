@@ -111,4 +111,23 @@ describe('WorkflowEvaluationResult', () => {
     expect(result.getNextState()?.pendingConnector).toEqual(pending);
     expect(result.getPendingConnector()).toEqual(pending);
   });
+
+  it('carries the document expiry of an accepted result and none otherwise', () => {
+    const nextState = {
+      context: {},
+      status: 'approved' as const,
+      currentStep: null,
+      completedAt: new Date('2026-07-20T09:00:00.000Z'),
+      rejectionReason: null,
+      scores: {},
+      pendingConnector: null,
+    };
+
+    expect(
+      WorkflowEvaluationResult.accepted({}, 'kyc', nextState, undefined, [], {
+        expiresAt: '2031-05-01',
+      }).getDocumentExpiry(),
+    ).toEqual({ expiresAt: '2031-05-01' });
+    expect(WorkflowEvaluationResult.accepted({}, 'kyc', nextState).getDocumentExpiry()).toBeNull();
+  });
 });

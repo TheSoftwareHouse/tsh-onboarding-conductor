@@ -78,6 +78,8 @@ import {
   type LocalRecordDroppedAuditInput,
   type LocalRecordDroppedAuditMetadata,
   type CustomerDataReadAuditMetadata,
+  type CustomerDocumentExpiryRecordedAuditInput,
+  type CustomerDocumentExpiryRecordedAuditMetadata,
   type CustomerExternalIdChangedAuditMetadata,
   type WorkflowAuditAction,
   type WorkflowAuditInput,
@@ -777,6 +779,29 @@ export class AuditService {
   }
 
   /**
+   * Records the engine copying a finished onboarding's document expiry onto the customer, on the
+   * caller's manager so the row stands or falls with the copy. Metadata is the onboarding id only.
+   */
+  async logCustomerDocumentExpiryRecorded(
+    manager: EntityManager,
+    input: CustomerDocumentExpiryRecordedAuditInput,
+  ): Promise<unknown> {
+    return this.repository.insert(manager, {
+      actorType: 'system',
+      actorId: 'engine',
+      action: 'customer.document_expiry_recorded',
+      entryType: getAuditEntryType('customer.document_expiry_recorded'),
+      resourceType: CUSTOMER_AUDIT_RESOURCE_TYPE,
+      resourceId: input.customerId,
+      metadata: this.filterCustomerDocumentExpiryRecordedMetadata(input.metadata),
+      before: null,
+      after: null,
+      hashPrev: null,
+      hashSelf: null,
+    });
+  }
+
+  /**
    * Records one workflow draft write: created, updated, deleted or published.
    *
    * Writes on the caller's manager, so the row stands or falls with the draft write it describes.
@@ -961,9 +986,17 @@ export class AuditService {
     }
 
     if (action !== undefined && this.isCustomerAction(action)) {
-      return action === 'customer.data_read'
-        ? this.filterCustomerDataReadMetadata(metadata as CustomerDataReadAuditMetadata)
-        : this.filterCustomerMetadata(metadata as CustomerExternalIdChangedAuditMetadata);
+      if (action === 'customer.data_read') {
+        return this.filterCustomerDataReadMetadata(metadata as CustomerDataReadAuditMetadata);
+      }
+
+      if (action === 'customer.document_expiry_recorded') {
+        return this.filterCustomerDocumentExpiryRecordedMetadata(
+          metadata as CustomerDocumentExpiryRecordedAuditMetadata,
+        );
+      }
+
+      return this.filterCustomerMetadata(metadata as CustomerExternalIdChangedAuditMetadata);
     }
 
     if (action !== undefined && this.isCustomerDataDeliveryAction(action)) {
@@ -1258,6 +1291,13 @@ export class AuditService {
     metadata: CustomerDataReadAuditMetadata,
   ): CustomerDataReadAuditMetadata {
     return { onboardingIds: [...metadata.onboardingIds] };
+  }
+
+  /** Allowlists a document expiry record's metadata to the onboarding id. */
+  private filterCustomerDocumentExpiryRecordedMetadata(
+    metadata: CustomerDocumentExpiryRecordedAuditMetadata,
+  ): CustomerDocumentExpiryRecordedAuditMetadata {
+    return { onboardingId: metadata.onboardingId };
   }
 
   /** Allowlists draft metadata to the identifiers; the rename pair is dropped when absent. */

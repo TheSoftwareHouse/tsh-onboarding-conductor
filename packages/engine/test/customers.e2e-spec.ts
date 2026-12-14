@@ -226,6 +226,7 @@ describe('admin customer API (e2e)', () => {
       id: customer.id,
       externalId: value,
       createdAt: expect.any(String),
+      documentExpiry: null,
     });
 
     const byValue = await asAdmin(
@@ -253,6 +254,7 @@ describe('admin customer API (e2e)', () => {
       id: customer.id,
       externalId: newValue,
       createdAt: expect.any(String),
+      documentExpiry: null,
     });
 
     const read = await asAdmin('get', `/v1/admin/customers/${customer.id}`).expect(200);

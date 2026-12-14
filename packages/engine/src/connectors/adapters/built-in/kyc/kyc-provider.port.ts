@@ -1,3 +1,4 @@
+import type { DocumentExpiry } from '@tsh/ddl-schema';
 import type {
   ConnectorCallbackHmacAuth,
   ConnectorCallbackMappingInput,
@@ -149,7 +150,12 @@ export type KycVerdict =
       reason: string;
       detail?: Readonly<Record<string, number>>;
     }>
-  | Readonly<{ kind: 'approved'; verifiedIdentity: KycVerifiedIdentity | undefined }>
+  | Readonly<{
+      kind: 'approved';
+      verifiedIdentity: KycVerifiedIdentity | undefined;
+      /** The identity document's expiry when the provider reported one; omitted otherwise. */
+      documentExpiry?: DocumentExpiry;
+    }>
   | Readonly<{
       kind: 'declined';
       reasonCodes?: readonly string[];

@@ -1,4 +1,8 @@
-import type { NormalizedWorkflowConnectorFallback, ConnectorType } from '@tsh/ddl-schema';
+import type {
+  NormalizedWorkflowConnectorFallback,
+  ConnectorType,
+  DocumentExpiry,
+} from '@tsh/ddl-schema';
 import {
   type ConnectorCallbackResult,
   ConnectorExecutionResult,
@@ -6,13 +10,18 @@ import {
 
 /**
  * Who a connector call runs for. The customer fields are null until the onboarding's customer
- * exists (a workflow without a customer never has one).
+ * exists (a workflow without a customer never has one). `documentExpiry` and
+ * `acceptedAgreementKeys` are the customer's essentials read before this evaluation; the workflow
+ * always sets them (unknown expiry and no agreements without a customer), and an absent value reads
+ * the same way.
  */
 export type ConnectorExecutionContext = Readonly<{
   onboardingId: string;
   stepName: string;
   customerId: string | null;
   customerExternalId: string | null;
+  documentExpiry?: DocumentExpiry | null;
+  acceptedAgreementKeys?: readonly string[];
 }>;
 
 export type ConnectorExecutionInput = {

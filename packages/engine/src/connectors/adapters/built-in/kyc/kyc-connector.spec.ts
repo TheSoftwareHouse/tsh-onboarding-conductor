@@ -585,6 +585,40 @@ describe('KycConnector', () => {
       );
     });
 
+    it('reports the verdict’s document expiry on the result, never in submittedData', async () => {
+      const deps = createDeps();
+      deps.provider.fetchVerdict.mockResolvedValue({
+        ...APPROVED,
+        documentExpiry: { expiresAt: '2031-04-09' },
+      });
+
+      const result = await createConnector(deps).mapCallbackResult(createCallbackInput());
+
+      expect(result.result.getDocumentExpiry()).toEqual({ expiresAt: '2031-04-09' });
+      expect(result.submittedData).toEqual({ kycOutcome: 'verified' });
+      expect(JSON.stringify(result.submittedData)).not.toContain('2031');
+    });
+
+    it('reports no expiry when the approved verdict has none', async () => {
+      const result = await createConnector(createDeps()).mapCallbackResult(createCallbackInput());
+
+      expect(result.result.getDocumentExpiry()).toBeNull();
+    });
+
+    it('reports no expiry when the identity guard sends the approval to human review', async () => {
+      const deps = createDeps();
+      deps.provider.fetchVerdict.mockResolvedValue({
+        kind: 'approved',
+        verifiedIdentity: { lastName: 'Nowak', dateOfBirth: '1990-01-01' },
+        documentExpiry: { termless: true },
+      });
+
+      const result = await createConnector(deps).mapCallbackResult(createCallbackInput());
+
+      expect(result.submittedData).toEqual({ kycOutcome: 'human_review' });
+      expect(result.result.getDocumentExpiry()).toBeNull();
+    });
+
     it('correlates by the event onboarding id and this connector id', async () => {
       const deps = createDeps();
 
