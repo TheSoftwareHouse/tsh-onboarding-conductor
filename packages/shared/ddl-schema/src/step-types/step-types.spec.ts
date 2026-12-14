@@ -1508,3 +1508,125 @@ describe('create-customer', () => {
     );
   });
 });
+
+describe('create-business', () => {
+  const terminals = [
+    terminal('done'),
+    terminal('refused', 'rejected'),
+    terminal('void', 'invalid'),
+  ];
+  const createBusiness = (name: string, to = 'done'): RawWorkflowStep => ({
+    name,
+    type: 'create-business',
+    edges: { success: to },
+  });
+  const createCustomer = (name: string, to = 'done'): RawWorkflowStep => ({
+    name,
+    type: 'create-customer',
+    edges: { success: to },
+  });
+  const workflow = (steps: RawWorkflowStep[], root: Record<string, unknown> = {}): unknown => ({
+    id: 'business',
+    version: 1,
+    ...root,
+    steps: [...steps, ...terminals],
+  });
+  const expectInvalidAt = (document: unknown, reason: string, path: string): void => {
+    expect(() => compileWorkflow(document)).toThrow(
+      expect.objectContaining({ code: 'WORKFLOW_INVALID', reason, path }),
+    );
+  };
+
+  it('compiles to one step with no fields and a success transition', () => {
+    const compiled = compileWorkflow(workflow([createBusiness('register')]));
+    const step = compiled.steps.find((candidate) => candidate.name === 'register');
+
+    expect(step).toEqual({
+      name: 'register',
+      status: 'awaiting_user',
+      data: {},
+      transitions: [{ status: 'success', target: 'done' }],
+    });
+  });
+
+  it('publishes a root business declaration naming the step', () => {
+    const document = workflow([createBusiness('register')]);
+
+    expect(compileWorkflow(document).business).toEqual({ mode: 'creates', step: 'register' });
+    expect(validateAndNormalizeWorkflow(document).business).toEqual({
+      mode: 'creates',
+      step: 'register',
+    });
+  });
+
+  it('declares no business when no step creates one', () => {
+    expect(compileWorkflow(workflow([])).business).toBeUndefined();
+  });
+
+  it('refuses a config property', () => {
+    const step: RawWorkflowStep = {
+      ...createBusiness('register'),
+      config: { acceptExisting: true },
+    };
+
+    expect(() => compileWorkflow(workflow([step]))).toThrow('WORKFLOW_INVALID');
+  });
+
+  it('refuses two steps that create the business, at the second step', () => {
+    expectInvalidAt(
+      workflow([createBusiness('first', 'second'), createBusiness('second')]),
+      'INVALID_VALUE',
+      'steps[1]',
+    );
+  });
+
+  it('accepts a hand-written root declaration naming the publishing step', () => {
+    const compiled = compileWorkflow(
+      workflow([createBusiness('register')], { business: { mode: 'creates', step: 'register' } }),
+    );
+
+    expect(compiled.business).toEqual({ mode: 'creates', step: 'register' });
+  });
+
+  it('refuses a hand-written root declaration naming a different step', () => {
+    expectInvalidAt(
+      workflow([createBusiness('register')], { business: { mode: 'creates', step: 'done' } }),
+      'INVALID_VALUE',
+      'business.step',
+    );
+  });
+
+  it('refuses a hand-written root declaration naming an unknown step', () => {
+    expectInvalidAt(
+      workflow([], { business: { mode: 'creates', step: 'nowhere' } }),
+      'UNKNOWN_TARGET',
+      'business.step',
+    );
+  });
+
+  it('refuses a create-customer step beside it, at the create-business step', () => {
+    expectInvalidAt(
+      workflow([createCustomer('customer', 'register'), createBusiness('register')]),
+      'INVALID_VALUE',
+      'steps[1]',
+    );
+  });
+
+  it('refuses a hand-written root customer beside it, at the create-business step', () => {
+    expectInvalidAt(
+      workflow([createBusiness('register')], { customer: { mode: 'requires-existing' } }),
+      'INVALID_VALUE',
+      'steps[0]',
+    );
+  });
+
+  it('refuses a hand-written root business beside a create-customer step, at the root business', () => {
+    expect(() =>
+      validateAndNormalizeWorkflow(
+        workflow([createCustomer('register')], {
+          business: { mode: 'creates', step: 'register' },
+        }),
+      ),
+    ).toThrow(expect.objectContaining({ reason: 'INVALID_VALUE', path: 'business' }));
+  });
+});

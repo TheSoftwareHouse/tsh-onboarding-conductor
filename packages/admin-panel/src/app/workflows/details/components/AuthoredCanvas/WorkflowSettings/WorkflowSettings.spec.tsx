@@ -111,6 +111,18 @@ describe('WorkflowSettings', () => {
       expect(screen.getByText('Set by the step "make-customer".')).toBeInTheDocument();
     });
 
+    it('is disabled, naming the step, while a create-business step exists', () => {
+      renderSettings({
+        ...DOC,
+        steps: [{ name: 'make-business', type: 'create-business', config: {} }, ...DOC.steps],
+      });
+
+      expect(screen.getByRole('combobox', { name: 'Customer' })).toBeDisabled();
+      expect(
+        screen.getByText('A business is created by the step "make-business".'),
+      ).toBeInTheDocument();
+    });
+
     it('stays live to clear a requires-existing root that conflicts with a create-customer step', async () => {
       const user = userEvent.setup();
       const { onChange } = renderSettings({
@@ -121,6 +133,20 @@ describe('WorkflowSettings', () => {
 
       expect(screen.getByRole('combobox', { name: 'Customer' })).toBeEnabled();
       expect(screen.getByText(/cannot also require an existing one/)).toBeInTheDocument();
+      await user.click(screen.getByRole('combobox', { name: 'Customer' }));
+      await user.click(await screen.findByRole('option', { name: 'Set by the steps' }));
+      expect('customer' in (onChange.mock.calls.at(-1)![0] as AuthoredDocument)).toBe(false);
+    });
+
+    it('stays live to clear a requires-existing root that conflicts with a create-business step', async () => {
+      const user = userEvent.setup();
+      const { onChange } = renderSettings({
+        ...DOC,
+        customer: { mode: 'requires-existing' },
+        steps: [{ name: 'make-business', type: 'create-business', config: {} }, ...DOC.steps],
+      });
+
+      expect(screen.getByRole('combobox', { name: 'Customer' })).toBeEnabled();
       await user.click(screen.getByRole('combobox', { name: 'Customer' }));
       await user.click(await screen.findByRole('option', { name: 'Set by the steps' }));
       expect('customer' in (onChange.mock.calls.at(-1)![0] as AuthoredDocument)).toBe(false);

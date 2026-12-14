@@ -2,6 +2,7 @@ import { addressStepTypeDefinition } from './types/address.step-type';
 import { connectorCallStepTypeDefinition } from './types/connector-call.step-type';
 import { consentsStepTypeDefinition } from './types/consents.step-type';
 import { contactDetailsStepTypeDefinition } from './types/contact-details.step-type';
+import { createBusinessStepTypeDefinition } from './types/create-business.step-type';
 import { createCustomerStepTypeDefinition } from './types/create-customer.step-type';
 import { customStepTypeDefinition } from './types/custom.step-type';
 import { decisionStepTypeDefinition } from './types/decision.step-type';
@@ -41,6 +42,7 @@ export const STEP_TYPE = {
   notify: notifyStepTypeDefinition.type,
   sendCustomerData: sendCustomerDataStepTypeDefinition.type,
   createCustomer: createCustomerStepTypeDefinition.type,
+  createBusiness: createBusinessStepTypeDefinition.type,
   connectorCall: connectorCallStepTypeDefinition.type,
   waitForExternal: waitForExternalStepTypeDefinition.type,
   custom: customStepTypeDefinition.type,

@@ -36,4 +36,27 @@ export class CreateOnboardingDto {
   @IsOptional()
   @IsUUID()
   customerId?: string;
+
+  @ApiPropertyOptional({
+    minLength: 1,
+    maxLength: 255,
+    description:
+      "The consumer's own reference for the business the onboarding creates. Accepted only by a " +
+      "workflow that has a create-business step, and unique among the organization's businesses.",
+    example: 'crm-biz-1',
+  })
+  @IsOptional()
+  @IsString()
+  @Length(1, 255)
+  businessExternalId?: string;
+
+  @ApiPropertyOptional({
+    format: 'uuid',
+    description:
+      'Id of an existing business. No workflow accepts one yet: any value is refused with ' +
+      '`BUSINESS_ID_NOT_ACCEPTED`.',
+  })
+  @IsOptional()
+  @IsUUID()
+  businessId?: string;
 }

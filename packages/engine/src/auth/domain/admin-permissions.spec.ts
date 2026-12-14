@@ -31,6 +31,7 @@ describe('admin permissions', () => {
         'customer:read',
         'customer:write',
         'settings:read',
+        'business:read',
       ].sort(),
     );
   });

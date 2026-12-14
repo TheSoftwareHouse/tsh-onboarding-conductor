@@ -513,6 +513,20 @@ describe('Workflow', () => {
       });
     });
 
+    describe('findBusinessDeclaration', () => {
+      it('returns the root business declaration', () => {
+        const business = { mode: 'creates', step: 'accept_terms' } as const;
+
+        expect(new Workflow({ ...declaring, business }).findBusinessDeclaration()).toEqual(
+          business,
+        );
+      });
+
+      it('returns undefined when the workflow declares no business', () => {
+        expect(new Workflow(declaring).findBusinessDeclaration()).toBeUndefined();
+      });
+    });
+
     describe('findStepAgreements', () => {
       it('names only the families the given step collects', () => {
         expect(new Workflow(declaring).findStepAgreements('accept_terms')).toEqual([

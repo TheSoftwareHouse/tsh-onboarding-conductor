@@ -418,6 +418,7 @@ describe('OnboardingsRepository', () => {
         pendingConnector: null,
         customerId: null,
         customerExternalId: null,
+        businessExternalId: null,
       } as const;
       (harness.repositoryMock.create as jest.Mock).mockReturnValue(data);
       (harness.repositoryMock.save as jest.Mock).mockResolvedValue(data);

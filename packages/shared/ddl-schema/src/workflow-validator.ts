@@ -4,6 +4,7 @@ import {
   normalizeWorkflowCustomer,
   normalizeWorkflowLocalRecords,
 } from './customers/customer.normalizer';
+import { normalizeWorkflowBusiness } from './businesses/business.normalizer';
 import {
   normalizeCondition,
   validateFieldDependencies,
@@ -196,6 +197,12 @@ const normalizeStepDefinition = (
   const agreements = normalizeWorkflowAgreements(definition, stepsByName);
   const customer = normalizeWorkflowCustomer(definition, stepsByName, initial);
   const localRecords = normalizeWorkflowLocalRecords(definition, stepsByName);
+  const business = normalizeWorkflowBusiness(definition, stepsByName);
+
+  // A workflow obtains its onboarding's party one way: a customer or a business, never both.
+  if (customer !== undefined && business !== undefined) {
+    failWorkflow('INVALID_VALUE', 'business');
+  }
 
   return {
     id: definition.id,
@@ -210,6 +217,7 @@ const normalizeStepDefinition = (
     agreements,
     ...(customer === undefined ? {} : { customer }),
     localRecords,
+    ...(business === undefined ? {} : { business }),
   };
 };
 
