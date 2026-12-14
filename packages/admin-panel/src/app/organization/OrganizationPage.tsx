@@ -12,12 +12,58 @@ import { TableResults } from '@/components/ui/TableResults/TableResults';
 import { Typography } from '@/components/ui/Typography/Typography';
 import { InvitationsTable } from './components/InvitationsTable/InvitationsTable';
 import { InviteForm } from './components/InviteForm/InviteForm';
+import { LocalRecordSetting } from './components/LocalRecordSetting/LocalRecordSetting';
 import { MembersTable } from './components/MembersTable/MembersTable';
+import { useLocalRecordSetting } from './hooks/useLocalRecordSetting';
 
 const PENDING_INVITATION_STATUS = 'pending';
 
 function countLabel(count: number, noun: string): string {
   return `${count} ${noun}${count === 1 ? '' : 's'}`;
+}
+
+/** Loads the organization-settings default; mounted only inside the `settings:read` gate, so the query never fires without it. */
+function CustomerDataSection(): ReactElement {
+  const { can } = useAccess();
+  const { settings, isPending, error, refetch, saving, setLocalRecord } = useLocalRecordSetting();
+
+  let content: ReactElement;
+
+  if (isPending) {
+    content = <Loader label="Loading the customer data setting…" />;
+  } else if (error || !settings) {
+    content = (
+      <LoadFailure
+        layout="section"
+        error={error}
+        subject="the customer data setting"
+        onRetry={() => refetch()}
+      />
+    );
+  } else {
+    content = (
+      <LocalRecordSetting
+        value={settings.localRecord}
+        canChange={can('settings:write')}
+        pending={saving}
+        onChange={(value) => void setLocalRecord(value)}
+      />
+    );
+  }
+
+  return (
+    <section aria-labelledby="organization-customer-data-heading" className="flex flex-col gap-3">
+      <Typography
+        variant="caps-tiny"
+        as="h2"
+        id="organization-customer-data-heading"
+        className="text-fg-3"
+      >
+        Customer data
+      </Typography>
+      {content}
+    </section>
+  );
 }
 
 /** Members and invitations of the organization the session is acting in, with invite, role change, removal and cancel. */
@@ -58,6 +104,9 @@ export function OrganizationPage({ eyebrow, title }: AdminPageProps): ReactEleme
             </Typography>
             <InviteForm />
           </section>
+        </PermissionGate>
+        <PermissionGate requires="settings:read" fallback="hidden">
+          <CustomerDataSection />
         </PermissionGate>
         <section aria-labelledby="organization-members-heading" className="flex flex-col gap-3">
           <Typography

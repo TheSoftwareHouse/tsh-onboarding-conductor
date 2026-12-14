@@ -12,6 +12,8 @@ export const ENROLLING_EMAIL = 'enrolling@example.com';
 export const VIEWER_EMAIL = 'viewer@example.com';
 /** May do everything except read customers. */
 export const NO_CUSTOMERS_EMAIL = 'nocustomers@example.com';
+/** May read the organization settings but not change them. */
+export const MANAGER_EMAIL = 'manager@example.com';
 /** Belongs to the organizations Alpha (every onboarding) and Beta (one onboarding). */
 export const SWITCHER_EMAIL = 'switcher@example.com';
 export const PASSWORD = 'correct-horse-battery';

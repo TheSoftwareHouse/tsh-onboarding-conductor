@@ -664,6 +664,32 @@ never import `OnboardingsModule`, which imports it; the onboarding and agreement
 through the transaction's `manager`. No document expiry is stored, so the page shows "Not known"
 until Story 3.4. Decision record [0062](decisions/0062-customer-detail-reads.md) has the reasoning.
 
+### Organization settings
+
+An organization has one setting today, `localRecord`: what the Conductor keeps after a
+send-customer-data step, `full` ("keep the full record") or `essentials` ("keep essentials only").
+An organization with no stored row reads as `full`, so a fresh install and an organization added
+later start the same way, and the migration inserts no rows. The first write upserts the row.
+
+`GET /v1/admin/organization/settings` (`settings:read`) answers `{ localRecord }`.
+`PATCH /v1/admin/organization/settings` (`settings:write`) takes `{ localRecord }`, required and
+validated against the two values (`400 VALIDATION_ERROR` otherwise), and answers the stored
+settings. Both act on the default organization through `OrganizationsRepository.getDefaultId`, as
+the customers routes do, until the current organization exists (0054). A `PATCH` that holds the
+value the organization already has writes nothing and no audit row; a change writes one
+`organization.settings_changed` row after the write commits (§8). The `PATCH` takes a
+per-organization advisory lock (`pg_advisory_xact_lock`, key prefixed `organization-settings:`)
+before it reads, so two concurrent changes cannot both audit the same change.
+
+The code is `src/organization-settings/`: `OrganizationSettingsService` (`getSettings`,
+`updateSettings`, and `getLocalRecord(manager, organizationId)`, the read Story 3.3 resolves at run
+time), `OrganizationSettingsRepository` and `OrganizationSettingsEntity`. The fallback
+(`DEFAULT_LOCAL_RECORD` in `domain/local-record.ts`) and the column default name the same value and
+change together. The setting is stored and read only: no step consumes it yet, and the default is
+never copied into a workflow definition, so a send step with no explicit choice will follow the
+organization's current value. Decision record
+[0065](decisions/0065-organization-local-record-default.md) has the reasoning.
+
 ### Two registries instead of a checked-in schema
 
 `ddl-schema` derives the workflow JSON Schema **in memory** from a field-type registry and a text-
@@ -2682,6 +2708,14 @@ names** touched by the write — and nothing else: never a value, masked or othe
 previous value. That is a deliberate guarantee, not an implementation detail — a credential must
 not be reconstructible from the audit trail.
 
+A change to an organization setting (§2, Organization settings) records `organization.settings_changed`
+with entry type `success`, filed under resource type `organization_settings` with `resourceId` the
+organization's id. It is allowlisted like the other families (`ORGANIZATION_SETTINGS_ACTIONS`,
+`filterOrganizationSettingsMetadata`) and written by `AuditService.logOrganizationSettingsChange` in
+its own transaction after the settings write commits, as the connector settings are, so a failed
+audit write leaves the change in place and untraced. The actor is the operator, and metadata is
+`setting` (`localRecord`), `from` and `to`. A `PATCH` that changes nothing writes no row.
+
 A runtime connector selection (§2) records `workflow.connector_selected` on a `PUT` and
 `workflow.connector_selection_cleared` on a `DELETE` of `/v1/admin/workflows/:workflowId/steps/:stepName/connector`,
 both with entry type `success`, filed under resource type `workflow` with `resourceId` the workflow
@@ -2885,6 +2919,7 @@ so a version is a row rather than half of a composite key — decision record
 | `onboarding_documents`          | reservation lifecycle: staging/final keys, requested vs verified content type/size/etag, expiry                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
 | `client_webhook_outbox`         | delivery state, payload, endpoint, retry policy, lease                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
 | `audit_log`                     | occurred_at, actor, action, entry_type, resource, before/after jsonb, metadata jsonb, unused hash columns                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
+| `organization_settings`         | `organization_id` TEXT primary key (FK to `auth."organization"`, `ON DELETE RESTRICT`), `local_record` TEXT NOT NULL DEFAULT `'full'` with a `CHECK` limiting it to `full` and `essentials`, `updated_at`. No row means `full` (§2, Organization settings)                                                                                                                                                                                                                                                                                                                                                                                                                                             |
 | `otp_challenges`                | one live code per `(onboarding_id, channel)` (`UNIQUE`): `code_hash` (hex SHA-256 of salt and code — never the code), `code_salt`, `expires_at`, `attempts`, `send_count`, timestamps; `onboarding_id` FK `fk_otp_challenges_onboarding` `ON DELETE CASCADE`                                                                                                                                                                                                                                                                                                                                                                                                                                           |
 | `connectors`                    | `id` primary key, `type` (the class it belongs to), `settings jsonb` (plaintext — confidentiality at rest is the database's), `updated_at`, `updated_by`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
 | `workflows`                     | the identity row: uuid `workflow_id` primary key, `key` unique (the document's `id`), nullable `name` (the root `name` of the highest stored version that declares one), `scope` (`built-in` \| `fixtures` \| `users`, fixed by the file that created the family), timestamps. No `version`, `status` or `definition` — those live below, `organization_id` (same)                                                                                                                                                                                                                                                                                                                                     |
@@ -2903,6 +2938,10 @@ edited directly in Postgres — by the admin UI, or an operator by hand — and 
 next request rather than the next boot, so a workflow's current revision is still resolved the way
 it always was, by querying `workflow_versions` for the highest `published` version (unpinned) or a
 specific pinned one, never by following a stored pointer.
+
+`0010_organization_settings` creates `organization_settings` and its foreign key to
+`auth."organization"`, with `lock_timeout` set to 5 seconds and no rows inserted; `down` drops the
+table ([0065](decisions/0065-organization-local-record-default.md)).
 
 `agreements` has no `workflow_id`: migration `0007` dropped the column and `fk_agreements_workflow`
 ([0059](decisions/0059-agreements-unlinked-from-workflows.md)). A family is organisation-wide and a
@@ -3229,6 +3268,8 @@ values; it renders them into the panel's `/config.js` (§12).
 | GET    | `/v1/admin/customers/:id/agreements` — `{ items }`: one row per accepted agreement version, newest `acceptedAt` first; each `{ key, type, version, acceptedAt, onboardingId }` (see "Customers")                                                                                                                                                                                                                                                                                          |
 | GET    | `/v1/admin/customers/:id/data` — `{ customerId, onboardings }`, newest onboarding first; each `{ onboardingId, workflowKey, workflowVersion, createdAt, fields: [{ key, label, value }], otherData }`. Writes one `customer.data_read` audit row before answering (see "Customers" and §8)                                                                                                                                                                                                |
 | PATCH  | `/v1/admin/customers/:id` — body `{ externalId }`, required: a string of 1 to 255 characters sets it, `null` clears it; rewrites unfinished onboardings' copies (see "Customers")                                                                                                                                                                                                                                                                                                         |
+| GET    | `/v1/admin/organization/settings` — `{ localRecord }` (`full` \| `essentials`); an organization with no stored setting reads `full` (see "Organization settings")                                                                                                                                                                                                                                                                                                                         |
+| PATCH  | `/v1/admin/organization/settings` — body `{ localRecord }`, required; answers the stored settings; `400 VALIDATION_ERROR` for any other value; a change writes `organization.settings_changed`                                                                                                                                                                                                                                                                                            |
 | GET    | `/v1/admin/audit`                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
 | GET    | `/v1/admin/workflows` — every family the active scopes contain; filters `search`, `scope`, `hasDraft`, paginated, ordered by `key`                                                                                                                                                                                                                                                                                                                                                        |
 | GET    | `/v1/admin/workflows/:workflowId` — the highest `published` version's definition with each step's `source`, `fields` and `connectors` (identity and field mapping, never `config`) and the root `webhook`; takes no `version` parameter                                                                                                                                                                                                                                                   |
@@ -3496,12 +3537,13 @@ organization plugin's access control:
 | `audit`      | `read`                     |
 | `agreement`  | `read`, `write`            |
 | `customer`   | `read`, `write`            |
+| `settings`   | `read`, `write`            |
 
-| Role                   | Holds                                                                                                                                                                        |
-| ---------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Organization `admin`   | Every permission above, plus the library's `organization:update` and member / invitation management                                                                          |
-| Organization `manager` | `onboarding:{read,review,export}`, `workflow:{read,write,publish}` and `agreement:{read,write}` and `customer:{read,write}`; nothing on `connector`, `encryption` or `audit` |
-| Platform `superadmin`  | Bypasses the organization check; user management without `impersonate`; creates no organization; an `admin` member of every organization                                     |
+| Role                   | Holds                                                                                                                                                                                            |
+| ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Organization `admin`   | Every permission above, plus the library's `organization:update` and member / invitation management                                                                                              |
+| Organization `manager` | `onboarding:{read,review,export}`, `workflow:{read,write,publish}` and `agreement:{read,write}` and `customer:{read,write}` and `settings:read`; nothing on `connector`, `encryption` or `audit` |
+| Platform `superadmin`  | Bypasses the organization check; user management without `impersonate`; creates no organization; an `admin` member of every organization                                                         |
 
 There is no `owner`: one `admin` role carries better-auth's creator rules (`creatorRole: 'admin'`), so
 only an admin grants, changes or invites that role and every organization keeps at least one. No role
@@ -3539,8 +3581,10 @@ state it:
 | `agreement:write`   | `POST /v1/admin/agreements`                                                                                                                                                            |
 | `customer:read`     | `GET /v1/admin/customers`, `GET /v1/admin/customers/:id`, `…/:id/onboardings`, `…/:id/agreements`, `…/:id/data`                                                                        |
 | `customer:write`    | `PATCH /v1/admin/customers/:id`                                                                                                                                                        |
+| `settings:read`     | `GET /v1/admin/organization/settings`                                                                                                                                                  |
+| `settings:write`    | `PATCH /v1/admin/organization/settings`                                                                                                                                                |
 
-That is 43 `@AdminRoute(` call sites.
+That is 45 `@AdminRoute(` call sites.
 
 **The operator's permissions.** `GET /v1/admin/session` (`src/auth/admin-session.controller.ts`,
 `@AnyRoleAdminRoute()`) returns `userId`, `email`, `platformRole`, `organizationId`,
@@ -3856,12 +3900,20 @@ nothing. The sidebar lists only the sections the operator meets and drops a grou
 router wraps every section and detail route in `PermissionGate fallback="denied"`, so a forbidden
 URL shows the section's `PageHeader` over "No access to …". Controls the operator may not use are
 hidden, not disabled: `workflow:write` and `workflow:publish` on the workflow actions,
-`onboarding:export` and `onboarding:review` on the onboarding actions, `audit:read` on the details
+`onboarding:export` and `onboarding:review` on the onboarding actions, `settings:write` on the Customer data control, `audit:read` on the details
 page's Activity section, `connector:write` and `encryption:write` on their pages, and better-auth's
 `invitation:create`, `invitation:cancel`, `member:update` and `member:delete` on the Organization
 page. A gated area's queries live inside the gate's children. The sidebar footer shows the operator's
 name (email when there is none) with the role label under it: Super admin, Admin or Manager (`src/lib/role-labels.ts`, also used by the role pickers).
 `agreement:write` gates the publish dialog on the Agreements pages (the panel has no control that links an agreement), and `customer:write` gates nothing yet, because the panel cannot change a customer.
+
+The Organization page opens with a **Customer data** section behind `settings:read` (`PermissionGate fallback="hidden"`, so the
+query never fires without it), between the invite form and Members. It reads `GET /v1/admin/organization/settings` and shows the organization's default
+for what is kept once customer data is sent on (`LocalRecordSetting`, `useLocalRecordSetting`, `src/api/organization-settings/`). An
+operator with `settings:write` gets a select, "Keep the full record" or "Keep essentials only", applied on change, with a toast for
+the outcome; one without it sees the current value as text, because the panel hides controls rather than disabling them. The
+PATCH's answer seeds the query cache. A load failure shows the section's retry state
+([0065](decisions/0065-organization-local-record-default.md)).
 
 Every engine read and write fails with one class, `ApiError` (`src/services/api/api-error.ts`),
 registered as TanStack Query's `defaultError`

@@ -2,6 +2,7 @@ import { CONNECTOR_REJECTION_REASONS, CONNECTOR_TYPES, WORKFLOW_STATUSES } from 
 import { AGREEMENT_TYPES, ONBOARDING_AGREEMENT_STATUSES } from '../agreements/agreement.types';
 import { CONNECTOR_SCOPES } from '../connectors/connector-adapter-scope';
 import { ENCRYPTION_KEY_ROTATION_INTERVALS } from '../encryption/encryption-key-rotation';
+import { LOCAL_RECORD_VALUES } from '../organization-settings/domain/local-record';
 import { WORKFLOW_SCOPES } from '../workflows/workflow-scope';
 import { WORKFLOW_STATUSES as WORKFLOW_VERSION_STATUSES } from '../workflows/workflow-status';
 
@@ -108,6 +109,14 @@ export const ENCRYPTION_KEY_ROTATION_INTERVAL_ENUM: ApiEnum = {
     "key's creation: 48 or 96 hours, one or two weeks, or a fixed 30-day month.",
 };
 
+export const LOCAL_RECORD_ENUM: ApiEnum = {
+  enum: [...LOCAL_RECORD_VALUES],
+  enumName: 'LocalRecord',
+  description:
+    'What the Conductor keeps after a send-customer-data step: `full` keeps the full record, ' +
+    '`essentials` keeps the essentials only.',
+};
+
 export const API_ENUMS: readonly ApiEnum[] = [
   WORKFLOW_STATUS_ENUM,
   WORKFLOW_VERSION_STATUS_ENUM,
@@ -119,4 +128,5 @@ export const API_ENUMS: readonly ApiEnum[] = [
   PENDING_CONNECTOR_RECONCILE_OUTCOME_ENUM,
   WORKFLOW_SCOPE_ENUM,
   ENCRYPTION_KEY_ROTATION_INTERVAL_ENUM,
+  LOCAL_RECORD_ENUM,
 ];

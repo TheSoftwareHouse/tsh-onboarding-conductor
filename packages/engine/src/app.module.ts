@@ -9,6 +9,7 @@ import { AuditModule } from './audit/audit.module';
 import { EncryptionModule } from './encryption/encryption.module';
 import { HealthModule } from './health/health.module';
 import { OnboardingsModule } from './onboardings/onboardings.module';
+import { OrganizationSettingsModule } from './organization-settings/organization-settings.module';
 
 @Module({
   imports: [
@@ -38,6 +39,7 @@ import { OnboardingsModule } from './onboardings/onboardings.module';
     AuditModule,
     AgreementsModule,
     OnboardingsModule,
+    OrganizationSettingsModule,
   ],
 })
 export class AppModule {}
