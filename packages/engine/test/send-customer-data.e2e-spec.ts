@@ -135,7 +135,9 @@ const fileFormStep = {
   config: {
     fields: {
       fullName: { type: 'text', required: true },
-      note: { type: 'text', required: false },
+      // Required: send-customer-data has no optional mapping, so a mapped field that was never
+      // submitted fails the send.
+      note: { type: 'text', required: true },
     },
   },
   edges: { success: 'register' },

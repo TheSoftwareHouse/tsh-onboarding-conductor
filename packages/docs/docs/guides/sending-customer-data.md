@@ -23,7 +23,7 @@ description: Send a customer's collected data to your own endpoint, or write it 
 }
 ```
 
-`fieldMapping` is required and maps a key of the request body's `data` to a collected field. Each field must be persisted by a step that every path to this one passes through. The step collects nothing, so the client submits it with `{}`.
+`fieldMapping` is required and maps a key of the request body's `data` to a collected field. Each field must be persisted by a step that every path to this one passes through, and should be required there: the step has no optional mapping, so a mapped field the customer skipped fails the send. The step collects nothing, so the client submits it with `{}`.
 
 The workflow does not load unless a customer exists when the step runs: either `create-customer` comes before it on every path, or the workflow declares `"customer": { "mode": "requires-existing" }` at the root.
 
