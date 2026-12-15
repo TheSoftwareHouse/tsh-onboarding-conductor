@@ -50,6 +50,7 @@ const createTestConfigModule = (overrides: Record<string, unknown> = {}) =>
       () => ({
         HTTP_CONNECTOR_TIMEOUT_MS: 5000,
         HTTP_CONNECTOR_SECRETS: '{}',
+        STORAGE_S3_BUCKET: 'orchestrator-files',
         SUMSUB_BASE_URL: 'https://api.sumsub.com',
         SUMSUB_TIMEOUT_MS: 10000,
         VERIFF_BASE_URL: 'https://stationapi.veriff.com',

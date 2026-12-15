@@ -4,6 +4,7 @@ import { S3Client } from '@aws-sdk/client-s3';
 import { createPresignedPost } from '@aws-sdk/s3-presigned-post';
 import * as imageSizeModule from 'image-size';
 import { S3ObjectStorageService } from './s3-object-storage.service';
+import { ObjectStorageWriteError } from './errors/object-storage-write.error';
 
 const mockSend = jest.fn();
 const TEST_ETAG = '"etag-1"';
@@ -53,6 +54,7 @@ jest.mock('@aws-sdk/client-s3', () => ({
   GetObjectCommand: jest.fn().mockImplementation((input) => ({ input })),
   CopyObjectCommand: jest.fn().mockImplementation((input) => ({ input })),
   DeleteObjectCommand: jest.fn().mockImplementation((input) => ({ input })),
+  PutObjectCommand: jest.fn().mockImplementation((input) => ({ input })),
 }));
 
 jest.mock('@aws-sdk/s3-presigned-post', () => ({
@@ -379,5 +381,77 @@ describe('S3ObjectStorageService', () => {
     ).rejects.toThrow(/etag/i);
 
     expect(mockSend).not.toHaveBeenCalled();
+  });
+
+  describe('writeObject', () => {
+    const writeInput = {
+      bucket: 'customer-bucket',
+      objectKey: 'exports/secret-key.json',
+      body: Buffer.from('{"a":1}'),
+      contentType: 'application/json',
+      timeoutMs: 1000,
+    };
+
+    const captureWriteFailure = async (): Promise<ObjectStorageWriteError> => {
+      const service = new S3ObjectStorageService(mockConfigService, mockS3Client);
+      const error = await service.writeObject(writeInput).catch((e: unknown) => e);
+      expect(error).toBeInstanceOf(ObjectStorageWriteError);
+      return error as ObjectStorageWriteError;
+    };
+
+    it('puts the body to the given bucket and key with the content type and an abort signal', async () => {
+      mockSend.mockResolvedValueOnce({});
+      const service = new S3ObjectStorageService(mockConfigService, mockS3Client);
+
+      await service.writeObject(writeInput);
+
+      expect(mockSend).toHaveBeenCalledTimes(1);
+      const [command, options] = mockSend.mock.calls[0];
+      expect(command.input).toEqual({
+        Bucket: 'customer-bucket',
+        Key: 'exports/secret-key.json',
+        Body: writeInput.body,
+        ContentType: 'application/json',
+      });
+      expect(options.abortSignal).toBeInstanceOf(AbortSignal);
+    });
+
+    it('maps an abort to a timeout failure', async () => {
+      mockSend.mockRejectedValueOnce(Object.assign(new Error('aborted'), { name: 'AbortError' }));
+      const error = await captureWriteFailure();
+      expect(error.kind).toBe('timeout');
+      expect(error.httpStatus).toBeUndefined();
+    });
+
+    it('maps a storage answer to a status failure carrying the HTTP status', async () => {
+      mockSend.mockRejectedValueOnce(
+        Object.assign(new Error('Access Denied customer-bucket'), {
+          name: 'AccessDenied',
+          $metadata: { httpStatusCode: 403 },
+        }),
+      );
+      const error = await captureWriteFailure();
+      expect(error.kind).toBe('status');
+      expect(error.httpStatus).toBe(403);
+    });
+
+    it('maps anything else to a network failure', async () => {
+      mockSend.mockRejectedValueOnce(new Error('connect ECONNREFUSED customer-bucket'));
+      const error = await captureWriteFailure();
+      expect(error.kind).toBe('network');
+      expect(error.httpStatus).toBeUndefined();
+    });
+
+    it('carries no bucket, key or SDK message', async () => {
+      mockSend.mockRejectedValueOnce(
+        Object.assign(new Error('Access Denied customer-bucket exports/secret-key.json'), {
+          name: 'AccessDenied',
+          $metadata: { httpStatusCode: 403 },
+        }),
+      );
+      const error = await captureWriteFailure();
+      const serialized = `${error.message} ${JSON.stringify(error)} ${error.stack}`;
+      expect(serialized).not.toMatch(/customer-bucket|secret-key|Access Denied/);
+    });
   });
 });

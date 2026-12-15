@@ -16,11 +16,11 @@ record keyed on the connector type.
 
 1. **The adapter and its settings.**
    - It is added beside `http_customer_data`, and a `send-customer-data` step binds it by id.
-     The step type does not change.
    - It declares two `settingsSchema` fields, read through
      `ConnectorSettingsService.resolve(this)`. Neither is secret.
      - `bucket` (required): a bucket name of 3 to 63 characters matching
-       `^[a-z0-9][a-z0-9.-]+[a-z0-9]$`.
+       `^[a-z0-9][a-z0-9.-]+[a-z0-9]$`, without `..`, `.-` or `-.`, and not shaped like an IPv4
+       address, so a name S3 would refuse is caught as not configured.
      - `prefix` (optional): segments of `[A-Za-z0-9._-]+` joined by `/`. No segment may be `.`
        or `..`, and the prefix may not start with `/`. One trailing `/` is ignored.
    - When `bucket` equals `STORAGE_S3_BUCKET`, the bucket that holds uploaded documents, a
@@ -34,6 +34,10 @@ record keyed on the connector type.
      bucket.
 2. **The format belongs to the step.**
    - The binding's own `config` carries `format`, either `json` or `csv`. It is required.
+   - `send-customer-data`'s connector slot widens its `extras` from `fieldMapping` to `all`, so
+     the step accepts `connector.config` (and a fallback entry's `config`) and passes it to the
+     compiled declaration unchanged. The step type stays adapter-agnostic: it neither reads
+     nor validates the config, and `http_customer_data` ignores it.
    - `validateDeclaration` refuses a missing or unknown `format`, so the workflow fails to
      load (`WORKFLOW_INVALID`) instead of failing at the send.
    - Two steps of one workflow may therefore write different formats through the same
@@ -51,7 +55,8 @@ record keyed on the connector type.
    - **CSV** (`text/csv; charset=utf-8`, RFC 4180, UTF-8 without a byte-order mark, CRLF line
      ends) holds one header row and one data row.
      - The columns are `onboardingId`, `customerId` and `externalId`, then the payload keys in
-       `fieldMapping` order.
+       `fieldMapping` order. `validateDeclaration` refuses a CSV binding whose mapping uses one
+       of those three names as a key, so no header repeats a column.
      - `null` is an empty cell, and a boolean is `true` or `false`.
      - An object or array value is written as its JSON text.
      - Cells containing `,`, `"`, CR or LF are quoted, with `"` doubled.

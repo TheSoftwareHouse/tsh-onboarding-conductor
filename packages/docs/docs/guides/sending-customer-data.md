@@ -2,7 +2,7 @@
 id: sending-customer-data
 title: Sending customer data
 sidebar_label: Sending customer data
-description: Send a customer's collected data to your own endpoint with a send-customer-data step, and handle the duplicates and the 502 a failed delivery can cause.
+description: Send a customer's collected data to your own endpoint, or write it as a file to a bucket, with a send-customer-data step, and handle the duplicates and the 502 a failed delivery can cause.
 ---
 
 → To send a customer's collected data to your own system, add a `send-customer-data` step after `create-customer`, set your endpoint in the `http_customer_data` connector settings, and make your endpoint store the data keyed by the `Idempotency-Key` header, replacing what it holds under a key it has seen. If your endpoint does not acknowledge the data, the submit answers `502` and the front end or BFF submits the same step again.
@@ -94,7 +94,73 @@ The step's retry and fallback policy runs first, as for any connector. When it g
 
 A BFF or front end that receives this `502` on a `send-customer-data` step should treat it as "try again": submit the same step again with `{}`, after a pause. Do not show the person an error about their own data, and do not treat the onboarding as failed. Once your endpoint answers `2xx`, the resubmit moves the onboarding on, and your endpoint sees the same `Idempotency-Key` it saw before.
 
-The operator sees the failure in the activity log as `customer_data.delivery_failed`, with the step, the connector, the reason (`timeout`, `network` or `status`) and, for `status`, the response status. It never carries a field value, the URL or your response. An acknowledged delivery leaves a `customer_data.delivered` row and a record with its time.
+The operator sees the failure in the activity log as `customer_data.delivery_failed`, with the step, the connector, the reason (`timeout`, `network` or `status`) and, for `status`, the response status. It never carries a field value, the URL, the bucket or key, or your response. An acknowledged delivery leaves a `customer_data.delivered` row and a record with its time.
+
+## Write a file instead
+
+To hand the data over as a file, bind `object_storage_customer_data` and choose the format in the binding's `config`. `format` is required, `json` or `csv`; a workflow without it does not load. A `csv` file starts with the columns `onboardingId`, `customerId` and `externalId`, so a `csv` binding may not map a field under one of those names.
+
+```json
+{
+  "name": "send_customer",
+  "type": "send-customer-data",
+  "config": {
+    "connector": {
+      "id": "object_storage_customer_data",
+      "config": { "format": "csv" },
+      "fieldMapping": { "name": "fullName", "note": "note" }
+    }
+  },
+  "edges": { "success": "approved" }
+}
+```
+
+The bucket is a connector setting, so an operator sets it in the Connectors tab without a new workflow version:
+
+| Setting  | Required | Meaning                                                                                                                                                 |
+| -------- | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `bucket` | yes      | Bucket name, 3 to 63 characters: lowercase letters, digits, `.` and `-`, with no `..`, `.-` or `-.`, and not an IP address.                             |
+| `prefix` | no       | Folder for the files: segments of letters, digits, `.`, `_` and `-` joined by `/`. No `.` or `..` segment, no leading `/`. One trailing `/` is ignored. |
+
+In the bucket that holds the engine's uploaded documents, `prefix` is required and its first folder may not be `onboardings`. A missing or invalid setting answers `503 CONNECTOR_NOT_CONFIGURED` on the submit.
+
+The engine writes with its own storage endpoint and credentials, so the operator must grant those credentials write access to the bucket, and grant your system read access to the bucket or prefix. Without write access the submit answers `502 CUSTOMER_DATA_DELIVERY_FAILED` with reason `status` and the storage's HTTP status. A bucket that does not exist fails the same way.
+
+### The file name
+
+The file is `<prefix>/<customerId>/<onboardingId>-<step name>.<json|csv>`, or starts at `<customerId>/` when there is no prefix. For example, with prefix `out/bank`, customer `cu-1`, onboarding `ob-1` and step `send_data`, the key is `out/bank/cu-1/ob-1-send_data.json`. The name has no timestamp: when the step is submitted again, or a workflow loops back through it, the new file replaces the old one.
+
+### The JSON file
+
+`Content-Type` is `application/json`. The file holds the envelope an endpoint would receive, with `externalId` `null` when the onboarding has none:
+
+```json
+{
+  "onboardingId": "ob-1",
+  "customerId": "cu-1",
+  "externalId": null,
+  "data": { "firstName": "Ada", "age": 36 }
+}
+```
+
+The engine writes it on one line.
+
+### The CSV file
+
+`Content-Type` is `text/csv; charset=utf-8`. The file is RFC 4180 in UTF-8 without a byte-order mark, with CRLF line ends: a header row and one data row. The columns are `onboardingId`, `customerId` and `externalId`, then the keys of `fieldMapping` in their order:
+
+```text
+onboardingId,customerId,externalId,b,a
+ob-1,cu-1,ext-1,x,y
+```
+
+- An empty value (`null`) is an empty cell, a boolean is `true` or `false`, and an object or array is its JSON text.
+- A cell holding a comma, a quote or a line break is quoted, with each quote doubled.
+- **Strip a leading `'` when you read a value.** A cell that starts with `=`, `+`, `-`, `@`, a tab or a carriage return gets a `'` in front, so a spreadsheet shows text instead of running a formula. A value `=a,b` is written `"'=a,b"`, and a phone number `+48123` is written `'+48123`. This applies to the three id columns too.
+
+### What the engine does not do
+
+The engine does not encrypt the file or delete it. Turn on encryption at rest in the bucket's own settings, and set its lifecycle rules, because `essentials` drops the onboarding's data and documents but never the delivered file. A failed write stops the onboarding on the step, exactly as for an endpoint: see [When delivery fails](#when-delivery-fails).
 
 ## Keeping or dropping the data
 

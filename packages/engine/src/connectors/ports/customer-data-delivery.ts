@@ -1,5 +1,5 @@
 /**
- * Why a delivery of customer data did not reach the consumer: no answer in time, no connection,
+ * Why a delivery of customer data did not reach its destination: no answer in time, no connection,
  * or an answer that was not a success. Value-free, so it is safe in the audit trail.
  */
 export const CUSTOMER_DATA_DELIVERY_FAILURE_REASONS = ['timeout', 'network', 'status'] as const;
