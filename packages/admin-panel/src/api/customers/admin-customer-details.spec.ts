@@ -34,8 +34,14 @@ const AGREEMENT = {
   onboardingId: ONBOARDING.id,
 };
 
+const KEPT_DATA = {
+  fields: [{ key: 'phone', label: 'Phone', value: '+48123' }],
+  updatedAt: '2026-07-03T08:00:00.000Z',
+};
+
 const DATA = {
   customerId: ID,
+  keptData: null,
   onboardings: [
     {
       onboardingId: ONBOARDING.id,
@@ -193,6 +199,12 @@ describe('fetchCustomerData', () => {
     expect(mockedGet).toHaveBeenCalledWith(`/v1/admin/customers/${ID}/data`);
   });
 
+  it('keeps the kept data fields and their update time', async () => {
+    mockedGet.mockResolvedValueOnce({ data: { ...DATA, keptData: KEPT_DATA } });
+
+    await expect(fetchCustomerData(ID)).resolves.toEqual({ ...DATA, keptData: KEPT_DATA });
+  });
+
   it.each([
     ['an array otherData', { ...DATA, onboardings: [{ ...DATA.onboardings[0], otherData: [] }] }],
     [
@@ -206,7 +218,9 @@ describe('fetchCustomerData', () => {
       'a non-string localRecordDroppedAt',
       { ...DATA, onboardings: [{ ...DATA.onboardings[0], localRecordDroppedAt: 5 }] },
     ],
-    ['no customerId', { onboardings: [] }],
+    ['no customerId', { keptData: null, onboardings: [] }],
+    ['no keptData', { customerId: ID, onboardings: [] }],
+    ['kept data without updatedAt', { ...DATA, keptData: { fields: KEPT_DATA.fields } }],
   ])('rejects %s', async (_label, data) => {
     mockedGet.mockResolvedValueOnce({ data });
 
