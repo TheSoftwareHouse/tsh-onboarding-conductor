@@ -1156,8 +1156,13 @@ describe('send-customer-data (e2e)', () => {
       expect(updated.keptData).toEqual({ name: 'Ada King', city: 'London', note: 'second note' });
       expect(updated.keptDataUpdatedAt!.getTime()).toBeGreaterThan(firstWrite.getTime());
 
-      // A workflow mapping only `name` leaves the keys it does not map where they were.
-      await runKept(KEPT_NAME_ONLY_WORKFLOW_ID, { fullName: 'Ada Byron' }, first.customerId);
+      // A workflow mapping only `name` leaves the keys it does not map where they were, even a
+      // `note` it collects (its form requires one) but does not map.
+      await runKept(
+        KEPT_NAME_ONLY_WORKFLOW_ID,
+        { fullName: 'Ada Byron', note: 'not mapped' },
+        first.customerId,
+      );
 
       expect((await readCustomer(first.customerId)).keptData).toEqual({
         name: 'Ada Byron',
