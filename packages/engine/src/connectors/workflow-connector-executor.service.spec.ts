@@ -1162,6 +1162,89 @@ describe('WorkflowConnectorExecutorService', () => {
       ]);
     });
 
+    it('copies the kept customer data of an accepted result onto its delivery, never into metadata', async () => {
+      const connector = createDeliveryConnector('http_customer_data');
+      connector.execute.mockResolvedValue(
+        ConnectorExecutionResult.accepted(undefined, undefined, undefined, { tier: 'gold' }),
+      );
+      const service = createService([connector] as ConnectorAdapterCollection);
+
+      const result = await service.execute(
+        [deliveryDeclaration('http_customer_data')],
+        {},
+        execution,
+      );
+
+      expect(result.customerDataDeliveries).toEqual([
+        expect.objectContaining({ connectorId: 'http_customer_data', keptData: { tier: 'gold' } }),
+      ]);
+      expect(result.metadata).toBeUndefined();
+      expect(result.keptCustomerData).toBeUndefined();
+    });
+
+    it('omits keptData when the accepted result keeps nothing', async () => {
+      const connector = createDeliveryConnector('http_customer_data');
+      const service = createService([connector] as ConnectorAdapterCollection);
+
+      const result = await service.execute(
+        [deliveryDeclaration('http_customer_data')],
+        {},
+        execution,
+      );
+
+      expect(result.customerDataDeliveries?.[0]).not.toHaveProperty('keptData');
+    });
+
+    it('keeps the fallback adapter data when the primary failed', async () => {
+      const primary = createDeliveryConnector('primary_delivery');
+      const fallback = createDeliveryConnector('fallback_delivery');
+      primary.execute.mockRejectedValue(new CustomerDataDeliveryFailedException('status', 503));
+      fallback.execute.mockResolvedValue(
+        ConnectorExecutionResult.accepted(undefined, undefined, undefined, { tier: 'fb' }),
+      );
+      const service = createService([primary, fallback] as ConnectorAdapterCollection);
+
+      const result = await service.execute(
+        [
+          deliveryDeclaration('primary_delivery', {
+            fallbacks: [deliveryDeclaration('fallback_delivery')],
+          }),
+        ],
+        {},
+        execution,
+      );
+
+      expect(result.customerDataDeliveries).toEqual([
+        expect.objectContaining({ connectorId: 'fallback_delivery', keptData: { tier: 'fb' } }),
+      ]);
+    });
+
+    it('keeps each slot its own kept data across two slots', async () => {
+      const first = createDeliveryConnector('first_delivery');
+      const second = createDeliveryConnector('second_delivery');
+      first.execute.mockResolvedValue(
+        ConnectorExecutionResult.accepted(undefined, undefined, undefined, { a: 1 }),
+      );
+      second.execute.mockResolvedValue(
+        ConnectorExecutionResult.accepted(undefined, undefined, undefined, { b: 2 }),
+      );
+      const service = createService([first, second] as ConnectorAdapterCollection);
+
+      const result = await service.execute(
+        [
+          deliveryDeclaration('first_delivery', { order: 1 }),
+          deliveryDeclaration('second_delivery', { order: 2 }),
+        ],
+        {},
+        execution,
+      );
+
+      expect(result.customerDataDeliveries?.map(({ keptData }) => keptData)).toEqual([
+        { a: 1 },
+        { b: 2 },
+      ]);
+    });
+
     it('reports no delivery for an accepted adapter of another type', async () => {
       const service = createService([
         createConnector('other', 'other'),

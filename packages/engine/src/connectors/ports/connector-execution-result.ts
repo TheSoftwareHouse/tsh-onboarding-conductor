@@ -52,12 +52,14 @@ export class ConnectorExecutionResult {
     public readonly pending?: ConnectorPendingExecution,
     public readonly customerDataDeliveries?: readonly CustomerDataDelivery[],
     public readonly documentExpiry?: DocumentExpiry,
+    public readonly keptCustomerData?: Readonly<Record<string, unknown>>,
   ) {}
 
   static accepted(
     metadata?: Readonly<Record<string, unknown>>,
     customerDataDeliveries?: readonly CustomerDataDelivery[],
     documentExpiry?: DocumentExpiry,
+    keptCustomerData?: Readonly<Record<string, unknown>>,
   ): ConnectorExecutionResult {
     return new ConnectorExecutionResult(
       'accepted',
@@ -67,6 +69,7 @@ export class ConnectorExecutionResult {
       undefined,
       customerDataDeliveries,
       documentExpiry,
+      keptCustomerData,
     );
   }
 
@@ -112,7 +115,16 @@ export class ConnectorExecutionResult {
       this.pending,
       [...customerDataDeliveries, ...(this.customerDataDeliveries ?? [])],
       this.documentExpiry,
+      this.keptCustomerData,
     );
+  }
+
+  /**
+   * The customer data a delivery adapter asks the Conductor to keep, a side channel like the
+   * deliveries: it never enters `metadata`, the audit trail or an error.
+   */
+  getKeptCustomerData(): Readonly<Record<string, unknown>> | null {
+    return this.keptCustomerData ?? null;
   }
 
   /**

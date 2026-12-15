@@ -96,7 +96,10 @@ const ENVELOPE_MARKER = '__tsh_enc';
 
 /** The document expiries the sweep scenario seeds in plaintext, one of each shape (ADR 0070). */
 const ONBOARDING_DOCUMENT_EXPIRY = { expiresAt: '2031-05-31' };
-const CUSTOMER_DOCUMENT_EXPIRY = { termless: true };
+const CUSTOMER_DOCUMENT_EXPIRY = { termless: true } as const;
+
+/** The data a seeded customer keeps, in plaintext, until the sweep seals it (ADR 0072). */
+const CUSTOMER_KEPT_DATA = { favouriteColour: 'teal' };
 
 /** The organization a seeded customer belongs to: the default one, provisioned at boot. */
 const DEFAULT_ORGANIZATION_ID = `(SELECT "id" FROM auth."organization" ORDER BY "createdAt", "id" LIMIT 1)`;
@@ -294,6 +297,18 @@ describe('Data encryption (e2e)', () => {
     return rows[0].document_expiry;
   };
 
+  const readRawCustomerKeptData = async (
+    customerId: string,
+  ): Promise<Record<string, unknown> | null> => {
+    const rows = await dataSource().query<Array<{ kept_data: Record<string, unknown> | null }>>(
+      'SELECT kept_data FROM customers WHERE id = $1',
+      [customerId],
+    );
+    expect(rows).toHaveLength(1);
+
+    return rows[0].kept_data;
+  };
+
   const readRawUpdatedAt = async (onboardingId: string): Promise<string> => {
     const rows = await dataSource().query<Array<{ updated_at: Date }>>(
       'SELECT updated_at FROM onboardings WHERE id = $1',
@@ -484,24 +499,26 @@ describe('Data encryption (e2e)', () => {
       );
       const updatedAtBefore = await readRawUpdatedAt(onboardingId);
 
-      // One customer with a plaintext expiry, which the sweep must seal, and one with none, which
-      // it must leave NULL and never count as pending.
+      // One customer with a plaintext expiry and plaintext kept data, which the sweep must seal,
+      // and one with neither, which it must leave NULL and never count as pending.
       const customerId = randomUUID();
       const unknownExpiryCustomerId = randomUUID();
       createdCustomerIds.push(customerId, unknownExpiryCustomerId);
       await dataSource().query(
-        `INSERT INTO customers (id, organization_id, external_id, document_expiry)
-         VALUES ($1, ${DEFAULT_ORGANIZATION_ID}, $2, $3::jsonb),
-                ($4, ${DEFAULT_ORGANIZATION_ID}, $5, NULL)`,
+        `INSERT INTO customers (id, organization_id, external_id, document_expiry, kept_data)
+         VALUES ($1, ${DEFAULT_ORGANIZATION_ID}, $2, $3::jsonb, $4::jsonb),
+                ($5, ${DEFAULT_ORGANIZATION_ID}, $6, NULL, NULL)`,
         [
           customerId,
           `encryption-e2e-${customerId}`,
           JSON.stringify(CUSTOMER_DOCUMENT_EXPIRY),
+          JSON.stringify(CUSTOMER_KEPT_DATA),
           unknownExpiryCustomerId,
           `encryption-e2e-${unknownExpiryCustomerId}`,
         ],
       );
       expect(await readRawCustomerDocumentExpiry(customerId)).toEqual(CUSTOMER_DOCUMENT_EXPIRY);
+      expect(await readRawCustomerKeptData(customerId)).toEqual(CUSTOMER_KEPT_DATA);
 
       const auditId = randomUUID();
       const auditMetadata = { note: `encryption-e2e-${randomUUID()}` };
@@ -532,12 +549,14 @@ describe('Data encryption (e2e)', () => {
         const context = await readRawContext(onboardingId);
         const onboardingExpiry = await readRawOnboardingDocumentExpiry(onboardingId);
         const customerExpiry = await readRawCustomerDocumentExpiry(customerId);
+        const customerKeptData = await readRawCustomerKeptData(customerId);
         const payload = await readRawAuditPayload(auditId);
 
         return (
           isEnvelope(context) &&
           isEnvelope(onboardingExpiry) &&
           isEnvelope(customerExpiry) &&
+          isEnvelope(customerKeptData) &&
           isEnvelope(payload.before) &&
           isEnvelope(payload.after) &&
           isEnvelope(payload.metadata)
@@ -557,7 +576,11 @@ describe('Data encryption (e2e)', () => {
         (await readRawCustomerDocumentExpiry(customerId)) as Record<string, unknown>,
         activeKeyId,
       );
+      const sealedKeptData = await readRawCustomerKeptData(customerId);
+      expectEnvelope(sealedKeptData as Record<string, unknown>, activeKeyId);
+      expect(JSON.stringify(sealedKeptData)).not.toContain(CUSTOMER_KEPT_DATA.favouriteColour);
       expect(await readRawCustomerDocumentExpiry(unknownExpiryCustomerId)).toBeNull();
+      expect(await readRawCustomerKeptData(unknownExpiryCustomerId)).toBeNull();
 
       const payload = await readRawAuditPayload(auditId);
       expectEnvelope(payload.before as Record<string, unknown>, activeKeyId);
@@ -575,6 +598,7 @@ describe('Data encryption (e2e)', () => {
         id: customerId,
       });
       expect(customer.documentExpiry).toEqual(CUSTOMER_DOCUMENT_EXPIRY);
+      expect(customer.keptData).toEqual(CUSTOMER_KEPT_DATA);
       const audit = await dataSource().getRepository(AuditLogEntity).findOneByOrFail({
         id: auditId,
       });
@@ -584,7 +608,7 @@ describe('Data encryption (e2e)', () => {
         metadata: auditMetadata,
       });
 
-      // Draining to zero with the NULL-expiry customer present shows a NULL column is never
+      // Draining to zero with the all-NULL customer present shows a NULL column is never
       // pending. If it were, the sweep would rewrite it as NULL again and it would stay pending
       // forever.
       await waitUntil(
@@ -592,25 +616,26 @@ describe('Data encryption (e2e)', () => {
         'the sweep to catch up',
       );
 
-      // `total` counts a customer only when they hold an expiry. Both counts come from one
+      // `total` counts a customer only when they hold an expiry or kept data. Both counts come from one
       // snapshot, so writes that land meanwhile cannot skew the comparison.
       await dataSource().transaction('REPEATABLE READ', async (manager) => {
         const { total } = await getApp()
           .get(EncryptionKeysRepository)
           .countSweepStatus(manager, activeKeyId);
         const [counts] = await manager.query<
-          Array<{ onboardings: string; audit_rows: string; customers_with_expiry: string }>
+          Array<{ onboardings: string; audit_rows: string; customers_with_data: string }>
         >(
           `SELECT (SELECT count(*) FROM onboardings) AS onboardings,
                   (SELECT count(*) FROM audit_log) AS audit_rows,
-                  (SELECT count(*) FROM customers WHERE document_expiry IS NOT NULL)
-                    AS customers_with_expiry`,
+                  (SELECT count(*) FROM customers
+                    WHERE document_expiry IS NOT NULL OR kept_data IS NOT NULL)
+                    AS customers_with_data`,
         );
 
         expect(total).toBe(
           Number(counts.onboardings) +
             Number(counts.audit_rows) +
-            Number(counts.customers_with_expiry),
+            Number(counts.customers_with_data),
         );
       });
 
@@ -650,6 +675,10 @@ describe('Data encryption (e2e)', () => {
         (await readRawCustomerDocumentExpiry(customerId)) as Record<string, unknown>,
         firstKeyId,
       );
+      expectEnvelope(
+        (await readRawCustomerKeptData(customerId)) as Record<string, unknown>,
+        firstKeyId,
+      );
       expect((await readState()).progress.pending).toBe(0);
 
       // A write that changes only `context` re-seals that column under the new key and leaves
@@ -666,6 +695,20 @@ describe('Data encryption (e2e)', () => {
         (await readRawOnboardingDocumentExpiry(onboardingId)) as Record<string, unknown>,
         firstKeyId,
       );
+
+      // The same split on a customer: a write that changes only `document_expiry` leaves
+      // `kept_data` on the first key.
+      await waitUntil(async () => {
+        await dataSource()
+          .getRepository(CustomerEntity)
+          .update({ id: customerId }, { documentExpiry: CUSTOMER_DOCUMENT_EXPIRY });
+
+        return (await readRawCustomerDocumentExpiry(customerId))?.k === secondKeyId;
+      }, 'a document expiry write to be sealed under the rotated key');
+      expectEnvelope(
+        (await readRawCustomerKeptData(customerId)) as Record<string, unknown>,
+        firstKeyId,
+      );
       // Rotation is lazy, so a column on a superseded key is not pending until a re-encryption.
       expect((await readState()).progress.pending).toBe(0);
 
@@ -676,16 +719,23 @@ describe('Data encryption (e2e)', () => {
       await http().post('/v1/admin/encryption/reencryption').expect(200);
 
       // The onboarding is claimed through `document_expiry` alone: its `context` is already on
-      // the new key.
+      // the new key. The customer is claimed through `kept_data` alone, for the same reason.
       await waitUntil(async () => {
         const context = await readRawContext(onboardingId);
         const onboardingExpiry = await readRawOnboardingDocumentExpiry(onboardingId);
         const customerExpiry = await readRawCustomerDocumentExpiry(customerId);
+        const customerKeptData = await readRawCustomerKeptData(customerId);
         const { before, after, metadata } = await readRawAuditPayload(auditId);
 
-        return [context, onboardingExpiry, customerExpiry, before, after, metadata].every(
-          (value) => value?.k === secondKeyId,
-        );
+        return [
+          context,
+          onboardingExpiry,
+          customerExpiry,
+          customerKeptData,
+          before,
+          after,
+          metadata,
+        ].every((value) => value?.k === secondKeyId);
       }, 'the sweep to move every table onto the new key');
       await waitUntil(async () => {
         const state = await readState();
@@ -703,6 +753,7 @@ describe('Data encryption (e2e)', () => {
         id: customerId,
       });
       expect(customer.documentExpiry).toEqual(CUSTOMER_DOCUMENT_EXPIRY);
+      expect(customer.keptData).toEqual(CUSTOMER_KEPT_DATA);
       const audit = await dataSource().getRepository(AuditLogEntity).findOneByOrFail({
         id: auditId,
       });
