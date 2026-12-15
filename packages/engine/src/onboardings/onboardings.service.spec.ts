@@ -2973,7 +2973,7 @@ describe('OnboardingsService', () => {
           return harness;
         };
 
-        it('overwrites mapped keys, keeps unmapped ones, writes an explicit null and skips absent keys', async () => {
+        it('overwrites mapped keys, keeps unmapped ones and writes an explicit null', async () => {
           const harness = await run([kept({ email: 'new@example.com', nickname: null })], {
             email: 'old@example.com',
             nickname: 'jj',
@@ -3017,6 +3017,21 @@ describe('OnboardingsService', () => {
           expect(lockCustomerVerification.mock.invocationCallOrder[0]).toBeLessThan(
             findById.mock.invocationCallOrder[0],
           );
+        });
+
+        it('refuses to write when the locked read finds no customer', async () => {
+          const { harness } = createSubmitHarness(
+            WorkflowEvaluationResult.accepted({}, 'send_customer_data', nextState, undefined, [
+              kept({ a: 1 }),
+            ]),
+            'customer-1',
+          );
+          harness.customersRepository.findById.mockResolvedValue(null);
+
+          await expect(harness.service.submit('onboarding-id', {})).rejects.toThrow(
+            'which its organization does not hold',
+          );
+          expect(harness.customersRepository.setKeptData).not.toHaveBeenCalled();
         });
 
         it('does not touch the customer when no delivery carries kept data', async () => {

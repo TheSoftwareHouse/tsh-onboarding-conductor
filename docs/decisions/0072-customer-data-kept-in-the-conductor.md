@@ -50,10 +50,13 @@ the "no customer, no send" rule, the delivery record and the failure policy.
      gains `kept_data` as a marker column.
 5. **Update semantics (D2): merge per key, last write wins.**
    - A key the step maps overwrites the stored value. A key it does not map is left alone.
-   - A key absent from the payload, an unanswered optional mapping, is not written. An explicit
-     `null` is written.
+   - Every mapped source must be answered: a `send-customer-data` step accepts `fieldMapping`
+     only, and a mapped field missing from the collected data fails the step before the adapter
+     runs, as for every delivery adapter (ADR 0066). An explicit `null` is written.
    - Within one step, deliveries are merged in slot order. Across onboardings, the one that
      commits last wins.
+   - Like an HTTP or file delivery, an acknowledged keep is recorded even when a later slot of the
+     same step rejects or ends the onboarding invalid: the data was kept, so the customer keeps it.
 6. **Read side (D3).**
    - `GET /v1/admin/customers/:id/data` gains `keptData`: `null`, or `{ fields, updatedAt }` with
      `fields` as `{ key, label, value }`, like the per-onboarding fields.

@@ -894,7 +894,7 @@ export class OnboardingsService {
   ): Promise<void> {
     const kept = deliveries.flatMap(({ keptData }) => (keptData === undefined ? [] : [keptData]));
 
-    if (kept.length === 0 || onboarding.customerId === null) {
+    if (kept.length === 0) {
       return;
     }
 
@@ -907,10 +907,17 @@ export class OnboardingsService {
       'pessimistic_write',
     );
 
+    // Writing without the stored record would replace it instead of merging into it.
+    if (customer === null) {
+      throw new Error(
+        `Onboarding ${onboarding.id} kept customer data for customer ${onboarding.customerId}, which its organization does not hold`,
+      );
+    }
+
     await this.customersRepository.setKeptData(
       manager,
       onboarding.customerId,
-      Object.assign({}, customer?.keptData, ...kept),
+      Object.assign({}, customer.keptData, ...kept),
       new Date(),
     );
   }

@@ -2204,8 +2204,10 @@ encryption state for the sweep. A submit that rolls back keeps nothing. No new a
 existing `customer_data.delivered` row names the connector.
 
 **Merge semantics.** Per key, last write wins. A key the step maps overwrites the stored value; a key
-it does not map stays. A key missing from the payload (an unanswered optional mapping) is not
-written; an explicit `null` is. Within one step deliveries merge in slot order; across onboardings the
+it does not map stays. Every mapped source must be answered: the step accepts `fieldMapping` only,
+and a mapped field missing from the collected data fails the step before the adapter runs. An
+explicit `null` is written. An acknowledged keep is merged even when a later slot of the step
+rejects, as acknowledged HTTP and file deliveries are recorded. Within one step deliveries merge in slot order; across onboardings the
 one that commits last wins.
 
 **Storage.** `customers.kept_data` is an encrypted `jsonb` object (`{ <payload key>: <value> }`;
@@ -2221,10 +2223,11 @@ route's existing `customer.data_read` audit row, which carries no values.
 {
   "keptData": {
     "fields": [
-      { "key": "documentExpiry", "label": "Document expiry", "value": "2030-01-01" },
-      { "key": "fullName", "label": "Full name", "value": "Ada Lovelace" }
+      { "key": "name", "label": "Name", "value": "Ada King" },
+      { "key": "city", "label": "City", "value": "London" },
+      { "key": "note", "label": "Note", "value": "first note" }
     ],
-    "updatedAt": "2026-12-03T10:00:00.000Z"
+    "updatedAt": "2026-12-15T11:31:18.054Z"
   }
 }
 ```

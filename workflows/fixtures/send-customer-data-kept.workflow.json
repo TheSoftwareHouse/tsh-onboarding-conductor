@@ -21,7 +21,7 @@
           },
           "note": {
             "type": "text",
-            "required": false,
+            "required": true,
             "persist": true
           }
         }

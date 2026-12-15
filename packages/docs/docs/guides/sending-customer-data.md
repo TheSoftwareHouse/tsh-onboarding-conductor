@@ -190,7 +190,7 @@ The step follows the same rules as any send: it comes after `create-customer` (o
 Later steps and later onboardings of the same customer update the record, they do not add a second one, merged key by key:
 
 - A key the step maps overwrites the stored value. A key it does not map stays as it was.
-- A mapped field the person did not answer is not written, so it does not erase an earlier value. A value of `null` is written.
+- Every mapped field must be answered. A mapped field missing from the collected data fails the step, so map only required fields. A value of `null` is written.
 - When two onboardings of one customer write the same key, the one that commits last wins.
 
 Kept data is not part of the onboarding's collected data, so `localRecord: essentials` drops that data and leaves the kept data in place. In the example, `fullName`, `city` and `note` are gone from the onboarding once it finishes, and `name`, `city` and `note` stay on the customer.
