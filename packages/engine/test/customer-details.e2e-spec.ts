@@ -8,6 +8,7 @@ import { Test } from '@nestjs/testing';
 import request from 'supertest';
 import { DataSource } from 'typeorm';
 import { AuditLogEntity } from '../src/audit/entity/audit-log.entity';
+import { CustomerEntity } from '../src/customers/entity/customer.entity';
 import { OnboardingEntity } from '../src/onboardings/entity/onboarding.entity';
 import { createOperator, deleteOperators, type Operator } from './admin-session.support';
 import { startE2eServer } from './e2e-server';
@@ -398,6 +399,7 @@ describe('admin customer details (e2e)', () => {
     const response = await asAdmin(`/v1/admin/customers/${customer.id}/data`).expect(200);
 
     expect(response.body.customerId).toBe(customer.id);
+    expect(response.body.keptData).toBeNull();
 
     const entries = response.body.onboardings as {
       onboardingId: string;
@@ -438,6 +440,30 @@ describe('admin customer details (e2e)', () => {
     expect(await dataReadRows(customer.id)).toHaveLength(2);
   });
 
+  it('returns the data kept on the customer, stored encrypted, with labels and update time (AC3)', async () => {
+    const { customer } = await createCustomer(externalId('kept-data'));
+    const repository = getApp().get(DataSource).getRepository(CustomerEntity);
+    const entity = await repository.findOneByOrFail({ id: customer.id });
+
+    entity.keptData = { documentExpiry: '2030-01-01', fullName: COLLECTED_NAME };
+    entity.keptDataUpdatedAt = new Date('2026-12-03T10:00:00.000Z');
+    await repository.save(entity);
+
+    const response = await asAdmin(`/v1/admin/customers/${customer.id}/data`).expect(200);
+
+    expect(response.body.keptData).toEqual({
+      fields: [
+        { key: 'documentExpiry', label: 'Document expiry', value: '2030-01-01' },
+        { key: 'fullName', label: 'Full name', value: COLLECTED_NAME },
+      ],
+      updatedAt: '2026-12-03T10:00:00.000Z',
+    });
+
+    const rows = await dataReadRows(customer.id);
+
+    expect(JSON.stringify(rows)).not.toContain(COLLECTED_NAME);
+  });
+
   it('audits a read of a customer without onboardings (AC3)', async () => {
     const { customer } = await createCustomer(externalId('empty-data'));
     const emptyId = randomUUID();
@@ -451,7 +477,7 @@ describe('admin customer details (e2e)', () => {
 
     const response = await asAdmin(`/v1/admin/customers/${emptyId}/data`).expect(200);
 
-    expect(response.body).toEqual({ customerId: emptyId, onboardings: [] });
+    expect(response.body).toEqual({ customerId: emptyId, keptData: null, onboardings: [] });
 
     const rows = await dataReadRows(emptyId);
 

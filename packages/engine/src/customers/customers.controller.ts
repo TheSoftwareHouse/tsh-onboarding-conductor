@@ -135,7 +135,8 @@ export class CustomersController {
     operationId: 'getCustomerData',
     summary: 'Read the data collected about a customer',
     description:
-      "The data each of the customer's onboardings collected, newest onboarding first: the " +
+      'The data the Conductor keeps on the customer (`keptData`, `null` when nothing is kept) and ' +
+      "the data each of the customer's onboardings collected, newest onboarding first: the " +
       'fields the workflow declares, in step order, and `otherData` for keys it does not. The ' +
       'values are personal data. Every call is audited as `customer.data_read`, with the ' +
       'operator, the customer and the onboarding ids but no values, and the audit row is ' +

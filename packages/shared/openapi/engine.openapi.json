@@ -8132,7 +8132,7 @@
     },
     "/v1/admin/customers/{id}/data": {
       "get": {
-        "description": "The data each of the customer's onboardings collected, newest onboarding first: the fields the workflow declares, in step order, and `otherData` for keys it does not. The values are personal data. Every call is audited as `customer.data_read`, with the operator, the customer and the onboarding ids but no values, and the audit row is written before any data is returned: when it cannot be written, the call fails. A customer without onboardings is audited too. An unknown id and another organization's id answer the same `404`.",
+        "description": "The data the Conductor keeps on the customer (`keptData`, `null` when nothing is kept) and the data each of the customer's onboardings collected, newest onboarding first: the fields the workflow declares, in step order, and `otherData` for keys it does not. The values are personal data. Every call is audited as `customer.data_read`, with the operator, the customer and the onboarding ids but no values, and the audit row is written before any data is returned: when it cannot be written, the call fails. A customer without onboardings is audited too. An unknown id and another organization's id answer the same `404`.",
         "operationId": "getCustomerData",
         "parameters": [
           {
@@ -11989,6 +11989,27 @@
           "value"
         ]
       },
+      "CustomerKeptDataResponseDto": {
+        "type": "object",
+        "properties": {
+          "fields": {
+            "description": "The kept fields, in the order they are stored.",
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CustomerDataFieldResponseDto"
+            }
+          },
+          "updatedAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When the kept data was last written."
+          }
+        },
+        "required": [
+          "fields",
+          "updatedAt"
+        ]
+      },
       "CustomerOnboardingDataResponseDto": {
         "type": "object",
         "properties": {
@@ -12054,6 +12075,22 @@
             "format": "uuid",
             "description": "The customer id."
           },
+          "keptData": {
+            "description": "The data the Conductor keeps on the customer, which outlives the onboardings. `null` when nothing is kept.",
+            "oneOf": [
+              {
+                "type": "object",
+                "allOf": [
+                  {
+                    "$ref": "#/components/schemas/CustomerKeptDataResponseDto"
+                  }
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "onboardings": {
             "type": "array",
             "items": {
@@ -12063,6 +12100,7 @@
         },
         "required": [
           "customerId",
+          "keptData",
           "onboardings"
         ]
       },
