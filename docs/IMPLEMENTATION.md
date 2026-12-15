@@ -2152,9 +2152,12 @@ spec.
   ob-1,cu-1,ext-1,x,y
   ```
 
-- A cell starting with `=`, `+`, `-`, `@`, a tab or a CR gets a leading `'`, applied before quoting
-  and to the three envelope columns too, so a spreadsheet shows text, not a formula: `=a,b` is
-  written `"'=a,b"`. The consumer strips the `'` when it reads such a value.
+- A string cell starting with `=`, `+`, `-`, `@`, a tab, a CR or `'` gets a leading `'`, applied
+  before quoting and to the three envelope columns too, so a spreadsheet shows text, not a formula:
+  `=a,b` is written `"'=a,b"` and `'t Hart` is written `''t Hart`. Numbers and booleans are never
+  touched. Because `'` is guarded too, the consumer strips one leading `'` from any cell and gets the
+  original value back. The encoding is `utils/csv.util.ts`, shared with the onboardings export
+  below; only this file passes `guardLeadingApostrophe`.
 
 **Failure.** The write is bounded by `HTTP_CONNECTOR_TIMEOUT_MS`. `CustomerDataDeliveryFailedException`
 carries `timeout` when the write was aborted, `status` with the storage's HTTP status (`404` for a
@@ -3655,8 +3658,9 @@ Encoding follows RFC 4180: comma separator, CRLF line ends, a field quoted when 
 `,`, CR or LF with inner quotes doubled. Dates are ISO 8601 UTC, `null` and absent values are empty
 cells, numbers and booleans go through `String()`, and objects and arrays (uploaded documents,
 multi-selects) are `JSON.stringify`'d. **Formula guard:** a string cell starting with `=`, `+`, `-`,
-`@`, TAB or CR gets a leading `'`; numbers are never touched. The pure encoding lives in
-`onboardings/domain/onboardings-csv.ts`, with no Nest imports.
+`@`, TAB or CR gets a leading `'`; numbers are never touched. The columns and rows are built in
+`onboardings/domain/onboardings-csv.ts` and the cells encoded by `utils/csv.util.ts`, shared with
+the customer data file; neither has Nest imports.
 
 `OnboardingsExportService.exportCsv` resolves the columns, writes the audit row, then returns an
 async generator that the controller wraps in a `StreamableFile` over `Readable.from`, so memory holds one batch rather

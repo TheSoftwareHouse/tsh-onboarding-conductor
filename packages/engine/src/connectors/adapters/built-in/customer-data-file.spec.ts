@@ -85,6 +85,7 @@ describe('serializeCustomerDataCsv', () => {
     ['=', '=SUM(A1)'],
     ['+', '+48123'],
     ['-', '-1+2'],
+    ["'", "'t Hart"],
     ['@', '@cmd'],
     ['\t', '\tx'],
     ['\r', '\rx'],
@@ -94,6 +95,18 @@ describe('serializeCustomerDataCsv', () => {
 
     expect(cell).toContain(`'${value}`);
     expect(cell).not.toMatch(new RegExp(`(^|,)${value.replace(/[+\\]/g, '\\$&')}`));
+  });
+
+  it("doubles a leading apostrophe, so stripping one ' restores the value", () => {
+    expect(csv({ a: "'t Hart", b: "'=x", c: '=x' })).toBe(
+      "onboardingId,customerId,externalId,a,b,c\r\nob-1,cu-1,ext-1,''t Hart,''=x,'=x\r\n",
+    );
+  });
+
+  it('never neutralizes a number or a boolean', () => {
+    expect(csv({ amount: -5, ok: true })).toBe(
+      'onboardingId,customerId,externalId,amount,ok\r\nob-1,cu-1,ext-1,-5,true\r\n',
+    );
   });
 
   it('neutralizes before quoting', () => {

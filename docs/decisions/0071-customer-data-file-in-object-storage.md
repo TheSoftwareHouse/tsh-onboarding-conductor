@@ -60,9 +60,13 @@ record keyed on the connector type.
      - `null` is an empty cell, and a boolean is `true` or `false`.
      - An object or array value is written as its JSON text.
      - Cells containing `,`, `"`, CR or LF are quoted, with `"` doubled.
-     - A cell starting with `=`, `+`, `-`, `@`, a tab or a CR gets a leading `'` so a
-       spreadsheet shows it as text, not a formula. This is applied before quoting. The
-       consumer strips it when it reads values such as `+48…`.
+     - A string cell starting with `=`, `+`, `-`, `@`, a tab, a CR or `'` gets a leading `'`
+       so a spreadsheet shows it as text, not a formula. Numbers and booleans are never
+       touched. Guarding `'` itself means every guarded cell gains exactly one `'`, so the
+       consumer strips one leading `'` from any cell and gets the original value back. This is
+       applied before quoting.
+     - The cell encoding is the one the operator onboardings export already uses, moved to a
+       shared helper; only the delivery file guards a leading `'`.
 5. **A failed write fails the same way as a failed post.**
    - `ObjectStoragePort` gains
      `writeObject({ bucket, objectKey, body, contentType, timeoutMs })`.
@@ -137,9 +141,9 @@ record keyed on the connector type.
   data that the engine has not recorded as delivered, the same as an HTTP `2xx` followed by a
   failed commit. The next successful submit overwrites the file at the same key.
 - The engine's storage credentials must be able to write to every bucket an operator names. A
-  deployment that scopes them to `STORAGE_S3_BUCKET` sees `status` `403` until that is widened.
-- A CSV consumer must strip a leading `'` from cells that begin with `=`, `+`, `-`, `@`, a
-  tab or a CR. The documentation site's guide says so.
+  deployment that scopes them to `STORAGE_S3_BUCKET` sees a `status` failure until that is widened.
+- A CSV consumer must strip one leading `'` from every cell that starts with one. The
+  documentation site's guide says so.
 - The exception's description, the audit-log contract and the guide stop saying "endpoint"
   for every delivery failure, and the OpenAPI document is regenerated for the reworded
   description.

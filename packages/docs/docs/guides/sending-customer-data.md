@@ -156,7 +156,7 @@ ob-1,cu-1,ext-1,x,y
 
 - An empty value (`null`) is an empty cell, a boolean is `true` or `false`, and an object or array is its JSON text.
 - A cell holding a comma, a quote or a line break is quoted, with each quote doubled.
-- **Strip a leading `'` when you read a value.** A cell that starts with `=`, `+`, `-`, `@`, a tab or a carriage return gets a `'` in front, so a spreadsheet shows text instead of running a formula. A value `=a,b` is written `"'=a,b"`, and a phone number `+48123` is written `'+48123`. This applies to the three id columns too.
+- **Strip one leading `'` when you read a value.** A text cell that starts with `=`, `+`, `-`, `@`, a tab, a carriage return or `'` gets a `'` in front, so a spreadsheet shows text instead of running a formula. A value `=a,b` is written `"'=a,b"`, a phone number `+48123` is written `'+48123`, and `'t Hart` is written `''t Hart`. Removing one leading `'` from any cell that has one always gives back the original value. Numbers are never changed: `-5` is written `-5`. This applies to the three id columns too.
 
 ### What the engine does not do
 

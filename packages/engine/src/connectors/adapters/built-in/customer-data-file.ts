@@ -3,6 +3,8 @@
  * bodies, and the bucket and prefix settings checks. No framework, no I/O.
  */
 
+import { encodeCsvLine } from '../../../utils/csv.util';
+
 export type CustomerDataFormat = 'json' | 'csv';
 
 /** The same envelope the HTTP adapter posts. */
@@ -30,7 +32,6 @@ const BUCKET_FORBIDDEN_SEQUENCE = /\.\.|\.-|-\./;
 const IPV4_PATTERN = /^\d{1,3}(\.\d{1,3}){3}$/;
 const PREFIX_SEGMENT_PATTERN = /^[A-Za-z0-9._-]+$/;
 const ENGINE_RESERVED_ROOT = 'onboardings';
-const FORMULA_TRIGGERS = ['=', '+', '-', '@', '\t', '\r'];
 /** The CSV's leading columns; a payload key may not reuse one of these names. */
 export const CSV_ENVELOPE_COLUMNS: readonly string[] = ['onboardingId', 'customerId', 'externalId'];
 
@@ -63,7 +64,9 @@ export function serializeCustomerDataCsv(envelope: CustomerDataEnvelope): Buffer
     ...Object.values(envelope.data),
   ];
 
-  return Buffer.from(`${toCsvLine(header)}\r\n${toCsvLine(row)}\r\n`, 'utf8');
+  const line = (cells: unknown[]): string => encodeCsvLine(cells, { guardLeadingApostrophe: true });
+
+  return Buffer.from(`${line(header)}\r\n${line(row)}\r\n`, 'utf8');
 }
 
 /**
@@ -117,28 +120,4 @@ export function parsePrefix(
   }
 
   return normalized;
-}
-
-function toCsvLine(cells: unknown[]): string {
-  return cells.map((cell) => quoteCsvCell(neutralizeFormula(stringifyCell(cell)))).join(',');
-}
-
-function stringifyCell(value: unknown): string {
-  if (value === null || value === undefined) {
-    return '';
-  }
-
-  if (typeof value === 'object') {
-    return JSON.stringify(value);
-  }
-
-  return String(value);
-}
-
-function neutralizeFormula(text: string): string {
-  return FORMULA_TRIGGERS.some((trigger) => text.startsWith(trigger)) ? `'${text}` : text;
-}
-
-function quoteCsvCell(text: string): string {
-  return /[",\r\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
 }
