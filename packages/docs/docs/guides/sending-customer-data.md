@@ -2,7 +2,7 @@
 id: sending-customer-data
 title: Sending customer data
 sidebar_label: Sending customer data
-description: Send a customer's collected data to your own endpoint, or write it as a file to a bucket, with a send-customer-data step, and handle the duplicates and the 502 a failed delivery can cause.
+description: Send a customer's collected data to your own endpoint, write it as a file to a bucket, or keep it in the Conductor, with a send-customer-data step, and handle the duplicates and the 502 a failed delivery can cause.
 ---
 
 → To send a customer's collected data to your own system, add a `send-customer-data` step after `create-customer`, set your endpoint in the `http_customer_data` connector settings, and make your endpoint store the data keyed by the `Idempotency-Key` header, replacing what it holds under a key it has seen. If your endpoint does not acknowledge the data, the submit answers `502` and the front end or BFF submits the same step again.
@@ -161,6 +161,41 @@ ob-1,cu-1,ext-1,x,y
 ### What the engine does not do
 
 The engine does not encrypt the file or delete it. Turn on encryption at rest in the bucket's own settings, and set its lifecycle rules, because `essentials` drops the onboarding's data and documents but never the delivered file. A failed write stops the onboarding on the step, exactly as for an endpoint: see [When delivery fails](#when-delivery-fails).
+
+## Keep the data in the Conductor
+
+To keep the data on the customer instead of sending it anywhere, bind `conductor_customer_data`. It has no settings and nothing to host: the step's `fieldMapping` names the collected fields and the keys the customer keeps them under. A `send-customer-data` step accepts `fieldMapping` only; its schema rejects `optionalFieldMapping`.
+
+```json
+{
+  "name": "keep",
+  "type": "send-customer-data",
+  "config": {
+    "connector": {
+      "id": "conductor_customer_data",
+      "fieldMapping": {
+        "name": "fullName",
+        "city": "city",
+        "note": "note"
+      }
+    },
+    "localRecord": "essentials"
+  },
+  "edges": { "success": "approved" }
+}
+```
+
+The step follows the same rules as any send: it comes after `create-customer` (or a `requires-existing` customer), and the client submits it with `{}`.
+
+Later steps and later onboardings of the same customer update the record, they do not add a second one, merged key by key:
+
+- A key the step maps overwrites the stored value. A key it does not map stays as it was.
+- A mapped field the person did not answer is not written, so it does not erase an earlier value. A value of `null` is written.
+- When two onboardings of one customer write the same key, the one that commits last wins.
+
+Kept data is not part of the onboarding's collected data, so `localRecord: essentials` drops that data and leaves the kept data in place. In the example, `fullName`, `city` and `note` are gone from the onboarding once it finishes, and `name`, `city` and `note` stay on the customer.
+
+An operator sees it on the customer's details page, in a **Kept data** section above the collected data: a label and value per key, and the date it last changed. The section is hidden while nothing is kept. Reading it is recorded in the audit log like the collected data, without the values. The Conductor stores it encrypted.
 
 ## Keeping or dropping the data
 
