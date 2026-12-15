@@ -4,11 +4,13 @@ import {
   cancelInvitation,
   inviteMember,
   removeMember,
+  renameOrganization,
   signUpInvitee,
   updateMemberRole,
 } from './organization';
 import { organizationMutations } from './organization-mutations';
 import { sessionQueries } from '@/api/session/session-queries';
+import { platformQueries } from '@/api/platform/platform-queries';
 import { organizationQueries } from './organization-queries';
 
 vi.mock('./organization', async (importOriginal) => ({
@@ -17,6 +19,7 @@ vi.mock('./organization', async (importOriginal) => ({
   cancelInvitation: vi.fn(),
   updateMemberRole: vi.fn(),
   removeMember: vi.fn(),
+  renameOrganization: vi.fn(),
   acceptInvitation: vi.fn(),
   signUpInvitee: vi.fn(),
 }));
@@ -50,6 +53,21 @@ describe('organizationMutations', () => {
     ]) {
       expect(write.meta?.invalidates).toEqual([sessionQueries.current().queryKey]);
     }
+  });
+
+  it('refreshes the active organization and the platform list after a rename', () => {
+    const { meta } = organizationMutations.rename();
+
+    const awaits = meta?.awaits;
+    const keys = typeof awaits === 'function' ? awaits(undefined, undefined) : awaits;
+    expect(keys).toEqual([organizationQueries.active().queryKey]);
+    expect(meta?.invalidates).toEqual([platformQueries.organizations().queryKey]);
+  });
+
+  it('renames across the module boundary', async () => {
+    await organizationMutations.rename().mutationFn?.('Acme', CONTEXT);
+
+    expect(renameOrganization).toHaveBeenCalledWith('Acme');
   });
 
   it('declares no meta on the sign-up and accept writes', () => {

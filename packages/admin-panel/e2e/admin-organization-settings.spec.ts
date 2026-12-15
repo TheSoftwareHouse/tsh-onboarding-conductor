@@ -38,4 +38,33 @@ test.describe('admin organization settings @auth-enabled', () => {
     await expect(section.getByText('Keep the full record')).toBeVisible();
     await expect(section.getByRole('combobox')).toHaveCount(0);
   });
+
+  test('should show the new name in the header and keep it after a reload when an admin renames the organization', async ({
+    page,
+  }) => {
+    await signInWithTwoFactor(page, SWITCHER_EMAIL);
+    await openOrganization(page);
+
+    const section = page.getByRole('region', { name: 'General' });
+    await section.getByRole('textbox', { name: 'Name' }).fill('Alpha Renamed');
+    await section.getByRole('button', { name: 'Save' }).click();
+
+    await expect(page.getByText('Organization renamed')).toBeVisible();
+    await expect(page.getByRole('main').getByText('Alpha Renamed', { exact: true })).toBeVisible();
+
+    await page.reload();
+
+    await expect(section.getByRole('textbox', { name: 'Name' })).toHaveValue('Alpha Renamed');
+  });
+
+  test('should show the name as text and no textbox when the operator may not rename', async ({
+    page,
+  }) => {
+    await signInWithTwoFactor(page, MANAGER_EMAIL);
+    await openOrganization(page);
+
+    const section = page.getByRole('region', { name: 'General' });
+    await expect(section.getByText('Alpha', { exact: true })).toBeVisible();
+    await expect(section.getByRole('textbox')).toHaveCount(0);
+  });
 });

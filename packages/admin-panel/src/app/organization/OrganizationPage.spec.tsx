@@ -83,10 +83,30 @@ describe('OrganizationPage', () => {
 
     renderPage();
 
-    expect(await screen.findByText('Acme')).toBeInTheDocument();
+    expect(await screen.findAllByText('Acme')).not.toHaveLength(0);
     expect(screen.getByText('members: 2')).toBeInTheDocument();
     expect(screen.getByText('invitations: 1')).toBeInTheDocument();
     expect(screen.getByText('invite form')).toBeInTheDocument();
+  });
+
+  it('shows the General section first, editable only with organization:update', async () => {
+    vi.mocked(fetchActiveOrganization).mockResolvedValue({
+      id: 'org-1',
+      name: 'Acme',
+      members: [],
+      invitations: [],
+    } as never);
+
+    renderPage(accessWith('organization:update'));
+
+    expect(await screen.findByRole('heading', { name: 'General' })).toBeInTheDocument();
+    expect(screen.getByRole('textbox', { name: 'Name' })).toHaveValue('Acme');
+
+    cleanup();
+    renderPage(accessWith());
+
+    expect(await screen.findByRole('heading', { name: 'General' })).toBeInTheDocument();
+    expect(screen.queryByRole('textbox', { name: 'Name' })).not.toBeInTheDocument();
   });
 
   it('says so when the session has no active organization', async () => {

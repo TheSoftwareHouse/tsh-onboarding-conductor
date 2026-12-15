@@ -4,12 +4,14 @@ import {
   cancelInvitation,
   inviteMember,
   removeMember,
+  renameOrganization,
   signUpInvitee,
   updateMemberRole,
   type InviteeSignUp,
   type OrganizationRole,
 } from './organization';
 import { sessionQueries } from '@/api/session/session-queries';
+import { platformQueries } from '@/api/platform/platform-queries';
 import { organizationQueries } from './organization-queries';
 
 const refreshOrganization = () => [organizationQueries.active().queryKey] as const;
@@ -19,6 +21,15 @@ const refreshSession = [sessionQueries.current().queryKey] as const;
 
 /** Sibling module to `organization.ts` on purpose, so `vi.mock('@/api/organization/organization')` still intercepts the cross-module `mutationFn` calls. */
 export const organizationMutations = {
+  // better-auth's client refreshes its own `useListOrganizations` store after `/organization/update`.
+  rename: () =>
+    mutationOptions({
+      mutationFn: (name: string) => renameOrganization(name),
+      meta: {
+        awaits: refreshOrganization,
+        invalidates: [platformQueries.organizations().queryKey] as const,
+      },
+    }),
   invite: () =>
     mutationOptions({
       mutationFn: (variables: { email: string; role: OrganizationRole }) =>

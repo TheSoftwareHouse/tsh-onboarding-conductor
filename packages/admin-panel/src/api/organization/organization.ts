@@ -27,6 +27,13 @@ export type OrganizationInvitation = ActiveOrganization['invitations'][number];
 
 type InviteRole = Parameters<typeof authClient.organization.inviteMember>[0]['role'];
 
+export function renameOrganization(name: string) {
+  return unwrap(
+    authClient.organization.update({ data: { name } }),
+    'Unable to rename the organization.',
+  );
+}
+
 export function inviteMember(email: string, role: OrganizationRole) {
   return unwrap(
     // The client types only the library's built-in roles; the engine's own set is `OrganizationRole`.

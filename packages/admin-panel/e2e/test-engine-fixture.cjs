@@ -78,7 +78,7 @@ const ACCOUNTS = {
     id: 'user-manager',
     twoFactorEnabled: true,
     hasPermission: true,
-    withoutPermissions: ['settings:write'],
+    withoutPermissions: ['settings:write', 'organization:update'],
     // The Organization page shows its sections only inside an organization.
     organizations: [{ id: 'org-alpha', name: 'Alpha', slug: 'alpha' }],
   },
@@ -101,6 +101,14 @@ function organizationsOf(email) {
   return ACCOUNTS[email].organizations ?? [];
 }
 
+/** The account's organizations as its session sees them, with any rename applied. */
+function organizationsForSession(session) {
+  return organizationsOf(session.email).map((organization) => ({
+    ...organization,
+    name: session.organizationNames[organization.id] ?? organization.name,
+  }));
+}
+
 const sessions = new Map();
 const pendingChallenges = new Map();
 /** Whether admin routes demand a session; off for the passes that run with the gate disabled. */
@@ -115,6 +123,8 @@ function createSession(email, twoFactorEnabled) {
     activeOrganizationId: organizationsOf(email)[0]?.id ?? null,
     // The organization-settings default, held on the session so tests running in parallel never share it.
     localRecord: 'full',
+    // Renames made through `/organization/update`, held on the session for the same reason.
+    organizationNames: {},
   };
 }
 
@@ -213,12 +223,12 @@ async function respondToAuth(request, response, pathname) {
       return true;
 
     case 'GET /organization/list':
-      sendJson(response, 200, session ? organizationsOf(session.email) : []);
+      sendJson(response, 200, session ? organizationsForSession(session) : []);
       return true;
 
     case 'GET /organization/get-full-organization': {
       const organization = session
-        ? organizationsOf(session.email).find(({ id }) => id === session.activeOrganizationId)
+        ? organizationsForSession(session).find(({ id }) => id === session.activeOrganizationId)
         : undefined;
 
       sendJson(
@@ -232,7 +242,7 @@ async function respondToAuth(request, response, pathname) {
     case 'POST /organization/set-active': {
       const { organizationId } = await readJsonBody(request);
       const organization = session
-        ? organizationsOf(session.email).find((candidate) => candidate.id === organizationId)
+        ? organizationsForSession(session).find((candidate) => candidate.id === organizationId)
         : undefined;
 
       if (!organization) {
@@ -242,6 +252,32 @@ async function respondToAuth(request, response, pathname) {
 
       session.activeOrganizationId = organization.id;
       sendJson(response, 200, { ...organization, members: [], invitations: [] });
+      return true;
+    }
+
+    case 'POST /organization/update': {
+      const { data } = await readJsonBody(request);
+      const active = session
+        ? organizationsForSession(session).find(({ id }) => id === session.activeOrganizationId)
+        : undefined;
+
+      if (!active) {
+        sendAuthError(response, 403, 'NOT_A_MEMBER', 'You are not a member of this organization');
+        return true;
+      }
+
+      if ((ACCOUNTS[session.email].withoutPermissions ?? []).includes('organization:update')) {
+        sendAuthError(
+          response,
+          403,
+          'YOU_ARE_NOT_ALLOWED_TO_UPDATE_THIS_ORGANIZATION',
+          'You are not allowed to update this organization',
+        );
+        return true;
+      }
+
+      session.organizationNames[active.id] = data.name;
+      sendJson(response, 200, { ...active, name: data.name, members: [], invitations: [] });
       return true;
     }
 
