@@ -324,6 +324,7 @@ export const createHarness = (options: HarnessOptions = {}) => {
       .fn()
       .mockResolvedValue({ documentExpiry: null, acceptedAgreementKeys: [] }),
     setDocumentExpiry: jest.fn().mockResolvedValue(undefined),
+    setKeptData: jest.fn().mockResolvedValue(undefined),
   } as unknown as jest.Mocked<CustomersRepository>;
 
   const customerDataDeliveriesRepository = {

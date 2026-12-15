@@ -21,6 +21,7 @@ import { ConnectorEntity } from './entity/connector.entity';
 import { OtpChallengeEntity } from './entity/otp-challenge.entity';
 import { OtpChallengesConnection } from './otp-challenges.connection';
 import { OtpChallengesRepository } from './otp-challenges.repository';
+import { ConductorCustomerDataConnector } from './adapters/built-in/conductor-customer-data.connector';
 import { HttpCustomerDataConnector } from './adapters/built-in/http-customer-data.connector';
 import { ObjectStorageCustomerDataConnector } from './adapters/built-in/object-storage-customer-data.connector';
 import { HttpRequestConnector } from './adapters/built-in/http-request.connector';
@@ -78,6 +79,7 @@ import { WorkflowConnectorExecutorService } from './workflow-connector-executor.
 
 /** Production-grade adapters shipped with the engine. */
 const BUILT_IN_CONNECTOR_ADAPTER_PROVIDERS = [
+  ConductorCustomerDataConnector,
   HttpCustomerDataConnector,
   HttpRequestConnector,
   ObjectStorageCustomerDataConnector,

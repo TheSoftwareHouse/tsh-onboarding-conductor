@@ -2948,6 +2948,85 @@ describe('OnboardingsService', () => {
         });
       });
 
+      describe('kept data', () => {
+        const kept = (keptData?: Record<string, unknown>) => ({ ...delivery, keptData });
+        const run = async (
+          deliveries: (typeof delivery)[],
+          current: Record<string, unknown> | null,
+        ) => {
+          const { harness } = createSubmitHarness(
+            WorkflowEvaluationResult.accepted(
+              {},
+              'send_customer_data',
+              nextState,
+              undefined,
+              deliveries,
+            ),
+            'customer-1',
+          );
+          harness.customersRepository.findById.mockResolvedValue({
+            keptData: current,
+          } as never);
+
+          await harness.service.submit('onboarding-id', {});
+
+          return harness;
+        };
+
+        it('overwrites mapped keys, keeps unmapped ones, writes an explicit null and skips absent keys', async () => {
+          const harness = await run([kept({ email: 'new@example.com', nickname: null })], {
+            email: 'old@example.com',
+            nickname: 'jj',
+            plan: 'pro',
+            phone: '1',
+          });
+
+          expect(harness.customersRepository.setKeptData).toHaveBeenCalledTimes(1);
+          expect(harness.customersRepository.setKeptData).toHaveBeenCalledWith(
+            manager,
+            'customer-1',
+            { email: 'new@example.com', nickname: null, plan: 'pro', phone: '1' },
+            expect.any(Date),
+          );
+        });
+
+        it('starts from an empty record and merges several deliveries in order with one write', async () => {
+          const harness = await run([kept({ a: 1, b: 1 }), delivery, kept({ b: 2 })], null);
+
+          expect(harness.customersRepository.findById).toHaveBeenCalledTimes(1);
+          expect(harness.customersRepository.setKeptData).toHaveBeenCalledTimes(1);
+          expect(harness.customersRepository.setKeptData).toHaveBeenCalledWith(
+            manager,
+            'customer-1',
+            { a: 1, b: 2 },
+            expect.any(Date),
+          );
+        });
+
+        it('takes the advisory lock before the row lock', async () => {
+          const harness = await run([kept({ a: 1 })], null);
+          const { lockCustomerVerification, findById } = harness.customersRepository;
+
+          expect(lockCustomerVerification).toHaveBeenCalledWith(manager, 'customer-1');
+          expect(findById).toHaveBeenCalledWith(
+            manager,
+            expect.any(String),
+            'customer-1',
+            'pessimistic_write',
+          );
+          expect(lockCustomerVerification.mock.invocationCallOrder[0]).toBeLessThan(
+            findById.mock.invocationCallOrder[0],
+          );
+        });
+
+        it('does not touch the customer when no delivery carries kept data', async () => {
+          const harness = await run([delivery], { a: 1 });
+
+          expect(harness.customersRepository.findById).not.toHaveBeenCalled();
+          expect(harness.customersRepository.setKeptData).not.toHaveBeenCalled();
+        });
+      });
+
       it('writes nothing when the step parks', async () => {
         const { harness } = createSubmitHarness(
           WorkflowEvaluationResult.parkedAsyncCallback({}, 'send_customer_data', nextState, {
