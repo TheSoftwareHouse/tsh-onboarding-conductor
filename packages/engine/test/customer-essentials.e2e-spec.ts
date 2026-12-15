@@ -25,11 +25,13 @@ const PROVIDER_ID = 'mock_async_callback';
 const CONNECTOR_ID = 'http_customer_data';
 const WEBHOOK_ROUTE_PREFIX = '/v1/webhooks/';
 const DAY_MS = 24 * 60 * 60 * 1000;
+const ENVELOPE_MARKER = '__tsh_enc';
 
 type CallbackExpiry = { expiresAt: string } | { termless: true };
 type CallbackStatus = 'accepted' | 'rejected';
 type Parked = { onboardingId: string; customerId: string; providerReference: string };
 type AuditRow = { metadata: Record<string, unknown> };
+type StoredExpiry = { document_expiry: Record<string, unknown> | null };
 
 const isoDay = (daysFromNow: number): string =>
   new Date(Date.now() + daysFromNow * DAY_MS).toISOString().slice(0, 10);
@@ -165,6 +167,29 @@ describe('customer essentials kept after a drop (e2e)', () => {
         where: { resourceId: customerId, action: 'customer.document_expiry_recorded' },
         order: { occurredAt: 'ASC', id: 'ASC' },
       }) as Promise<AuditRow[]>;
+
+  /**
+   * Both stored expiries exactly as they sit in the database, bypassing the transformer, so a write
+   * that skipped encryption shows up as plain JSON.
+   */
+  const readStoredExpiries = async (onboardingId: string, customerId: string) => {
+    const [onboarding] = await query<StoredExpiry>(
+      'SELECT document_expiry FROM onboardings WHERE id = $1',
+      [onboardingId],
+    );
+    const [customer] = await query<StoredExpiry>(
+      'SELECT document_expiry FROM customers WHERE id = $1',
+      [customerId],
+    );
+
+    return { onboarding: onboarding.document_expiry, customer: customer.document_expiry };
+  };
+
+  const expectSealed = (stored: Record<string, unknown> | null, expiryDay: string) => {
+    expect(stored).not.toBeNull();
+    expect(ENVELOPE_MARKER in stored!).toBe(true);
+    expect(JSON.stringify(stored)).not.toContain(expiryDay);
+  };
 
   const getCustomer = async (customerId: string) =>
     (await http().get(`/v1/admin/customers/${customerId}`).expect(200)).body as {
@@ -365,6 +390,11 @@ describe('customer essentials kept after a drop (e2e)', () => {
 
     expect(audit).toHaveLength(1);
     expect(audit[0].metadata).toEqual({ onboardingId });
+
+    const stored = await readStoredExpiries(onboardingId, customerId);
+
+    expectSealed(stored.onboarding, expiryDay);
+    expectSealed(stored.customer, expiryDay);
   });
 
   it('routes a follow-up onboarding to long_validity for a far-future expiry', async () => {
@@ -432,6 +462,11 @@ describe('customer essentials kept after a drop (e2e)', () => {
 
     expect(audit).toHaveLength(1);
     expect(audit[0].metadata).toEqual({ onboardingId: parked.onboardingId });
+
+    const stored = await readStoredExpiries(parked.onboardingId, parked.customerId);
+
+    expectSealed(stored.onboarding, expiryDay);
+    expectSealed(stored.customer, expiryDay);
   });
 
   it('keeps the old value when an approved callback carries no expiry', async () => {
