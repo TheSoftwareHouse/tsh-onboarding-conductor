@@ -794,7 +794,11 @@ function respondToCustomerDetail(customerId, section, response) {
       documentExpiry: customer.documentExpiry,
     });
   } else if (section === 'data') {
-    sendJson(response, 200, { customerId: customer.id, onboardings: details.data });
+    sendJson(response, 200, {
+      customerId: customer.id,
+      keptData: details.keptData ?? null,
+      onboardings: details.data,
+    });
   } else {
     sendJson(response, 200, { items: details[section] });
   }
