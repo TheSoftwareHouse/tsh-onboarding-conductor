@@ -33,6 +33,8 @@ vi.mock('@/services/auth/auth-client', () => ({
     signIn: { social: vi.fn(), email: mockedSignInEmail },
     twoFactor: { verifyTotp: vi.fn(), verifyBackupCode: vi.fn() },
     resetPassword: vi.fn(),
+    changePassword: vi.fn(),
+    signOut: vi.fn(),
   },
 }));
 
@@ -43,6 +45,7 @@ const MEMBER_ACCESS: AdminSession = {
   organizationId: 'org-1',
   organizationRole: 'manager',
   permissions: ['workflow:read'],
+  passwordChangeRequired: false,
 };
 
 let queryClient: QueryClient;
@@ -152,6 +155,17 @@ describe('AuthGate', () => {
     renderGate();
 
     expect(await screen.findByRole('button', { name: 'Retry' })).toBeInTheDocument();
+    expect(screen.queryByText('admin table')).not.toBeInTheDocument();
+  });
+
+  it('holds an operator who must change their password on that screen, without the panel', async () => {
+    mockedFetchAdminSession.mockResolvedValue({ ...MEMBER_ACCESS, passwordChangeRequired: true });
+
+    renderGate();
+
+    expect(
+      await screen.findByRole('heading', { name: 'Change your password' }),
+    ).toBeInTheDocument();
     expect(screen.queryByText('admin table')).not.toBeInTheDocument();
   });
 

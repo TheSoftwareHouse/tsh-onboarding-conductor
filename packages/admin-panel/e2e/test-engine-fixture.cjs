@@ -854,6 +854,7 @@ function respondToAdminSession(request, response) {
     permissions: ADMIN_PERMISSIONS.filter(
       (permission) => !(ACCOUNTS[session.email].withoutPermissions ?? []).includes(permission),
     ),
+    passwordChangeRequired: false,
   });
 }
 

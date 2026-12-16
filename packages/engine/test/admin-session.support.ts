@@ -119,6 +119,21 @@ export async function signIn(
   return setCookie.map((cookie) => cookie.split(';')[0]).join('; ');
 }
 
+/** Replaces the signed-in operator's password through better-auth, as the panel's first-sign-in screen does. */
+export async function changePassword(
+  app: INestApplication,
+  cookie: string,
+  currentPassword: string,
+  newPassword: string,
+): Promise<void> {
+  await request(app.getHttpServer())
+    .post('/v1/auth/change-password')
+    .set('Cookie', cookie)
+    .set('Origin', process.env.ADMIN_PANEL_ORIGIN as string)
+    .send({ currentPassword, newPassword })
+    .expect(200);
+}
+
 /** Removes every operator and organization `createOperator` made; sessions and members cascade. */
 export async function deleteOperators(app: INestApplication): Promise<void> {
   const pool = poolOf(app);

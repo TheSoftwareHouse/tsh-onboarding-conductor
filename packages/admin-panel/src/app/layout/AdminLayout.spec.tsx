@@ -28,6 +28,7 @@ function LayoutWithAccess() {
         organizationId: 'org-1',
         organizationRole: 'admin',
         permissions: [...ENGINE_PERMISSIONS],
+        passwordChangeRequired: false,
       }}
     >
       <AdminLayout />

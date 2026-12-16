@@ -31,6 +31,7 @@ const MEMBER_ACCESS: AdminSession = {
   organizationId: 'org-1',
   organizationRole: 'manager',
   permissions: [],
+  passwordChangeRequired: false,
 };
 
 function renderBar(access: Partial<AdminSession> = {}) {

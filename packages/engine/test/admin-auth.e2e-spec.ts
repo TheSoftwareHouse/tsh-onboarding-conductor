@@ -8,6 +8,7 @@ import { Client, type Pool } from 'pg';
 import request from 'supertest';
 import { startE2eServer } from './e2e-server';
 import {
+  changePassword,
   createOperator,
   OPERATOR_EMAIL_DOMAIN,
   OPERATOR_PASSWORD,
@@ -792,21 +793,45 @@ describe('Admin endpoint authentication (e2e)', () => {
         expect(await findDefaultOrganizationRoles()).toEqual([{ role: 'admin' }]);
       }, 90000);
 
-      it('lets the seeded superadmin invite an operator into the default organization', async () => {
+      it('holds the seeded superadmin to a password change, then lets them invite into the default organization', async () => {
         const cookie = await signIn(app, seedEmail, OPERATOR_PASSWORD);
         const { rows } = await pool.query(
           'SELECT "id" FROM auth."organization" ORDER BY "createdAt", "id" LIMIT 1',
         );
+        const invite = () =>
+          request(app.getHttpServer())
+            .post('/v1/auth/organization/invite-member')
+            .set('Cookie', cookie)
+            .send({
+              email: `${randomUUID()}@${OPERATOR_EMAIL_DOMAIN}`,
+              role: 'manager',
+              organizationId: rows[0].id,
+            });
 
-        await request(app.getHttpServer())
-          .post('/v1/auth/organization/invite-member')
+        const session = await request(app.getHttpServer())
+          .get('/v1/admin/session')
           .set('Cookie', cookie)
-          .send({
-            email: `${randomUUID()}@${OPERATOR_EMAIL_DOMAIN}`,
-            role: 'manager',
-            organizationId: rows[0].id,
-          })
           .expect(200);
+        expect(session.body.passwordChangeRequired).toBe(true);
+
+        const engineRefusal = await request(app.getHttpServer())
+          .get('/v1/admin/workflows')
+          .set('Cookie', cookie)
+          .expect(403);
+        expect(engineRefusal.body.code).toBe('ADMIN_PASSWORD_CHANGE_REQUIRED');
+
+        const authRefusal = await invite().expect(403);
+        expect(authRefusal.body.code).toBe('PASSWORD_CHANGE_REQUIRED');
+
+        await changePassword(app, cookie, OPERATOR_PASSWORD, `${OPERATOR_PASSWORD}-changed`);
+
+        const changed = await request(app.getHttpServer())
+          .get('/v1/admin/session')
+          .set('Cookie', cookie)
+          .expect(200);
+        expect(changed.body.passwordChangeRequired).toBe(false);
+
+        await invite().expect(200);
       });
     });
   });

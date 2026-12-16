@@ -47,6 +47,7 @@ function renderSidebar(role: 'user' | 'superadmin', access: Partial<AdminSession
           organizationId: 'org-1',
           organizationRole: 'manager',
           permissions: [],
+          passwordChangeRequired: false,
           ...access,
         }}
       >
