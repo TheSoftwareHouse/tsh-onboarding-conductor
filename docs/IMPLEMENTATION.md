@@ -2208,7 +2208,9 @@ it does not map stays. Every mapped source must be answered: the step accepts `f
 and a mapped field missing from the collected data fails the step before the adapter runs. An
 explicit `null` is written. An acknowledged keep is merged even when a later slot of the step
 rejects, as acknowledged HTTP and file deliveries are recorded. Within one step deliveries merge in slot order; across onboardings the
-one that commits last wins.
+one that commits last wins. A mapped `file` field keeps only the document's reference, as the
+collected data holds it; nothing refuses the mapping, but the `essentials` drop erases the document
+(`LocalRecordDropService.eraseDocuments`), so after it the kept reference points at nothing.
 
 **Storage.** `customers.kept_data` is an encrypted `jsonb` object (`{ <payload key>: <value> }`;
 `NULL` means nothing kept) and `customers.kept_data_updated_at` a `timestamptz`, both added nullable

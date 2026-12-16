@@ -192,6 +192,7 @@ Later steps and later onboardings of the same customer update the record, they d
 - A key the step maps overwrites the stored value. A key it does not map stays as it was.
 - Every mapped field must be answered. A mapped field missing from the collected data fails the step, so map only required fields. A value of `null` is written.
 - When two onboardings of one customer write the same key, the one that commits last wins.
+- Map values, not files. A `file` field keeps only the uploaded document's reference, never the file, and with `localRecord: essentials` the document itself is erased when the onboarding finishes, so the kept reference leads nowhere.
 
 Kept data is not part of the onboarding's collected data, so `localRecord: essentials` drops that data and leaves the kept data in place. In the example, `fullName`, `city` and `note` are gone from the onboarding once it finishes, and `name`, `city` and `note` stay on the customer.
 

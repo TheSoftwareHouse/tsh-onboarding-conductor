@@ -57,6 +57,10 @@ the "no customer, no send" rule, the delivery record and the failure policy.
      commits last wins.
    - Like an HTTP or file delivery, an acknowledged keep is recorded even when a later slot of the
      same step rejects or ends the onboarding invalid: the data was kept, so the customer keeps it.
+   - The adapter keeps the value the collected data holds. For a `file` field that is the uploaded
+     document's reference, not the file. The mapping does not refuse it, but `localRecord:
+essentials` erases the onboarding's documents, so after the drop the kept reference points at
+     nothing. Workflows map values, not files.
 6. **Read side (D3).**
    - `GET /v1/admin/customers/:id/data` gains `keptData`: `null`, or `{ fields, updatedAt }` with
      `fields` as `{ key, label, value }`, like the per-onboarding fields.
