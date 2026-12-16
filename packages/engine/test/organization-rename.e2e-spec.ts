@@ -42,13 +42,13 @@ describe('organization rename through better-auth (e2e)', () => {
     return app;
   };
 
-  // Without `organizationId` (the panel's body), better-auth targets the session's active organization.
-  const rename = (operator: Operator, name: string, organizationId?: string) =>
+  // Names the organization under test, as the panel's body does.
+  const rename = (operator: Operator, name: string) =>
     request(getApp().getHttpServer())
       .post(UPDATE_ROUTE)
       .set('Cookie', operator.cookie)
       .set('Origin', PANEL_ORIGIN)
-      .send({ data: { name }, organizationId });
+      .send({ data: { name }, organizationId: admin.organizationId });
 
   const readName = async (): Promise<string> => {
     const { rows } = await pool.query('SELECT "name" FROM auth."organization" WHERE "id" = $1', [
@@ -134,11 +134,7 @@ describe('organization rename through better-auth (e2e)', () => {
   });
 
   it('refuses an admin of another organization naming this one, and leaves the name unchanged', async () => {
-    const response = await rename(
-      otherAdmin,
-      'Renamed from outside',
-      admin.organizationId ?? undefined,
-    );
+    const response = await rename(otherAdmin, 'Renamed from outside');
 
     expect(response.status).toBe(400);
     expect(response.body).toMatchObject({ code: 'USER_IS_NOT_A_MEMBER_OF_THE_ORGANIZATION' });

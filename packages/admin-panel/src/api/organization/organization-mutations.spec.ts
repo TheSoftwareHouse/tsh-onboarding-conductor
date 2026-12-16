@@ -65,9 +65,11 @@ describe('organizationMutations', () => {
   });
 
   it('renames across the module boundary', async () => {
-    await organizationMutations.rename().mutationFn?.('Acme', CONTEXT);
+    await organizationMutations
+      .rename()
+      .mutationFn?.({ organizationId: 'org-1', name: 'Acme' }, CONTEXT);
 
-    expect(renameOrganization).toHaveBeenCalledWith('Acme');
+    expect(renameOrganization).toHaveBeenCalledWith('org-1', 'Acme');
   });
 
   it('declares no meta on the sign-up and accept writes', () => {

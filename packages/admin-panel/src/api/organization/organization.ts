@@ -27,9 +27,10 @@ export type OrganizationInvitation = ActiveOrganization['invitations'][number];
 
 type InviteRole = Parameters<typeof authClient.organization.inviteMember>[0]['role'];
 
-export function renameOrganization(name: string) {
+/** Targets the organization on screen, not the session's active one, which another tab may have switched. */
+export function renameOrganization(organizationId: string, name: string) {
   return unwrap(
-    authClient.organization.update({ data: { name } }),
+    authClient.organization.update({ organizationId, data: { name } }),
     'Unable to rename the organization.',
   );
 }

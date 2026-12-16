@@ -24,7 +24,8 @@ export const organizationMutations = {
   // better-auth's client refreshes its own `useListOrganizations` store after `/organization/update`.
   rename: () =>
     mutationOptions({
-      mutationFn: (name: string) => renameOrganization(name),
+      mutationFn: (variables: { organizationId: string; name: string }) =>
+        renameOrganization(variables.organizationId, variables.name),
       meta: {
         awaits: refreshOrganization,
         invalidates: [platformQueries.organizations().queryKey] as const,

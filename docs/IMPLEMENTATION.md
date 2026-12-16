@@ -4281,7 +4281,8 @@ name (email when there is none) with the role label under it: Super admin, Admin
 
 The Organization page opens with a **General** section: the organization's name and ID. An operator with
 `organization:update` edits the name in a form (Save, Discard changes; a blank name is refused in the panel, and a toast reports the
-outcome); one without it sees the name and ID as text. No parent organization is shown. The page continues with a **Customer data** section behind `settings:read` (`PermissionGate fallback="hidden"`, so the
+outcome); one without it sees the name and ID as text. The save sends the displayed organization's `organizationId`, so a tab
+that another tab has switched away from still renames the organization it shows. No parent organization is shown. The page continues with a **Customer data** section behind `settings:read` (`PermissionGate fallback="hidden"`, so the
 query never fires without it), between the invite form and Members. It reads `GET /v1/admin/organization/settings` and shows the organization's default
 for what is kept once customer data is sent on (`LocalRecordSetting`, `useLocalRecordSetting`, `src/api/organization-settings/`). An
 operator with `settings:write` gets a select, "Keep the full record" or "Keep essentials only", applied on change, with a toast for

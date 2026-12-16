@@ -58,7 +58,7 @@ describe('GeneralSection', () => {
     await user.type(input, '  Globex  ');
     await user.click(screen.getByRole('button', { name: 'Save' }));
 
-    await waitFor(() => expect(renameOrganization).toHaveBeenCalledWith('Globex'));
+    await waitFor(() => expect(renameOrganization).toHaveBeenCalledWith('org-1', 'Globex'));
     await waitFor(() => expect(mockedSuccessToast).toHaveBeenCalledWith('Organization renamed'));
     expect(screen.getByText('org-1')).toBeInTheDocument();
     expect(input).toHaveValue('Globex');

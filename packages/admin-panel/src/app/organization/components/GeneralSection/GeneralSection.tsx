@@ -34,13 +34,16 @@ export function GeneralSection({ organization, canRename }: GeneralSectionProps)
   const resetName = (name: string) => reset({ name }, { keepDirtyValues: false });
 
   const submit = handleSubmit((values) => {
-    renameMutation.mutate(values.name, {
-      onSuccess: () => {
-        resetName(values.name);
-        showSuccessToast('Organization renamed');
+    renameMutation.mutate(
+      { organizationId: organization.id, name: values.name },
+      {
+        onSuccess: () => {
+          resetName(values.name);
+          showSuccessToast('Organization renamed');
+        },
+        onError: (error) => showErrorToast('Organization not renamed', error.message),
       },
-      onError: (error) => showErrorToast('Organization not renamed', error.message),
-    });
+    );
   });
 
   const actionsDisabled = !formState.isDirty || renameMutation.isPending;

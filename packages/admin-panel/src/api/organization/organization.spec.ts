@@ -65,14 +65,17 @@ describe('organization', () => {
   it('renames the organization with the new name', async () => {
     mockedUpdate.mockResolvedValue({ data: { id: 'org-1', name: 'Acme' }, error: null });
 
-    await expect(renameOrganization('Acme')).resolves.toEqual({ id: 'org-1', name: 'Acme' });
-    expect(mockedUpdate).toHaveBeenCalledWith({ data: { name: 'Acme' } });
+    await expect(renameOrganization('org-1', 'Acme')).resolves.toEqual({
+      id: 'org-1',
+      name: 'Acme',
+    });
+    expect(mockedUpdate).toHaveBeenCalledWith({ organizationId: 'org-1', data: { name: 'Acme' } });
   });
 
   it('turns a refused rename into an ApiError', async () => {
     mockedUpdate.mockResolvedValue({ data: null, error: { status: 403, code: 'FORBIDDEN' } });
 
-    await expect(renameOrganization('Acme')).rejects.toMatchObject({
+    await expect(renameOrganization('org-1', 'Acme')).rejects.toMatchObject({
       message: 'Unable to rename the organization.',
       status: 403,
     });

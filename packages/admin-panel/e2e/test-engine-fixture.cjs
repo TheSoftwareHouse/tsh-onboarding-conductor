@@ -256,9 +256,11 @@ async function respondToAuth(request, response, pathname) {
     }
 
     case 'POST /organization/update': {
-      const { data } = await readJsonBody(request);
+      // Like better-auth: the named organization, else the session's active one.
+      const { organizationId, data } = await readJsonBody(request);
+      const targetId = organizationId || session?.activeOrganizationId;
       const active = session
-        ? organizationsForSession(session).find(({ id }) => id === session.activeOrganizationId)
+        ? organizationsForSession(session).find(({ id }) => id === targetId)
         : undefined;
 
       if (!active) {
