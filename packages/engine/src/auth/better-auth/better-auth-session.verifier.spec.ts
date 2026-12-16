@@ -66,3 +66,31 @@ describe('BetterAuthSessionVerifier.hasPermission', () => {
     ).rejects.toBeInstanceOf(AdminSessionVerifierUnavailableError);
   });
 });
+
+describe('BetterAuthSessionVerifier.resolve', () => {
+  const resolve = (user: Record<string, unknown>) =>
+    new BetterAuthSessionVerifier({
+      api: {
+        getSession: jest.fn().mockResolvedValue({
+          user: { id: 'user-1', email: 'anna@tsh.io', role: 'superadmin', ...user },
+          session: { activeOrganizationId: 'org-1' },
+        }),
+      },
+    } as unknown as BetterAuthInstance).resolve({});
+
+  it('carries the first-sign-in flag', async () => {
+    await expect(resolve({ mustChangePassword: true })).resolves.toEqual({
+      userId: 'user-1',
+      email: 'anna@tsh.io',
+      platformRole: 'superadmin',
+      activeOrganizationId: 'org-1',
+      passwordChangeRequired: true,
+    });
+  });
+
+  it.each([false, null, undefined])('reads %p as no change due', async (flag) => {
+    await expect(resolve({ mustChangePassword: flag })).resolves.toMatchObject({
+      passwordChangeRequired: false,
+    });
+  });
+});

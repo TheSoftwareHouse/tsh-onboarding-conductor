@@ -53,6 +53,7 @@ export class AdminSessionController {
         organizationId: null,
         organizationRole: null,
         permissions: listPermissions(ADMIN_PERMISSION_STATEMENTS),
+        passwordChangeRequired: false,
       };
     }
 
@@ -67,6 +68,7 @@ export class AdminSessionController {
       organizationId: session.activeOrganizationId,
       organizationRole,
       permissions: organizationRole ? listPermissions(this.roleStatements[organizationRole]) : [],
+      passwordChangeRequired: session.passwordChangeRequired,
     };
   }
 

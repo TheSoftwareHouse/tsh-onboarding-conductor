@@ -12,13 +12,21 @@ const SUPERADMIN_DISPLAY_NAME = 'Superadmin';
 /** The admin plugin's server-side `createUser`, which the base instance type does not carry. */
 type CreateUserApi = {
   createUser(input: {
-    body: { email: string; password: string; name: string; role: string };
+    body: {
+      email: string;
+      password: string;
+      name: string;
+      role: string;
+      data: { mustChangePassword: boolean };
+    };
   }): Promise<unknown>;
 };
 
 /**
- * Creates the first superadmin from `AUTH_SUPERADMIN_EMAIL` / `AUTH_SUPERADMIN_PASSWORD`; the
- * reconcile after it makes every super admin `admin` of the default organization, so they can invite.
+ * Creates the first superadmin from `AUTH_SUPERADMIN_EMAIL` / `AUTH_SUPERADMIN_PASSWORD`, flagged to
+ * change that password at first sign-in, and refuses to start when no active superadmin exists and
+ * the pair is unset (ADR 0074); the reconcile after it makes every super admin `admin` of the
+ * default organization, so they can invite.
  */
 @Injectable()
 export class SuperadminSeedService implements OnApplicationBootstrap {
@@ -45,9 +53,7 @@ export class SuperadminSeedService implements OnApplicationBootstrap {
     if (
       this.configService.get<AppMode>('MODE') === AppMode.WORKER_ONLY ||
       !this.auth ||
-      !this.pool ||
-      !email ||
-      !password
+      !this.pool
     ) {
       return;
     }
@@ -62,6 +68,13 @@ export class SuperadminSeedService implements OnApplicationBootstrap {
       return;
     }
 
+    // Sign-up is invite-only, so with no superadmin and no seed nobody could ever sign in.
+    if (!email || !password) {
+      throw new Error(
+        'AUTH_SUPERADMIN_EMAIL and AUTH_SUPERADMIN_PASSWORD are required while no active superadmin exists',
+      );
+    }
+
     if (await this.emailExists(this.pool, email)) {
       this.logger.warn(`Superadmin seed skipped: ${email} already exists and is not a superadmin`);
 
@@ -71,7 +84,14 @@ export class SuperadminSeedService implements OnApplicationBootstrap {
     try {
       // No request, so the invite-only hook treats this as a server-side creation.
       await (this.auth.api as unknown as CreateUserApi).createUser({
-        body: { email, password, name: SUPERADMIN_DISPLAY_NAME, role: SUPERADMIN_ROLE },
+        // The password sits in the deployment's configuration, so it is replaced at first sign-in.
+        body: {
+          email,
+          password,
+          name: SUPERADMIN_DISPLAY_NAME,
+          role: SUPERADMIN_ROLE,
+          data: { mustChangePassword: true },
+        },
       });
     } catch (error) {
       // Another replica seeding at the same moment wins the unique email; anything else is real.

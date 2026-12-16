@@ -9,6 +9,7 @@ import {
 } from './admin-session.guard';
 import type { AdminPermission } from './domain/admin-permissions';
 import { AdminOriginRefusedException } from './errors/admin-origin-refused.exception';
+import { AdminPasswordChangeRequiredException } from './errors/admin-password-change-required.exception';
 import { AdminPermissionMissingException } from './errors/admin-permission-missing.exception';
 import { AdminSessionRequiredException } from './errors/admin-session-required.exception';
 import { AuthUnavailableException } from './errors/auth-unavailable.exception';
@@ -31,12 +32,16 @@ export function AdminRoute(
       AdminSessionRequiredException,
       AdminOriginRefusedException,
       AdminPermissionMissingException,
+      AdminPasswordChangeRequiredException,
       AuthUnavailableException,
     ),
   );
 }
 
-/** Marks a handler that needs only a valid operator session, whatever the operator's role. */
+/**
+ * Marks a handler that needs only a valid operator session, whatever the operator's role, and that
+ * an operator who must still change their password may call too (ADR 0074).
+ */
 export function AnyRoleAdminRoute(): MethodDecorator {
   return applyDecorators(
     SetMetadata(ADMIN_ANY_ROLE_METADATA, true),

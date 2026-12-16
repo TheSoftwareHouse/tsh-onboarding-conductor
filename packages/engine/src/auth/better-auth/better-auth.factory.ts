@@ -128,6 +128,9 @@ function createStoreLookups(pool: Pool) {
 
       return (rows[0]?.userId as string | undefined) ?? null;
     },
+    async clearMustChangePassword(userId: string) {
+      await pool.query('UPDATE "user" SET "mustChangePassword" = FALSE WHERE "id" = $1', [userId]);
+    },
     async deleteSessionsOf(userId: string) {
       await pool.query('DELETE FROM "session" WHERE "userId" = $1', [userId]);
     },
@@ -160,7 +163,12 @@ const ENDPOINT_GUARD_MESSAGES: Record<EndpointGuardRefusal, string> = {
   [EndpointGuardRefusal.LAST_SUPERADMIN]: 'At least one active superadmin must remain.',
   [EndpointGuardRefusal.SUPERADMIN_MEMBERSHIP]:
     "A super admin's membership follows their platform role.",
+  [EndpointGuardRefusal.PASSWORD_CHANGE_REQUIRED]:
+    'Change your password before doing anything else.',
 };
+
+/** The route that clears the first-sign-in flag once it succeeds (ADR 0074). */
+const CHANGE_PASSWORD_PATH = '/change-password';
 
 export async function createBetterAuth(
   configService: ConfigService,
@@ -252,6 +260,8 @@ export async function createBetterAuth(
       revokeSessionsOnPasswordReset: true,
       // Not awaited: `auditPasswordReset` never rejects and must not delay the reset.
       onPasswordReset: async ({ user }, request) => {
+        // A reset sets a password only its owner knows, which is all the first-sign-in change asks.
+        await store.clearMustChangePassword(user.id);
         void inFlight.track(
           auditPasswordReset(user, request, (event) => authChangeAudit.record(event)),
         );
@@ -266,6 +276,17 @@ export async function createBetterAuth(
             )}`,
           );
         });
+      },
+    },
+    user: {
+      additionalFields: {
+        // Set by the seed for the password it read from configuration (ADR 0074); never input.
+        mustChangePassword: {
+          type: 'boolean',
+          required: false,
+          defaultValue: false,
+          input: false,
+        },
       },
     },
     databaseHooks: {
@@ -341,6 +362,9 @@ export async function createBetterAuth(
                   activeOrganizationId:
                     (session.session as { activeOrganizationId?: string | null })
                       .activeOrganizationId ?? null,
+                  mustChangePassword:
+                    (session.user as { mustChangePassword?: boolean | null }).mustChangePassword ===
+                    true,
                 }
               : null;
           },
@@ -380,6 +404,15 @@ export async function createBetterAuth(
             : findPlatformRoleChange(ctx.path, ctx.body, ctx.context.returned);
 
         const beforeCall = beforeCalls.take(ctx.request);
+
+        if (ctx.path === CHANGE_PASSWORD_PATH && !(ctx.context.returned instanceof Error)) {
+          // Awaited: the panel reads the session again as soon as this answers.
+          const userId = ctx.context.session?.user.id;
+
+          if (userId) {
+            await store.clearMustChangePassword(userId);
+          }
+        }
 
         if (roleChange) {
           await inFlight.track(

@@ -17,6 +17,7 @@ import {
 import type { AdminPermission } from './domain/admin-permissions';
 import { AdminOriginRefusedException } from './errors/admin-origin-refused.exception';
 import { AdminPermissionMissingException } from './errors/admin-permission-missing.exception';
+import { AdminPasswordChangeRequiredException } from './errors/admin-password-change-required.exception';
 import { AdminSessionRequiredException } from './errors/admin-session-required.exception';
 import { AuthUnavailableException } from './errors/auth-unavailable.exception';
 
@@ -30,6 +31,7 @@ const MEMBER: AdminSession = {
   email: 'anna@tsh.io',
   platformRole: null,
   activeOrganizationId: 'org-1',
+  passwordChangeRequired: false,
 };
 
 const MEMBER_IDENTITY = {
@@ -185,6 +187,41 @@ describe('AdminSessionGuard', () => {
       endpoint: ENDPOINT,
       operator: MEMBER_IDENTITY,
       requiredPermission: PERMISSIONS,
+    });
+  });
+
+  describe('an operator who must still change their password', () => {
+    const MUST_CHANGE: AdminSession = {
+      ...MEMBER,
+      platformRole: 'superadmin',
+      passwordChangeRequired: true,
+    };
+
+    it('answers 403 even for a superadmin and audits the refusal by its code', async () => {
+      const { sut, verifier, audit, request, context } = createSut({ session: MUST_CHANGE });
+
+      await expect(sut.canActivate(context)).rejects.toBeInstanceOf(
+        AdminPasswordChangeRequiredException,
+      );
+
+      expect(verifier.hasPermission).not.toHaveBeenCalled();
+      expect(request.adminSession?.userId).toBe('user-1');
+      expect(recorded(audit)).toEqual({
+        outcome: 'permission_missing',
+        endpoint: ENDPOINT,
+        operator: { ...MEMBER_IDENTITY, platformRole: 'superadmin' },
+        requiredPermission: 'ADMIN_PASSWORD_CHANGE_REQUIRED',
+      });
+    });
+
+    it('grants an any-role route, so the panel can read that the change is due', async () => {
+      const { sut, context } = createSut({
+        session: MUST_CHANGE,
+        permission: null,
+        anyRole: true,
+      });
+
+      await expect(sut.canActivate(context)).resolves.toBe(true);
     });
   });
 

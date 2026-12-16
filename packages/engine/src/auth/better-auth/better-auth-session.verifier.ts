@@ -14,7 +14,7 @@ import { loadBetterAuth, type BetterAuthInstance } from './load-better-auth';
 /** The slice of the instance's `api` this adapter calls; the plugin endpoints are not in the base type. */
 type SessionApi = {
   getSession(input: { headers: Headers }): Promise<{
-    user: { id: string; email: string; role?: string | null };
+    user: { id: string; email: string; role?: string | null; mustChangePassword?: boolean | null };
     session: { activeOrganizationId?: string | null };
   } | null>;
   hasPermission(input: {
@@ -57,6 +57,7 @@ export class BetterAuthSessionVerifier implements AdminSessionVerifierPort {
         email: user.email,
         platformRole: user.role ?? null,
         activeOrganizationId: session.activeOrganizationId ?? null,
+        passwordChangeRequired: user.mustChangePassword === true,
       };
     } catch (error) {
       throw toUnavailable(error);

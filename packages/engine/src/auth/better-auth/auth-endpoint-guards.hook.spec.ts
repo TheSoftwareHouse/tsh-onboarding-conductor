@@ -8,11 +8,51 @@ const lookups = (overrides: Partial<EndpointGuardLookups> = {}): EndpointGuardLo
   findUser: jest.fn().mockResolvedValue({ role: 'superadmin', banned: false }),
   countActiveSuperadminsExcept: jest.fn().mockResolvedValue(0),
   isGrantedMember: jest.fn().mockResolvedValue(false),
-  findCaller: jest.fn().mockResolvedValue({ userId: 'caller', activeOrganizationId: 'org-1' }),
+  findCaller: jest.fn().mockResolvedValue({
+    userId: 'caller',
+    activeOrganizationId: 'org-1',
+    mustChangePassword: false,
+  }),
   ...overrides,
 });
 
 describe('findEndpointGuardRefusal', () => {
+  describe('a caller who must still change their password', () => {
+    const mustChange = () =>
+      lookups({
+        findCaller: jest.fn().mockResolvedValue({
+          userId: 'caller',
+          activeOrganizationId: 'org-1',
+          mustChangePassword: true,
+        }),
+      });
+
+    it.each([
+      ['/admin/create-user', {}],
+      ['/admin/set-role', { userId: 'u2', role: 'superadmin' }],
+      ['/organization/invite-member', {}],
+      ['/two-factor/enable', undefined],
+    ])('refuses %s', async (path, body) => {
+      await expect(findEndpointGuardRefusal(path, body, mustChange())).resolves.toBe(
+        EndpointGuardRefusal.PASSWORD_CHANGE_REQUIRED,
+      );
+    });
+
+    it.each(['/get-session', '/change-password', '/sign-out'])('lets %s through', async (path) => {
+      await expect(findEndpointGuardRefusal(path, {}, mustChange())).resolves.toBeNull();
+    });
+
+    it('lets a call with no session through', async () => {
+      await expect(
+        findEndpointGuardRefusal(
+          '/sign-in/email',
+          {},
+          lookups({ findCaller: jest.fn().mockResolvedValue(null) }),
+        ),
+      ).resolves.toBeNull();
+    });
+  });
+
   describe('last superadmin', () => {
     it.each([
       ['/admin/set-role', { userId: 'u2', role: 'user' }],
