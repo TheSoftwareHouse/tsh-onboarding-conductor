@@ -1,14 +1,26 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiError } from '@/services/api/api-error';
-import { fetchActiveOrganization, inviteMember, removeMember, signUpInvitee } from './organization';
+import {
+  fetchActiveOrganization,
+  inviteMember,
+  removeMember,
+  renameOrganization,
+  signUpInvitee,
+} from './organization';
 
-const { mockedGetFullOrganization, mockedInviteMember, mockedRemoveMember, mockedSignUpEmail } =
-  vi.hoisted(() => ({
-    mockedSignUpEmail: vi.fn(),
-    mockedGetFullOrganization: vi.fn(),
-    mockedInviteMember: vi.fn(),
-    mockedRemoveMember: vi.fn(),
-  }));
+const {
+  mockedGetFullOrganization,
+  mockedInviteMember,
+  mockedRemoveMember,
+  mockedSignUpEmail,
+  mockedUpdate,
+} = vi.hoisted(() => ({
+  mockedSignUpEmail: vi.fn(),
+  mockedGetFullOrganization: vi.fn(),
+  mockedInviteMember: vi.fn(),
+  mockedRemoveMember: vi.fn(),
+  mockedUpdate: vi.fn(),
+}));
 
 vi.mock('@/services/auth/auth-client', () => ({
   authClient: {
@@ -17,6 +29,7 @@ vi.mock('@/services/auth/auth-client', () => ({
       getFullOrganization: mockedGetFullOrganization,
       inviteMember: mockedInviteMember,
       removeMember: mockedRemoveMember,
+      update: mockedUpdate,
     },
   },
 }));
@@ -46,6 +59,25 @@ describe('organization', () => {
       message: 'Not allowed',
       status: 403,
       code: 'ADMIN_PERMISSION_MISSING',
+    });
+  });
+
+  it('renames the organization with the new name', async () => {
+    mockedUpdate.mockResolvedValue({ data: { id: 'org-1', name: 'Acme' }, error: null });
+
+    await expect(renameOrganization('org-1', 'Acme')).resolves.toEqual({
+      id: 'org-1',
+      name: 'Acme',
+    });
+    expect(mockedUpdate).toHaveBeenCalledWith({ organizationId: 'org-1', data: { name: 'Acme' } });
+  });
+
+  it('turns a refused rename into an ApiError', async () => {
+    mockedUpdate.mockResolvedValue({ data: null, error: { status: 403, code: 'FORBIDDEN' } });
+
+    await expect(renameOrganization('org-1', 'Acme')).rejects.toMatchObject({
+      message: 'Unable to rename the organization.',
+      status: 403,
     });
   });
 

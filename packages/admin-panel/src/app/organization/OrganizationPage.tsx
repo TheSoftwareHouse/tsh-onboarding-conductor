@@ -10,6 +10,7 @@ import { LoadFailure } from '@/components/ui/LoadFailure/LoadFailure';
 import { PageHeader } from '@/components/ui/PageHeader/PageHeader';
 import { TableResults } from '@/components/ui/TableResults/TableResults';
 import { Typography } from '@/components/ui/Typography/Typography';
+import { GeneralSection } from './components/GeneralSection/GeneralSection';
 import { InvitationsTable } from './components/InvitationsTable/InvitationsTable';
 import { InviteForm } from './components/InviteForm/InviteForm';
 import { LocalRecordSetting } from './components/LocalRecordSetting/LocalRecordSetting';
@@ -92,6 +93,20 @@ export function OrganizationPage({ eyebrow, title }: AdminPageProps): ReactEleme
 
     body = (
       <div className="flex min-h-0 flex-1 flex-col gap-8 overflow-y-auto p-8">
+        <section aria-labelledby="organization-general-heading" className="flex flex-col gap-3">
+          <Typography
+            variant="caps-tiny"
+            as="h2"
+            id="organization-general-heading"
+            className="text-fg-3"
+          >
+            General
+          </Typography>
+          <GeneralSection
+            organization={organization}
+            canRename={canInOrganization('organization:update')}
+          />
+        </section>
         <PermissionGate requires="invitation:create" fallback="hidden">
           <section aria-labelledby="organization-invite-heading" className="flex flex-col gap-3">
             <Typography

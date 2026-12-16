@@ -692,6 +692,12 @@ made. The default is never copied into a workflow definition. Decision records
 [0065](decisions/0065-organization-local-record-default.md) and
 [0069](decisions/0069-local-record-per-send-step.md) have the reasoning.
 
+The organization's name is not an engine setting. It is changed through better-auth's
+`POST /v1/auth/organization/update`, from the Organization page's General section, and only by
+holders of `organization:update` (the `admin` role); a `manager` is refused with `403`. The change
+is audited as `auth.organization_updated`. The engine maps the `organization` table read-only
+([0054](decisions/0054-engine-data-belongs-to-an-organization.md)) and adds no route for it.
+
 ### Businesses
 
 A business is a row in `businesses`, owned by an organization and apart from any customer. A
@@ -4273,7 +4279,10 @@ page. A gated area's queries live inside the gate's children. The sidebar footer
 name (email when there is none) with the role label under it: Super admin, Admin or Manager (`src/lib/role-labels.ts`, also used by the role pickers).
 `agreement:write` gates the publish dialog on the Agreements pages (the panel has no control that links an agreement), and `customer:write` gates nothing yet, because the panel cannot change a customer.
 
-The Organization page opens with a **Customer data** section behind `settings:read` (`PermissionGate fallback="hidden"`, so the
+The Organization page opens with a **General** section: the organization's name and ID. An operator with
+`organization:update` edits the name in a form (Save, Discard changes; a blank name is refused in the panel, and a toast reports the
+outcome); one without it sees the name and ID as text. The save sends the displayed organization's `organizationId`, so a tab
+that another tab has switched away from still renames the organization it shows. No parent organization is shown. The page continues with a **Customer data** section behind `settings:read` (`PermissionGate fallback="hidden"`, so the
 query never fires without it), between the invite form and Members. It reads `GET /v1/admin/organization/settings` and shows the organization's default
 for what is kept once customer data is sent on (`LocalRecordSetting`, `useLocalRecordSetting`, `src/api/organization-settings/`). An
 operator with `settings:write` gets a select, "Keep the full record" or "Keep essentials only", applied on change, with a toast for
