@@ -30,6 +30,44 @@ describe('send-customer-data', () => {
     expect(step?.transitions).toEqual([{ status: 'success', target: 'done' }]);
   });
 
+  it('passes the connector config to the compiled declaration', () => {
+    const step = compileSend({
+      connector: { config: { format: 'csv' }, fieldMapping: { givenName: 'firstName' } },
+    });
+
+    expect(step?.connectors?.[0]).toEqual(
+      expect.objectContaining({
+        config: { format: 'csv' },
+        fieldMapping: { givenName: 'firstName' },
+      }),
+    );
+  });
+
+  it('passes a fallback entry config to its compiled declaration', () => {
+    const step = compileSend({
+      connector: {
+        fieldMapping: { givenName: 'firstName' },
+        fallback: [
+          {
+            id: 'object_storage_customer_data',
+            type: 'customer_data_delivery',
+            config: { format: 'json' },
+          },
+        ],
+      },
+    });
+
+    expect(step?.connectors?.[0].fallback?.[0]).toEqual(
+      expect.objectContaining({ id: 'object_storage_customer_data', config: { format: 'json' } }),
+    );
+  });
+
+  it('carries no config on the declaration when the author gives none', () => {
+    const step = compileSend({ connector: { fieldMapping: { givenName: 'firstName' } } });
+
+    expect(step?.connectors?.[0]).not.toHaveProperty('config');
+  });
+
   it.each([
     ['no fieldMapping', { connector: {} }],
     ['no connector block', {}],

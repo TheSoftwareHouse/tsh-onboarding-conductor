@@ -702,7 +702,8 @@ throws `CustomerDataDeliveryFailedException` (`ports/customer-data-delivery.ts`)
 with a `reason` of `timeout`, `network` or `status`. It returns neither `rejected` nor `invalidData`.
 The engine records an acknowledged delivery and audits a failed one by the connector type, so the
 adapter writes neither. [http-customer-data.connector.ts](../packages/engine/src/connectors/adapters/built-in/http-customer-data.connector.ts)
-is the reference.
+is the reference; [object-storage-customer-data.connector.ts](../packages/engine/src/connectors/adapters/built-in/object-storage-customer-data.connector.ts)
+is a second, which writes a file through `ObjectStoragePort.writeObject` and reads its `format` from the binding's `config`.
 
 Workflows then reach your adapter by its `id`, which a step's connector declaration names directly
 (`{"name": "...", "id": "smtp", "type": "email_delivery"}`). `fieldMapping` and
@@ -711,7 +712,7 @@ settled at load time: a source field must be written in the same step, or in a s
 passes through — except for an optional mapping, which is exempt from that second half precisely
 because it declares a source that may be absent. Nothing else in the engine changes.
 
-Adapters shipped today: `http_request`, `http_customer_data`, `sendgrid_email`, `smtp`, `smtp_email_otp`, `sumsub_kyc`,
+Adapters shipped today: `http_request`, `http_customer_data`, `object_storage_customer_data`, `sendgrid_email`, `smtp`, `smtp_email_otp`, `sumsub_kyc`,
 `twilio_sms_otp`, `veriff_kyc`, and the `mock_*` fixtures used by the example workflows. A one-time-code provider
 extends a base class instead of implementing the port: see
 [Add an OTP provider](#add-an-otp-provider).

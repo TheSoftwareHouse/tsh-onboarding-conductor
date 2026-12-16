@@ -13,7 +13,9 @@ import type {
   ObjectStoragePort,
   PromoteInspectedObjectInput,
   ReadObjectInput,
+  WriteObjectInput,
 } from './object-storage.port';
+import { ObjectStorageWriteError } from './errors/object-storage-write.error';
 
 type DetectedFileType = {
   ext: string;
@@ -219,6 +221,22 @@ export class S3ObjectStorageService implements ObjectStoragePort {
     );
   }
 
+  async writeObject(input: WriteObjectInput): Promise<void> {
+    try {
+      await this.s3Client.send(
+        new S3Commands.PutObjectCommand({
+          Bucket: input.bucket,
+          Key: input.objectKey,
+          Body: input.body,
+          ContentType: input.contentType,
+        }),
+        { abortSignal: AbortSignal.timeout(input.timeoutMs) },
+      );
+    } catch (error) {
+      throw toObjectStorageWriteError(error);
+    }
+  }
+
   private async sendWithTimeout<T>(
     command: S3Commands.HeadObjectCommand | S3Commands.GetObjectCommand,
     timeoutMs: number,
@@ -348,4 +366,18 @@ export class S3ObjectStorageService implements ObjectStoragePort {
 
     return { width, height };
   }
+}
+
+function toObjectStorageWriteError(error: unknown): ObjectStorageWriteError {
+  const { name, $metadata } = (error ?? {}) as {
+    name?: string;
+    $metadata?: { httpStatusCode?: number };
+  };
+  if (name === 'AbortError' || name === 'TimeoutError') {
+    return new ObjectStorageWriteError('timeout');
+  }
+  if (typeof $metadata?.httpStatusCode === 'number') {
+    return new ObjectStorageWriteError('status', $metadata.httpStatusCode);
+  }
+  return new ObjectStorageWriteError('network');
 }

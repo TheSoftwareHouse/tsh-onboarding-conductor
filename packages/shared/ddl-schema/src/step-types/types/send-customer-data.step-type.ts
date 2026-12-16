@@ -26,14 +26,14 @@ import type {
 } from '../step-type.port';
 
 /**
- * The slot: any `customer_data_delivery` adapter takes the same mapped payload, so the author only
- * adds the mapping, which is this step's whole meaning, and `http_customer_data` fills it unless
- * another is named. The adapter's own settings live in the connector settings, not in the step.
+ * The slot: any `customer_data_delivery` adapter takes the same mapped payload, and
+ * `http_customer_data` fills it unless another is named. The author adds the mapping, which is this step's whole meaning, and may add
+ * the adapter's own `config`, handed through unread.
  */
 const CUSTOMER_DATA_DELIVERY_SLOT: StepConnectorSlot = {
   types: [CUSTOMER_DATA_DELIVERY_CONNECTOR_TYPE],
   defaultId: 'http_customer_data',
-  extras: 'fieldMapping',
+  extras: 'all',
 };
 
 export type SendCustomerDataStepConfig = {
@@ -112,6 +112,9 @@ export const sendCustomerDataStepTypeDefinition = {
             type: connector.type,
             order: 1,
             fieldMapping: { ...connector.fieldMapping },
+            ...(Object.keys(connector.config).length === 0
+              ? {}
+              : { config: { ...connector.config } }),
             ...buildFailurePolicy(connector, (entry) => ({
               fieldMapping: { ...(entry.fieldMapping ?? connector.fieldMapping) },
               config: entry.config,

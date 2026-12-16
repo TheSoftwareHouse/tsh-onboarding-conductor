@@ -3,7 +3,13 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer, IncomingMessage, Server, ServerResponse } from 'node:http';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { HeadObjectCommand, S3Client } from '@aws-sdk/client-s3';
+import {
+  DeleteObjectCommand,
+  GetObjectCommand,
+  HeadObjectCommand,
+  ListObjectsV2Command,
+  S3Client,
+} from '@aws-sdk/client-s3';
 import { ValidationPipe } from '@nestjs/common';
 import { NestExpressApplication } from '@nestjs/platform-express';
 import { Test } from '@nestjs/testing';
@@ -20,6 +26,9 @@ const AUTHORIZATION = 'Bearer e2e-send-customer-data-token';
 const DROP_WORKFLOW_ID = 'send-customer-data-drop-e2e';
 const LATER_WORKFLOW_ID = 'send-customer-data-later-e2e';
 const CONTINUE_WORKFLOW_ID = 'send-customer-data-continue-e2e';
+const FILE_CONNECTOR_ID = 'object_storage_customer_data';
+const FILE_WORKFLOW_ID = 'send-customer-data-file-e2e';
+const FILE_ESSENTIALS_WORKFLOW_ID = 'send-customer-data-file-essentials-e2e';
 const SETTINGS_URL = '/v1/admin/organization/settings';
 const SHORT_TIMEOUT_MS = 300;
 const WAIT_TIMEOUT_MS = 5000;
@@ -117,6 +126,56 @@ const laterWorkflow = () =>
     registerStep('send'),
     sendStepWith('send', 'send_again', { localRecord: 'essentials' }),
     sendStepWith('send_again', 'approved'),
+    approvedStep,
+  ]);
+
+const fileFormStep = {
+  name: 'collect_name',
+  type: 'form',
+  config: {
+    fields: {
+      fullName: { type: 'text', required: true },
+      // Required: send-customer-data has no optional mapping, so a mapped field that was never
+      // submitted fails the send.
+      note: { type: 'text', required: true },
+    },
+  },
+  edges: { success: 'register' },
+};
+
+const fileSendStep = (
+  name: string,
+  format: 'json' | 'csv',
+  success: string,
+  localRecord?: 'essentials',
+) => ({
+  name,
+  type: 'send-customer-data',
+  config: {
+    connector: {
+      id: FILE_CONNECTOR_ID,
+      config: { format },
+      fieldMapping: { name: 'fullName', note: 'note' },
+    },
+    ...(localRecord && { localRecord }),
+  },
+  edges: { success },
+});
+
+const fileWorkflow = () =>
+  sendWorkflow(FILE_WORKFLOW_ID, [
+    fileFormStep,
+    registerStep('send_json'),
+    fileSendStep('send_json', 'json', 'send_csv'),
+    fileSendStep('send_csv', 'csv', 'approved'),
+    approvedStep,
+  ]);
+
+const fileEssentialsWorkflow = () =>
+  sendWorkflow(FILE_ESSENTIALS_WORKFLOW_ID, [
+    fileFormStep,
+    registerStep('send'),
+    fileSendStep('send', 'json', 'approved', 'essentials'),
     approvedStep,
   ]);
 
@@ -396,6 +455,8 @@ describe('send-customer-data (e2e)', () => {
       dropWorkflowSteps(agreementKey),
       laterWorkflow(),
       continueWorkflow(),
+      fileWorkflow(),
+      fileEssentialsWorkflow(),
     ];
 
     for (const workflow of workflows) {
@@ -469,9 +530,18 @@ describe('send-customer-data (e2e)', () => {
         ]);
       }
 
-      await dataSource.query('DELETE FROM connectors WHERE id = $1', [CONNECTOR_ID]);
+      await dataSource.query('DELETE FROM connectors WHERE id = ANY($1::text[])', [
+        [CONNECTOR_ID, FILE_CONNECTOR_ID],
+      ]);
       await dataSource.query('DELETE FROM workflows WHERE key = ANY($1::text[])', [
-        [WORKFLOW_ID, DROP_WORKFLOW_ID, LATER_WORKFLOW_ID, CONTINUE_WORKFLOW_ID],
+        [
+          WORKFLOW_ID,
+          DROP_WORKFLOW_ID,
+          LATER_WORKFLOW_ID,
+          CONTINUE_WORKFLOW_ID,
+          FILE_WORKFLOW_ID,
+          FILE_ESSENTIALS_WORKFLOW_ID,
+        ],
       ]);
       await deleteOperators(app);
     }
@@ -743,6 +813,208 @@ describe('send-customer-data (e2e)', () => {
       expect((await readRecord(onboardingId)).dropped_at).not.toBeNull();
       expect(response.body.items).toHaveLength(1);
       expect(response.body.items[0]).toMatchObject({ onboardingId });
+    });
+  });
+
+  describe('file delivery (object_storage_customer_data)', () => {
+    const prefix = `e2e-customer-data/${randomUUID()}`;
+    // The engine's ConfigModule loads `.env` into `process.env` only when the app boots, after the
+    // tests are collected, so the storage settings are read in `beforeAll`, not here.
+    let engineBucket: string;
+    let fileStorage: S3Client;
+
+    const setFileSettings = (settings: Record<string, string>) =>
+      http()
+        // `replace=true`: a body that leaves out the stored `prefix` must drop it, not be refused.
+        .put(`/v1/admin/connectors/${FILE_CONNECTOR_ID}?replace=true`)
+        .set('Cookie', operator.cookie)
+        .send({ settings })
+        .expect(200);
+
+    const startFileAtSendStep = async (
+      workflowId: string,
+      values: Record<string, string> = { fullName: 'Ada Lovelace', note: '=1+1' },
+    ): Promise<string> => {
+      const onboardingId = await startOnboarding(workflowId);
+
+      await submitOk(onboardingId, values);
+      await submitOk(onboardingId, {});
+
+      return onboardingId;
+    };
+
+    const readFile = async (objectKey: string) => {
+      const object = await fileStorage.send(
+        new GetObjectCommand({ Bucket: engineBucket, Key: objectKey }),
+      );
+
+      return {
+        contentType: object.ContentType,
+        body: (await object.Body?.transformToString('utf-8')) ?? '',
+      };
+    };
+
+    const fileKey = (
+      customerId: string | null,
+      onboardingId: string,
+      stepName: string,
+      format: 'json' | 'csv',
+    ) => `${prefix}/${customerId}/${onboardingId}-${stepName}.${format}`;
+
+    beforeAll(async () => {
+      engineBucket = process.env.STORAGE_S3_BUCKET ?? '';
+      fileStorage = new S3Client({
+        region: 'us-east-1',
+        endpoint: process.env.STORAGE_S3_ENDPOINT,
+        forcePathStyle: true,
+        credentials: {
+          accessKeyId: process.env.STORAGE_S3_ACCESS_KEY_ID ?? '',
+          secretAccessKey: process.env.STORAGE_S3_SECRET_ACCESS_KEY ?? '',
+        },
+      });
+      expect(engineBucket).not.toBe('');
+
+      await query('DELETE FROM connectors WHERE id = $1', [FILE_CONNECTOR_ID]);
+      await setFileSettings({ bucket: engineBucket, prefix });
+    });
+
+    afterAll(async () => {
+      if (fileStorage === undefined) {
+        return;
+      }
+
+      const listed = await fileStorage.send(
+        new ListObjectsV2Command({ Bucket: engineBucket, Prefix: `${prefix}/` }),
+      );
+
+      for (const object of listed.Contents ?? []) {
+        await fileStorage.send(new DeleteObjectCommand({ Bucket: engineBucket, Key: object.Key }));
+      }
+
+      fileStorage.destroy();
+      await query('DELETE FROM connectors WHERE id = $1', [FILE_CONNECTOR_ID]);
+    });
+
+    it('writes a JSON file and a CSV file, and records one delivery for each step', async () => {
+      const onboardingId = await startFileAtSendStep(FILE_WORKFLOW_ID);
+
+      await submitOk(onboardingId, {});
+      await submitOk(onboardingId, {});
+
+      const onboarding = await readOnboarding(onboardingId);
+      const externalId = externalIds[externalIds.length - 1];
+
+      expect(onboarding.status).toBe('approved');
+
+      const json = await readFile(
+        fileKey(onboarding.customer_id, onboardingId, 'send_json', 'json'),
+      );
+
+      expect(json.contentType).toBe('application/json');
+      expect(JSON.parse(json.body)).toEqual({
+        onboardingId,
+        customerId: onboarding.customer_id,
+        externalId,
+        data: { name: 'Ada Lovelace', note: '=1+1' },
+      });
+
+      const csv = await readFile(fileKey(onboarding.customer_id, onboardingId, 'send_csv', 'csv'));
+
+      expect(csv.contentType).toBe('text/csv; charset=utf-8');
+      expect(csv.body).toBe(
+        'onboardingId,customerId,externalId,name,note\r\n' +
+          `${onboardingId},${onboarding.customer_id},${externalId},Ada Lovelace,'=1+1\r\n`,
+      );
+
+      expect(await readDeliveries(onboardingId)).toEqual(
+        expect.arrayContaining([
+          {
+            step_name: 'send_json',
+            connector_id: FILE_CONNECTOR_ID,
+            customer_id: onboarding.customer_id,
+          },
+          {
+            step_name: 'send_csv',
+            connector_id: FILE_CONNECTOR_ID,
+            customer_id: onboarding.customer_id,
+          },
+        ]),
+      );
+      expect(await readDeliveries(onboardingId)).toHaveLength(2);
+
+      const audit = await readAudit(onboardingId, 'customer_data.delivered');
+
+      expect(audit.map((row) => row.metadata)).toEqual([
+        expect.objectContaining({ stepName: 'send_json', connectorId: FILE_CONNECTOR_ID }),
+        expect.objectContaining({ stepName: 'send_csv', connectorId: FILE_CONNECTOR_ID }),
+      ]);
+      expect(JSON.stringify(audit)).not.toContain(prefix);
+      expect(await readAudit(onboardingId, 'customer_data.delivery_failed')).toHaveLength(0);
+      expect(capturedRequests).toHaveLength(0);
+    });
+
+    it('answers 502 with reason status and stays on the step when the bucket does not exist', async () => {
+      await setFileSettings({ bucket: `e2e-missing-${runTag}`, prefix });
+
+      try {
+        const onboardingId = await startFileAtSendStep(FILE_WORKFLOW_ID);
+        const response = await submit(onboardingId, {});
+
+        expect(response.status).toBe(502);
+        expect(response.body).toMatchObject({ code: 'CUSTOMER_DATA_DELIVERY_FAILED' });
+        expect((await readOnboarding(onboardingId)).step).toBe('send_json');
+        expect(await readDeliveries(onboardingId)).toEqual([]);
+        expect(await readAudit(onboardingId, 'customer_data.delivered')).toHaveLength(0);
+
+        const audit = await waitForAudit(onboardingId, 'customer_data.delivery_failed');
+
+        expect(audit).toHaveLength(1);
+        expect(audit[0].metadata).toMatchObject({
+          stepName: 'send_json',
+          connectorId: FILE_CONNECTOR_ID,
+          reason: 'status',
+          status: 404,
+        });
+        expect(JSON.stringify(audit)).not.toContain(`e2e-missing-${runTag}`);
+      } finally {
+        await setFileSettings({ bucket: engineBucket, prefix });
+      }
+    });
+
+    it('answers 503 and records no failed delivery for the engine bucket without a prefix', async () => {
+      await setFileSettings({ bucket: engineBucket });
+
+      try {
+        const onboardingId = await startFileAtSendStep(FILE_WORKFLOW_ID);
+        const response = await submit(onboardingId, {});
+
+        expect(response.status).toBe(503);
+        expect(response.body).toMatchObject({ code: 'CONNECTOR_NOT_CONFIGURED' });
+        expect((await readOnboarding(onboardingId)).step).toBe('send_json');
+        expect(await readDeliveries(onboardingId)).toEqual([]);
+        expect(await readAudit(onboardingId, 'customer_data.delivery_failed')).toHaveLength(0);
+      } finally {
+        await setFileSettings({ bucket: engineBucket, prefix });
+      }
+    });
+
+    it('keeps the delivered file after an essentials send is followed by the finish', async () => {
+      const onboardingId = await startFileAtSendStep(FILE_ESSENTIALS_WORKFLOW_ID);
+
+      await submitOk(onboardingId, {});
+
+      const onboarding = await readOnboarding(onboardingId);
+
+      expect(onboarding.status).toBe('approved');
+      expect((await readRecord(onboardingId)).dropped_at).not.toBeNull();
+
+      const file = await readFile(fileKey(onboarding.customer_id, onboardingId, 'send', 'json'));
+
+      expect(JSON.parse(file.body)).toMatchObject({
+        onboardingId,
+        data: { name: 'Ada Lovelace', note: '=1+1' },
+      });
+      expect(await readDeliveries(onboardingId)).toHaveLength(1);
     });
   });
 });

@@ -47,6 +47,14 @@ export interface DeleteStagedObjectInput {
   objectKey: string;
 }
 
+export interface WriteObjectInput {
+  bucket: string;
+  objectKey: string;
+  body: Buffer;
+  contentType: string;
+  timeoutMs: number;
+}
+
 export const OBJECT_STORAGE_PORT = Symbol('OBJECT_STORAGE_PORT');
 
 export interface ObjectStoragePort {
@@ -55,4 +63,5 @@ export interface ObjectStoragePort {
   readObject(input: ReadObjectInput): Promise<Buffer>;
   promoteInspectedObject(input: PromoteInspectedObjectInput): Promise<void>;
   deleteStagedObject(input: DeleteStagedObjectInput): Promise<void>;
+  writeObject(input: WriteObjectInput): Promise<void>;
 }

@@ -1,0 +1,62 @@
+{
+  "id": "send-customer-data-file",
+  "version": 1,
+  "name": "Send customer data as a file",
+  "initial": "collect_name",
+  "steps": [
+    {
+      "name": "collect_name",
+      "type": "form",
+      "config": {
+        "fields": {
+          "fullName": {
+            "type": "text",
+            "required": true,
+            "persist": true
+          },
+          "note": {
+            "type": "text",
+            "required": true,
+            "persist": true
+          }
+        }
+      },
+      "edges": {
+        "success": "register"
+      }
+    },
+    {
+      "name": "register",
+      "type": "create-customer",
+      "edges": {
+        "success": "send"
+      }
+    },
+    {
+      "name": "send",
+      "type": "send-customer-data",
+      "config": {
+        "connector": {
+          "id": "object_storage_customer_data",
+          "config": {
+            "format": "csv"
+          },
+          "fieldMapping": {
+            "name": "fullName",
+            "note": "note"
+          }
+        }
+      },
+      "edges": {
+        "success": "approved"
+      }
+    },
+    {
+      "name": "approved",
+      "type": "terminal",
+      "config": {
+        "outcome": "approved"
+      }
+    }
+  ]
+}

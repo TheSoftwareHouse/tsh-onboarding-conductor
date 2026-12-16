@@ -5303,7 +5303,7 @@
             }
           },
           "502": {
-            "description": "`CUSTOMER_DATA_DELIVERY_FAILED`: The customer data could not be delivered to the consumer's endpoint; the step stays and the submit can be repeated.",
+            "description": "`CUSTOMER_DATA_DELIVERY_FAILED`: The customer data could not be delivered to the destination, an HTTP endpoint or an object-storage bucket; the step stays and the submit can be repeated.",
             "content": {
               "application/json": {
                 "schema": {
@@ -15600,6 +15600,9 @@
                         "fieldMapping": {
                           "$ref": "#/components/schemas/WorkflowDocument_connectorFieldMapping"
                         },
+                        "config": {
+                          "$ref": "#/components/schemas/WorkflowDocument_connectorConfig"
+                        },
                         "errorHandler": {
                           "type": "string",
                           "minLength": 1
@@ -15633,6 +15636,9 @@
                               },
                               "fieldMapping": {
                                 "$ref": "#/components/schemas/WorkflowDocument_connectorFieldMapping"
+                              },
+                              "config": {
+                                "$ref": "#/components/schemas/WorkflowDocument_connectorConfig"
                               },
                               "retry": {
                                 "$ref": "#/components/schemas/WorkflowDocument_connectorRetry"

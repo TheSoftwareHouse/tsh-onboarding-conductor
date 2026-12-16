@@ -1,10 +1,10 @@
 import type { NormalizedWorkflowDefinition } from '@tsh/ddl-schema';
+import { encodeCsvLine } from '../../utils/csv.util';
 import { humanizeKey, listPersistedDataFields } from './collected-data-fields';
 
 export const CSV_BOM = '﻿';
 
 const CSV_LINE_END = '\r\n';
-const FORMULA_TRIGGERS = ['=', '+', '-', '@', '\t', '\r'];
 const OTHER_DATA_KEY = 'otherData';
 const FIXED_COLUMNS = [
   'onboardingId',
@@ -67,29 +67,7 @@ export const buildOnboardingsCsvColumns = (
   return { scoreNames: [...scoreNames].sort(), dataFields: [...dataFields] };
 };
 
-const encodeCell = (value: unknown): string => {
-  if (value === null || value === undefined) {
-    return '';
-  }
-
-  let text: string;
-  if (value instanceof Date) {
-    text = value.toISOString();
-  } else if (typeof value === 'object') {
-    text = JSON.stringify(value);
-  } else {
-    text = String(value);
-  }
-
-  if (typeof value === 'string' && FORMULA_TRIGGERS.some((trigger) => text.startsWith(trigger))) {
-    text = `'${text}`;
-  }
-
-  return /["\r\n,]/.test(text) ? `"${text.replaceAll('"', '""')}"` : text;
-};
-
-const toCsvLine = (cells: readonly unknown[]): string =>
-  cells.map(encodeCell).join(',') + CSV_LINE_END;
+const toCsvLine = (cells: readonly unknown[]): string => encodeCsvLine(cells) + CSV_LINE_END;
 
 export const toOnboardingsCsvHeader = (columns: OnboardingsCsvColumns): string =>
   toCsvLine([
