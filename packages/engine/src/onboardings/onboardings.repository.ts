@@ -65,6 +65,7 @@ export class OnboardingsRepository {
       rejectionReason: persistedOnboarding.rejectionReason,
       scores: persistedOnboarding.scores,
       pendingConnector: persistedOnboarding.pendingConnector,
+      documentExpiry: persistedOnboarding.documentExpiry,
       customerId: persistedOnboarding.customerId,
       customerExternalId: persistedOnboarding.customerExternalId,
       businessExternalId: persistedOnboarding.businessExternalId,

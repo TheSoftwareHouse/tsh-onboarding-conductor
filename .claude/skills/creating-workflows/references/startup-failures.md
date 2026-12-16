@@ -112,10 +112,10 @@ Any key the schema does not know at the level it was used — a typo, a property
 level, or one from another branch's schema. Two that recur:
 
 - `persist` on a nested field, where it is root-only.
-- A `score` comparison in a `when` where no score is in scope. Only a **transition's** (and so a
-  conditional edge's) `when` may name a score; a field's `when` and a scoring rule's own `when` may
-  not, because a field condition is published to the client through `/state` and the score leaf
-  resolves server-side only.
+- A `score` or `customer` leaf in a `when` where it is not in scope. Only a **transition's** (and
+  so a conditional edge's) `when` may name a score or the customer; a field's `when` and a scoring
+  rule's own `when` may not, because a field condition is published to the client through `/state`
+  and both leaves resolve server-side only.
 
 ### `INVALID_VALUE`, by area
 

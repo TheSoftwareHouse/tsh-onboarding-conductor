@@ -479,6 +479,68 @@ describe('CustomersRepository', () => {
       expect(queryBuilder.orderBy).toHaveBeenCalledWith('link.acceptedAt', 'DESC');
     });
 
+    it('findEssentials reads the stored expiry and the distinct keys of the accepted agreements', async () => {
+      const queryBuilder = {
+        ...createBuilder([{ key: 'privacy' }, { key: 'terms' }]),
+        distinct: jest.fn().mockReturnThis(),
+      };
+      const findOne = jest.fn().mockResolvedValue({ documentExpiry: { termless: true } });
+      const manager = {
+        getRepository: jest.fn((entity: unknown) =>
+          entity === OnboardingAgreementEntity
+            ? { createQueryBuilder: jest.fn().mockReturnValue(queryBuilder) }
+            : { findOne },
+        ),
+      } as unknown as EntityManager;
+
+      await expect(new CustomersRepository().findEssentials(manager, 'c-1')).resolves.toEqual({
+        documentExpiry: { termless: true },
+        acceptedAgreementKeys: ['privacy', 'terms'],
+      });
+
+      expect(findOne).toHaveBeenCalledWith({ where: { id: 'c-1' } });
+      expect(queryBuilder.distinct).toHaveBeenCalledWith(true);
+      expect(queryBuilder.where).toHaveBeenCalledWith('onboarding.customerId = :customerId', {
+        customerId: 'c-1',
+      });
+      expect(queryBuilder.andWhere).toHaveBeenCalledWith('link.status = :status', {
+        status: 'accepted',
+      });
+    });
+
+    it('findEssentials reports an unknown expiry for a customer without one', async () => {
+      const manager = {
+        getRepository: jest.fn((entity: unknown) =>
+          entity === OnboardingAgreementEntity
+            ? {
+                createQueryBuilder: jest
+                  .fn()
+                  .mockReturnValue({ ...createBuilder([]), distinct: jest.fn().mockReturnThis() }),
+              }
+            : { findOne: jest.fn().mockResolvedValue(null) },
+        ),
+      } as unknown as EntityManager;
+
+      await expect(new CustomersRepository().findEssentials(manager, 'c-1')).resolves.toEqual({
+        documentExpiry: null,
+        acceptedAgreementKeys: [],
+      });
+    });
+
+    it('setDocumentExpiry overwrites the value of that customer', async () => {
+      const update = jest.fn().mockResolvedValue(undefined);
+      const manager = managerFor({ update });
+
+      await new CustomersRepository().setDocumentExpiry(manager, 'c-1', {
+        expiresAt: '2030-01-31',
+      });
+
+      expect(update).toHaveBeenCalledWith(
+        { id: 'c-1' },
+        { documentExpiry: { expiresAt: '2030-01-31' } },
+      );
+    });
+
     it('findOnboardingsWithContext loads full rows of the organization and customer, newest first', async () => {
       const onboardings = [{ id: 'o-1' }];
       const find = jest.fn().mockResolvedValue(onboardings);

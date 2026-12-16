@@ -1,7 +1,7 @@
 import { BadRequestException, ConflictException, NotFoundException } from '@nestjs/common';
 import { AuditService } from '../audit/audit.service';
 import { isAuditRecorded } from '../audit/audit-recorded.marker';
-import { WorkflowEvaluationResult } from '../workflows/domain/workflow';
+import { WorkflowEvaluationResult, type WorkflowNextState } from '../workflows/domain/workflow';
 import { WorkflowNotFoundException } from '../workflows/errors/workflow-not-found.exception';
 import { ConnectorExecutionResult } from '../connectors/ports/connector-execution-result';
 import { ConnectorPayloadFieldNotFoundError } from '../connectors/errors/connector-payload-field-not-found.error';
@@ -848,6 +848,7 @@ describe('OnboardingsService', () => {
       onboardingScores: onboarding.scores,
       customerId: null,
       customerExternalId: null,
+      customerEssentials: null,
     });
     expect(harness.repository.findById).toHaveBeenCalledWith(manager, 'onboarding-id');
     expect(harness.repository.lockAndRefreshPreflight).toHaveBeenCalledWith(manager, onboarding);
@@ -910,6 +911,7 @@ describe('OnboardingsService', () => {
       onboardingScores: onboarding.scores,
       customerId: null,
       customerExternalId: null,
+      customerEssentials: null,
       continuation: {
         resolvedConnector: {
           connectorOrder: 1,
@@ -1877,6 +1879,7 @@ describe('OnboardingsService', () => {
         submittedData: {},
         onboardingContext: { existing: 'value' },
         onboardingScores: onboarding.scores,
+        customerEssentials: null,
       },
       'manual.approve',
     );
@@ -3600,5 +3603,239 @@ describe('OnboardingsService', () => {
         expect(harness.repository.saveLocked).not.toHaveBeenCalled();
       });
     });
+  });
+});
+
+describe('recording the document expiry on the customer', () => {
+  const CUSTOMER_ID = '01912345-6789-7abc-8def-0123456789c1';
+  const expiry = { expiresAt: '2030-01-31' };
+  const finishedState = {
+    context: {},
+    status: 'approved' as const,
+    currentStep: null,
+    completedAt: new Date('2026-07-20T10:00:00.000Z'),
+    rejectionReason: null,
+    scores: {},
+    pendingConnector: null,
+  };
+  const runningState = { ...finishedState, status: 'awaiting_user' as const, completedAt: null };
+  const accepted = (state: WorkflowNextState, documentExpiry: typeof expiry | null) =>
+    WorkflowEvaluationResult.accepted({}, 'capture_alias', state, undefined, [], documentExpiry);
+
+  it('hands the stored essentials to a manual decision, under the customer lock, and none without a customer', async () => {
+    const manualOverrides = {
+      evaluateManual: jest.fn().mockReturnValue(accepted(finishedState, null)),
+    };
+    const withCustomer = createHarness({
+      onboarding: createOnboarding({ status: 'awaiting_manual_review', customerId: CUSTOMER_ID }),
+      workflowOverrides: manualOverrides,
+    });
+    const essentials = { documentExpiry: expiry, acceptedAgreementKeys: ['terms'] };
+    withCustomer.customersRepository.findEssentials.mockResolvedValue(essentials);
+
+    await withCustomer.service.manualReview('onboarding-id', 'manual.approve');
+
+    expect(withCustomer.customersRepository.lockCustomerVerification).toHaveBeenCalledWith(
+      manager,
+      CUSTOMER_ID,
+    );
+    expect(withCustomer.workflow.evaluateManual).toHaveBeenCalledWith(
+      expect.objectContaining({ customerEssentials: essentials }),
+      'manual.approve',
+    );
+
+    const without = createHarness({
+      onboarding: createOnboarding({ status: 'awaiting_manual_review' }),
+      workflowOverrides: {
+        evaluateManual: jest.fn().mockReturnValue(accepted(finishedState, null)),
+      },
+    });
+
+    await without.service.manualReview('onboarding-id', 'manual.approve');
+
+    expect(without.customersRepository.findEssentials).not.toHaveBeenCalled();
+    expect(without.customersRepository.lockCustomerVerification).not.toHaveBeenCalled();
+    expect(without.workflow.evaluateManual).toHaveBeenCalledWith(
+      expect.objectContaining({ customerEssentials: null }),
+      'manual.approve',
+    );
+  });
+
+  it('hands the stored essentials to the evaluation and none without a customer', async () => {
+    const withCustomer = createHarness({
+      onboarding: createOnboarding({ customerId: CUSTOMER_ID }),
+    });
+    const essentials = { documentExpiry: expiry, acceptedAgreementKeys: ['terms'] };
+    withCustomer.customersRepository.findEssentials.mockResolvedValue(essentials);
+
+    await withCustomer.service.submit('onboarding-id', {});
+
+    expect(withCustomer.customersRepository.findEssentials).toHaveBeenCalledWith(
+      manager,
+      CUSTOMER_ID,
+    );
+    expect(withCustomer.workflow.evaluate).toHaveBeenCalledWith(
+      expect.objectContaining({ customerEssentials: essentials }),
+    );
+
+    const without = createHarness({ onboarding: createOnboarding() });
+
+    await without.service.submit('onboarding-id', {});
+
+    expect(without.customersRepository.findEssentials).not.toHaveBeenCalled();
+    expect(without.workflow.evaluate).toHaveBeenCalledWith(
+      expect.objectContaining({ customerEssentials: null }),
+    );
+  });
+
+  it('holds the expiry on the onboarding while it runs and copies it once it finishes', async () => {
+    const onboarding = createOnboarding({ customerId: CUSTOMER_ID });
+    const harness = createHarness({ onboarding });
+    (harness.workflow.evaluate as jest.Mock).mockResolvedValueOnce(accepted(runningState, expiry));
+
+    await harness.service.submit('onboarding-id', {});
+
+    expect(onboarding.documentExpiry).toEqual(expiry);
+    expect(harness.customersRepository.setDocumentExpiry).not.toHaveBeenCalled();
+
+    (harness.workflow.evaluate as jest.Mock).mockResolvedValueOnce(accepted(finishedState, null));
+    Object.assign(onboarding, { completedAt: null });
+
+    await harness.service.submit('onboarding-id', {});
+
+    expect(harness.customersRepository.setDocumentExpiry).toHaveBeenCalledWith(
+      manager,
+      CUSTOMER_ID,
+      expiry,
+    );
+    expect(harness.auditService.logCustomerDocumentExpiryRecorded).toHaveBeenCalledWith(manager, {
+      customerId: CUSTOMER_ID,
+      metadata: { onboardingId: onboarding.id },
+    });
+  });
+
+  it('copies before the drop, which stays the last write', async () => {
+    const onboarding = createOnboarding({ customerId: CUSTOMER_ID });
+    const harness = createHarness({ onboarding, localRecordDrops: true });
+    harness.customersRepository.setDocumentExpiry.mockImplementation(async () => {
+      harness.transactionOrder.push('customer:expiry');
+    });
+    (harness.workflow.evaluate as jest.Mock).mockResolvedValue(accepted(finishedState, expiry));
+
+    await harness.service.submit('onboarding-id', {});
+
+    expect(harness.transactionOrder).toEqual([
+      'transaction:start',
+      'audit:write',
+      'customer:expiry',
+      'local_record:drop',
+      'transaction:resolved',
+      'local_record:erase',
+      'notify:called',
+    ]);
+  });
+
+  it('copies the expiry to a customer this very submit created', async () => {
+    const onboarding = createOnboarding();
+    const harness = createHarness({
+      onboarding,
+      workflowOverrides: {
+        findCustomerDeclaration: jest
+          .fn()
+          .mockReturnValue({ step: 'capture_alias', mode: 'creates' }),
+      },
+    });
+    (harness.workflow.evaluate as jest.Mock).mockResolvedValue(accepted(finishedState, expiry));
+
+    await harness.service.submit('onboarding-id', {});
+
+    expect(harness.customersRepository.setDocumentExpiry).toHaveBeenCalledWith(
+      manager,
+      CREATED_CUSTOMER_ID,
+      expiry,
+    );
+  });
+
+  it('sets nothing when no verdict approved: a rejection carries no expiry', async () => {
+    const onboarding = createOnboarding({ customerId: CUSTOMER_ID });
+    const harness = createHarness({ onboarding });
+    (harness.workflow.evaluate as jest.Mock).mockResolvedValue(
+      accepted({ ...finishedState, status: 'rejected' as const }, null),
+    );
+
+    await harness.service.submit('onboarding-id', {});
+
+    expect(onboarding.documentExpiry).toBeNull();
+    expect(harness.customersRepository.setDocumentExpiry).not.toHaveBeenCalled();
+    expect(harness.auditService.logCustomerDocumentExpiryRecorded).not.toHaveBeenCalled();
+  });
+
+  it('lets a later approved verdict overwrite and a verdict without one keep the old value', async () => {
+    const later = { expiresAt: '2032-06-30' };
+    const onboarding = createOnboarding({ customerId: CUSTOMER_ID, documentExpiry: expiry });
+    const harness = createHarness({ onboarding });
+    (harness.workflow.evaluate as jest.Mock).mockResolvedValueOnce(accepted(runningState, later));
+
+    await harness.service.submit('onboarding-id', {});
+
+    expect(onboarding.documentExpiry).toEqual(later);
+
+    (harness.workflow.evaluate as jest.Mock).mockResolvedValueOnce(accepted(runningState, null));
+
+    await harness.service.submit('onboarding-id', {});
+
+    expect(onboarding.documentExpiry).toEqual(later);
+  });
+
+  it('writes nothing for an onboarding without a customer', async () => {
+    const onboarding = createOnboarding();
+    const harness = createHarness({ onboarding });
+    (harness.workflow.evaluate as jest.Mock).mockResolvedValue(accepted(finishedState, expiry));
+
+    await harness.service.submit('onboarding-id', {});
+
+    expect(harness.customersRepository.setDocumentExpiry).not.toHaveBeenCalled();
+    expect(harness.auditService.logCustomerDocumentExpiryRecorded).not.toHaveBeenCalled();
+  });
+
+  it('copies the expiry an onboarding held when a manual review finishes it', async () => {
+    const onboarding = createOnboarding({
+      customerId: CUSTOMER_ID,
+      currentStep: 'manual_review',
+      documentExpiry: expiry,
+    });
+    const harness = createHarness({
+      onboarding,
+      workflowOverrides: {
+        evaluateManual: jest
+          .fn()
+          .mockReturnValue(WorkflowEvaluationResult.accepted({}, 'manual_review', finishedState)),
+      },
+    });
+
+    await harness.service.manualReview('onboarding-id', 'manual.approve');
+
+    expect(harness.customersRepository.lockCustomerVerification).toHaveBeenCalledWith(
+      manager,
+      CUSTOMER_ID,
+    );
+    expect(harness.customersRepository.setDocumentExpiry).toHaveBeenCalledWith(
+      manager,
+      CUSTOMER_ID,
+      expiry,
+    );
+  });
+
+  it('files the audit row with the onboarding id only', async () => {
+    const onboarding = createOnboarding({ customerId: CUSTOMER_ID, documentExpiry: expiry });
+    const harness = createHarness({ onboarding });
+    (harness.workflow.evaluate as jest.Mock).mockResolvedValue(accepted(finishedState, null));
+
+    await harness.service.submit('onboarding-id', {});
+
+    const [, input] = (harness.auditService.logCustomerDocumentExpiryRecorded as jest.Mock).mock
+      .calls[0];
+
+    expect(Object.keys(input.metadata)).toEqual(['onboardingId']);
   });
 });

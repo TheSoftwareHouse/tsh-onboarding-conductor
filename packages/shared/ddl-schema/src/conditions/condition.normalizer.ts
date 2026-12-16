@@ -1,3 +1,10 @@
+import {
+  CUSTOMER_CONDITION_AGREEMENT_ACCEPTED,
+  CUSTOMER_CONDITION_DOCUMENT_EXPIRY,
+  CUSTOMER_CONDITION_DOCUMENT_VALID_DAYS,
+  CUSTOMER_CONDITION_SUBJECTS,
+  type CustomerConditionSubject,
+} from '../customers/customer-essentials';
 import type { AnyNormalizedField } from '../fields/field-type.port';
 import { getFieldType } from '../fields/field-type.registry';
 import { isFiniteNumber, isInteger, isPlainObject } from '../value-guards';
@@ -18,6 +25,8 @@ const CONDITION_KEYS: readonly string[] = [
   'in',
   'isSet',
   'score',
+  'customer',
+  'key',
   ...WORKFLOW_SCORE_COMPARATORS,
 ];
 
@@ -28,8 +37,8 @@ export type ConditionNormalizationContext = {
   currentFieldName?: string;
   /**
    * The names a root `scoring` block declares. Set only while normalizing a transition's `when` —
-   * a score leaf reaching this function without it means it was reached from a field's `when` or a
-   * scoring rule's `when`, where a score leaf is not legal.
+   * a score leaf or a `customer` leaf reaching this function without it means it was reached from a
+   * field's `when` or a scoring rule's `when`, where neither is legal.
    */
   declaredScores?: ReadonlySet<string>;
 };
@@ -124,6 +133,80 @@ const normalizeScoreComparison = (
   return buildScoreComparison(referencedScoreName, comparator, threshold as number);
 };
 
+const normalizeCustomerCondition = (
+  conditionRecord: Record<string, unknown>,
+  keys: readonly string[],
+  context: ConditionNormalizationContext,
+): NormalizedWorkflowCondition => {
+  if (context.declaredScores === undefined) {
+    failWorkflow('UNKNOWN_PROPERTY');
+  }
+
+  const subject = conditionRecord.customer;
+  if (!(CUSTOMER_CONDITION_SUBJECTS as readonly unknown[]).includes(subject)) {
+    failWorkflow('INVALID_VALUE');
+  }
+
+  switch (subject as CustomerConditionSubject) {
+    case CUSTOMER_CONDITION_DOCUMENT_EXPIRY:
+      if (keys.length !== 2 || !('isSet' in conditionRecord)) {
+        failWorkflow('INVALID_SHAPE');
+      }
+      if (typeof conditionRecord.isSet !== 'boolean') {
+        failWorkflow('INVALID_VALUE');
+      }
+
+      return {
+        customer: CUSTOMER_CONDITION_DOCUMENT_EXPIRY,
+        isSet: conditionRecord.isSet as boolean,
+      };
+    case CUSTOMER_CONDITION_AGREEMENT_ACCEPTED:
+      if (keys.length !== 2 || !('key' in conditionRecord)) {
+        failWorkflow('INVALID_SHAPE');
+      }
+      if (typeof conditionRecord.key !== 'string' || conditionRecord.key.trim().length === 0) {
+        failWorkflow('INVALID_VALUE');
+      }
+
+      return {
+        customer: CUSTOMER_CONDITION_AGREEMENT_ACCEPTED,
+        key: conditionRecord.key as string,
+      };
+    case CUSTOMER_CONDITION_DOCUMENT_VALID_DAYS: {
+      const comparatorKeys = keys.filter((key) =>
+        (WORKFLOW_SCORE_COMPARATORS as readonly string[]).includes(key),
+      );
+      if (keys.length !== 2 || comparatorKeys.length !== 1) {
+        failWorkflow('INVALID_SHAPE');
+      }
+
+      const comparator = comparatorKeys[0] as WorkflowScoreComparator;
+      const threshold = conditionRecord[comparator];
+      if (!isInteger(threshold)) {
+        failWorkflow('INVALID_VALUE');
+      }
+
+      return buildDocumentValidDaysComparison(comparator, threshold as number);
+    }
+  }
+};
+
+const buildDocumentValidDaysComparison = (
+  comparator: WorkflowScoreComparator,
+  threshold: number,
+): NormalizedWorkflowCondition => {
+  switch (comparator) {
+    case 'gte':
+      return { customer: CUSTOMER_CONDITION_DOCUMENT_VALID_DAYS, gte: threshold };
+    case 'gt':
+      return { customer: CUSTOMER_CONDITION_DOCUMENT_VALID_DAYS, gt: threshold };
+    case 'lte':
+      return { customer: CUSTOMER_CONDITION_DOCUMENT_VALID_DAYS, lte: threshold };
+    case 'lt':
+      return { customer: CUSTOMER_CONDITION_DOCUMENT_VALID_DAYS, lt: threshold };
+  }
+};
+
 export const normalizeCondition = (
   condition: unknown,
   context: ConditionNormalizationContext,
@@ -176,6 +259,10 @@ export const normalizeCondition = (
 
   if ('score' in conditionRecord) {
     return normalizeScoreComparison(conditionRecord, keys, context);
+  }
+
+  if ('customer' in conditionRecord) {
+    return normalizeCustomerCondition(conditionRecord, keys, context);
   }
 
   if ('field' in conditionRecord) {

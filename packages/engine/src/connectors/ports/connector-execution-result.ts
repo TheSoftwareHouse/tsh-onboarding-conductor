@@ -1,7 +1,7 @@
 // Declared in the DDL package: a workflow document names these on a `rejected` transition, so the
 // schema has to know them, and there must be exactly one declaration of the set.
 export { CONNECTOR_REJECTION_REASONS, type ConnectorRejectionReason } from '@tsh/ddl-schema';
-import type { ConnectorRejectionReason } from '@tsh/ddl-schema';
+import type { ConnectorRejectionReason, DocumentExpiry } from '@tsh/ddl-schema';
 import type { CustomerDataDelivery } from './customer-data-delivery';
 
 export const ConnectorExecutionMetadataFlag = {
@@ -51,11 +51,13 @@ export class ConnectorExecutionResult {
     public readonly metadata?: Readonly<Record<string, unknown>>,
     public readonly pending?: ConnectorPendingExecution,
     public readonly customerDataDeliveries?: readonly CustomerDataDelivery[],
+    public readonly documentExpiry?: DocumentExpiry,
   ) {}
 
   static accepted(
     metadata?: Readonly<Record<string, unknown>>,
     customerDataDeliveries?: readonly CustomerDataDelivery[],
+    documentExpiry?: DocumentExpiry,
   ): ConnectorExecutionResult {
     return new ConnectorExecutionResult(
       'accepted',
@@ -64,6 +66,7 @@ export class ConnectorExecutionResult {
       metadata,
       undefined,
       customerDataDeliveries,
+      documentExpiry,
     );
   }
 
@@ -108,7 +111,16 @@ export class ConnectorExecutionResult {
       this.metadata,
       this.pending,
       [...customerDataDeliveries, ...(this.customerDataDeliveries ?? [])],
+      this.documentExpiry,
     );
+  }
+
+  /**
+   * The customer's document expiry a verified KYC outcome reports, a side channel like the
+   * deliveries: it never enters `submittedData`, which is audited verbatim.
+   */
+  getDocumentExpiry(): DocumentExpiry | null {
+    return this.documentExpiry ?? null;
   }
 
   isAccepted(): boolean {

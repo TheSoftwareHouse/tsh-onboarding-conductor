@@ -1,0 +1,116 @@
+{
+  "id": "customer-essentials-followup",
+  "version": 1,
+  "name": "Customer essentials follow-up routing",
+  "initial": "route",
+  "customer": {
+    "mode": "requires-existing"
+  },
+  "steps": [
+    {
+      "name": "route",
+      "type": "custom",
+      "config": {
+        "status": "awaiting_user",
+        "data": {},
+        "transitions": [
+          {
+            "status": "success",
+            "target": "long_validity",
+            "when": {
+              "customer": "documentValidDays",
+              "gte": 30
+            }
+          },
+          {
+            "status": "success",
+            "target": "terms_on_file",
+            "when": {
+              "customer": "agreementAccepted",
+              "key": "customer-essentials-terms"
+            }
+          },
+          {
+            "status": "success",
+            "target": "no_expiry",
+            "when": {
+              "customer": "documentExpiry",
+              "isSet": false
+            }
+          },
+          {
+            "status": "success",
+            "target": "fallback"
+          }
+        ]
+      }
+    },
+    {
+      "name": "long_validity",
+      "type": "form",
+      "config": {
+        "fields": {
+          "long_validity_note": {
+            "type": "text",
+            "required": false
+          }
+        }
+      },
+      "edges": {
+        "success": "approved"
+      }
+    },
+    {
+      "name": "terms_on_file",
+      "type": "form",
+      "config": {
+        "fields": {
+          "terms_on_file_note": {
+            "type": "text",
+            "required": false
+          }
+        }
+      },
+      "edges": {
+        "success": "approved"
+      }
+    },
+    {
+      "name": "no_expiry",
+      "type": "form",
+      "config": {
+        "fields": {
+          "no_expiry_note": {
+            "type": "text",
+            "required": false
+          }
+        }
+      },
+      "edges": {
+        "success": "approved"
+      }
+    },
+    {
+      "name": "fallback",
+      "type": "form",
+      "config": {
+        "fields": {
+          "fallback_note": {
+            "type": "text",
+            "required": false
+          }
+        }
+      },
+      "edges": {
+        "success": "approved"
+      }
+    },
+    {
+      "name": "approved",
+      "type": "terminal",
+      "config": {
+        "outcome": "approved"
+      }
+    }
+  ]
+}

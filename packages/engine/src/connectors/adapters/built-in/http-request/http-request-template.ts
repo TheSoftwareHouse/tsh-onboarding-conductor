@@ -6,7 +6,9 @@ export const TEMPLATE_ROOTS = ['payload', 'secrets', 'execution'] as const;
 export type TemplateRoot = (typeof TEMPLATE_ROOTS)[number];
 
 /**
- * `customerId` and `customerExternalId` are null until the onboarding has a customer. A null is
+ * `customerId` and `customerExternalId` are null until the onboarding has a customer; so is
+ * `documentExpiresAt` while the expiry is unknown or the document is termless
+ * (`documentTermless` is a boolean, false when unknown). A null is
  * treated like any other null value in the scope: a placeholder that is the whole value resolves
  * to null, and one embedded in text fails with "must resolve to a scalar" (as a payload field
  * holding null does). It is not rendered as an empty string.
@@ -16,6 +18,8 @@ export const EXECUTION_TEMPLATE_KEYS = [
   'stepName',
   'customerId',
   'customerExternalId',
+  'documentExpiresAt',
+  'documentTermless',
 ] as const;
 
 export type ExecutionTemplateKey = (typeof EXECUTION_TEMPLATE_KEYS)[number];
@@ -132,6 +136,25 @@ export function collectTemplateReferences(value: unknown): readonly TemplateRefe
   return [];
 }
 
+const resolveExecutionValue = (
+  execution: ConnectorExecutionContext,
+  key: ExecutionTemplateKey,
+): unknown => {
+  const documentExpiry = execution.documentExpiry ?? null;
+
+  if (key === 'documentExpiresAt') {
+    return documentExpiry !== null && 'expiresAt' in documentExpiry
+      ? documentExpiry.expiresAt
+      : null;
+  }
+
+  if (key === 'documentTermless') {
+    return documentExpiry !== null && 'termless' in documentExpiry;
+  }
+
+  return execution[key];
+};
+
 const resolveReference = (reference: TemplateReference, scope: TemplateScope): unknown => {
   if (reference.root === 'payload') {
     const [key] = reference.path;
@@ -154,7 +177,7 @@ const resolveReference = (reference: TemplateReference, scope: TemplateScope): u
     return aliasSecrets[key];
   }
 
-  return scope.execution[reference.path[0] as ExecutionTemplateKey];
+  return resolveExecutionValue(scope.execution, reference.path[0] as ExecutionTemplateKey);
 };
 
 export type ResolveTemplateOptions = {

@@ -71,6 +71,83 @@ describe('mapSumsubOutcomeToVerdict', () => {
     });
   });
 
+  describe('document expiry', () => {
+    const IDENTITY = { lastName: 'Kowalska', dateOfBirth: '1990-05-14' };
+    const withDocs = (idDocs: unknown[]) =>
+      mapSumsubOutcomeToVerdict({
+        ...baseInput(),
+        verifiedInfo: { lastName: 'Kowalska', dob: '1990-05-14', idDocs } as never,
+      });
+
+    it('reads the date of a passport', () => {
+      expect(
+        withDocs([{ idDocType: 'PASSPORT', country: 'POL', validUntil: '2031-04-09' }]),
+      ).toEqual({
+        kind: 'approved',
+        verifiedIdentity: IDENTITY,
+        documentExpiry: { expiresAt: '2031-04-09' },
+      });
+    });
+
+    it('ignores the selfie beside an ID card', () => {
+      expect(
+        withDocs([
+          { idDocType: 'SELFIE' },
+          { idDocType: 'ID_CARD', validUntil: '2029-11-30' },
+          { idDocType: 'UTILITY_BILL', validUntil: '2020-01-01' },
+        ]),
+      ).toMatchObject({ documentExpiry: { expiresAt: '2029-11-30' } });
+    });
+
+    it('takes the earliest of two identity documents', () => {
+      expect(
+        withDocs([
+          { idDocType: 'PASSPORT', validUntil: '2031-04-09' },
+          { idDocType: 'DRIVERS', validUntil: '2027-02-01' },
+        ]),
+      ).toMatchObject({ documentExpiry: { expiresAt: '2027-02-01' } });
+    });
+
+    it('is termless when every identity document is', () => {
+      expect(
+        withDocs([
+          { idDocType: 'RESIDENCE_PERMIT', termless: true },
+          { idDocType: 'ID_CARD', termless: true },
+        ]),
+      ).toMatchObject({ documentExpiry: { termless: true } });
+    });
+
+    it('prefers a date over a termless document', () => {
+      expect(
+        withDocs([
+          { idDocType: 'RESIDENCE_PERMIT', termless: true },
+          { idDocType: 'PASSPORT', validUntil: '2031-04-09' },
+        ]),
+      ).toMatchObject({ documentExpiry: { expiresAt: '2031-04-09' } });
+    });
+
+    it.each([
+      ['a missing date', [{ idDocType: 'PASSPORT' }]],
+      ['a garbled date', [{ idDocType: 'PASSPORT', validUntil: '09.04.2031' }]],
+      ['an impossible date', [{ idDocType: 'PASSPORT', validUntil: '2031-02-30' }]],
+      [
+        'a garbled date beside a termless document',
+        [
+          { idDocType: 'PASSPORT', validUntil: 'soon' },
+          { idDocType: 'ID_CARD', termless: true },
+        ],
+      ],
+      ['only a selfie', [{ idDocType: 'SELFIE' }]],
+      ['no documents', []],
+    ])('has no expiry for %s', (_label, idDocs) => {
+      expect(withDocs(idDocs)).not.toHaveProperty('documentExpiry');
+    });
+
+    it('has no expiry when the info block has no idDocs', () => {
+      expect(mapSumsubOutcomeToVerdict(baseInput())).not.toHaveProperty('documentExpiry');
+    });
+  });
+
   it('RED with reviewRejectType FINAL is declined, carrying buttonIds and the moderation comment', () => {
     const verdict = mapSumsubOutcomeToVerdict({
       ...baseInput(),

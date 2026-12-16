@@ -37,6 +37,7 @@ const CUSTOMER: AdminCustomerDetail = {
   id: CUSTOMER_ID,
   externalId: 'ext-1',
   createdAt: '2026-07-01T12:00:00.000Z',
+  documentExpiry: null,
 };
 
 const ONBOARDING: CustomerOnboarding = {
@@ -149,6 +150,27 @@ describe('CustomerDetailsPage', () => {
     expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent(CUSTOMER_ID);
     expect(screen.getByText('Document expiry')).toBeInTheDocument();
     expect(screen.getByText('Not known')).toBeInTheDocument();
+  });
+
+  it('shows the formatted document expiry date', async () => {
+    resolveAll();
+    detail.mockResolvedValue({
+      ...CUSTOMER,
+      documentExpiry: { expiresAt: '2030-05-15', termless: false },
+    });
+
+    renderPage();
+
+    expect(await screen.findByText('15 May 2030')).toBeInTheDocument();
+  });
+
+  it('shows "No expiry" for a termless document', async () => {
+    resolveAll();
+    detail.mockResolvedValue({ ...CUSTOMER, documentExpiry: { expiresAt: null, termless: true } });
+
+    renderPage();
+
+    expect(await screen.findByText('No expiry')).toBeInTheDocument();
   });
 
   it('shows "Not set" when the customer has no external id', async () => {

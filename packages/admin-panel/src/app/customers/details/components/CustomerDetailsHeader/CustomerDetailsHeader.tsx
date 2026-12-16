@@ -1,10 +1,10 @@
 import type { ReactElement } from 'react';
 import { Link } from 'react-router';
-import type { AdminCustomerDetail } from '@/api/customers/admin-customer-details';
+import type { AdminCustomerDetail, DocumentExpiry } from '@/api/customers/admin-customer-details';
 import { MetaStrip, MetaStripItem } from '@/components/ui/MetaStrip/MetaStrip';
 import { Typography } from '@/components/ui/Typography/Typography';
 import { ADMIN_ROUTES } from '@/constants/routes';
-import { formatDateTime } from '@/lib/format-date-time';
+import { formatDate, formatDateTime } from '@/lib/format-date-time';
 
 export interface CustomerDetailsHeaderProps {
   customerId: string;
@@ -12,6 +12,17 @@ export interface CustomerDetailsHeaderProps {
   customer: AdminCustomerDetail | null;
   /** Query string the list handed over, carried by the breadcrumb's back link. */
   backSearch: string;
+}
+
+function formatDocumentExpiry(expiry: DocumentExpiry | null): string {
+  if (expiry === null) {
+    return 'Not known';
+  }
+  // `expiresAt` is a calendar date (YYYY-MM-DD). Parsed bare it would be UTC midnight and show the
+  // day before in a timezone west of UTC, so it is read as local midnight instead.
+  return expiry.termless || expiry.expiresAt === null
+    ? 'No expiry'
+    : formatDate(`${expiry.expiresAt}T00:00:00`);
 }
 
 /** The details header band; the customer's own fields render once the customer has loaded. */
@@ -51,7 +62,10 @@ export function CustomerDetailsHeader({
         <MetaStrip>
           <MetaStripItem label="External ID" value={customer.externalId ?? 'Not set'} />
           <MetaStripItem label="Created" value={formatDateTime(customer.createdAt)} />
-          <MetaStripItem label="Document expiry" value="Not known" />
+          <MetaStripItem
+            label="Document expiry"
+            value={formatDocumentExpiry(customer.documentExpiry)}
+          />
         </MetaStrip>
       )}
     </>

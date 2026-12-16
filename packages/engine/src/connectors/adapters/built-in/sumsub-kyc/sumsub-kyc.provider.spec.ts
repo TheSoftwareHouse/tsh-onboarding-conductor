@@ -660,6 +660,22 @@ describe('SumsubKycProvider', () => {
       });
     });
 
+    it('carries the identity document expiry from the applicant already fetched', async () => {
+      const { client, provider } = createProvider();
+      client.findApplicant.mockResolvedValue({
+        lastName: 'Kowalski',
+        dob: '1990-01-01',
+        idDocs: [{ idDocType: 'PASSPORT', validUntil: '2031-04-09' }],
+      });
+
+      expect(await provider.fetchVerdict(settings, event())).toEqual({
+        kind: 'approved',
+        verifiedIdentity: { lastName: 'Kowalski', dateOfBirth: '1990-01-01' },
+        documentExpiry: { expiresAt: '2031-04-09' },
+      });
+      expect(client.findApplicant).toHaveBeenCalledTimes(1);
+    });
+
     it('reads the verdict for the event’s applicant with the stored credentials', async () => {
       const { client, provider } = createProvider();
 

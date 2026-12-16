@@ -1,6 +1,11 @@
 import { isUUID } from 'class-validator';
 import { EntityManager, In, IsNull, Not } from 'typeorm';
-import { TERMINAL_WORKFLOW_STATUSES, type WorkflowStatus } from '@tsh/ddl-schema';
+import {
+  TERMINAL_WORKFLOW_STATUSES,
+  type CustomerEssentials,
+  type DocumentExpiry,
+  type WorkflowStatus,
+} from '@tsh/ddl-schema';
 import { escapeLikeValue } from '../database/escape-like-value';
 import { isUniqueViolation } from '../database/unique-violation';
 import { type AgreementLinkStatus, type AgreementType } from '../agreements/agreement.types';
@@ -311,6 +316,42 @@ export class CustomersRepository {
       .addOrderBy('link.onboardingId', 'DESC')
       .addOrderBy('version.version', 'DESC')
       .getRawMany<CustomerAcceptedAgreementRow>();
+  }
+
+  /**
+   * What a workflow condition and a connector step may read about the customer: the document
+   * expiry and the keys of the agreements accepted on any of the customer's onboardings.
+   */
+  async findEssentials(manager: EntityManager, customerId: string): Promise<CustomerEssentials> {
+    const customer = await manager.getRepository(CustomerEntity).findOne({
+      where: { id: customerId },
+    });
+    const rows = await manager
+      .getRepository(OnboardingAgreementEntity)
+      .createQueryBuilder('link')
+      .innerJoin('link.onboarding', 'onboarding')
+      .innerJoin('link.agreementVersion', 'version')
+      .innerJoin('version.agreement', 'agreement')
+      .select('agreement.key', 'key')
+      .distinct(true)
+      .where('onboarding.customerId = :customerId', { customerId })
+      .andWhere('link.status = :status', { status: ACCEPTED_LINK_STATUS })
+      .orderBy('agreement.key', 'ASC')
+      .getRawMany<{ key: string }>();
+
+    return {
+      documentExpiry: customer?.documentExpiry ?? null,
+      acceptedAgreementKeys: rows.map((row) => row.key),
+    };
+  }
+
+  /** Overwrites the customer's document expiry; the caller holds the customer's lock. */
+  async setDocumentExpiry(
+    manager: EntityManager,
+    customerId: string,
+    documentExpiry: DocumentExpiry,
+  ): Promise<void> {
+    await manager.getRepository(CustomerEntity).update({ id: customerId }, { documentExpiry });
   }
 
   /** The customer's onboardings with `context` hydrated (and decrypted) and the workflow loaded. */

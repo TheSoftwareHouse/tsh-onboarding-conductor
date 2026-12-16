@@ -1,5 +1,5 @@
 import { Logger } from '@nestjs/common';
-import type { NormalizedWorkflowConnectorDeclaration } from '@tsh/ddl-schema';
+import type { DocumentExpiry, NormalizedWorkflowConnectorDeclaration } from '@tsh/ddl-schema';
 import { isUUID } from 'class-validator';
 import type { ObjectStoragePort } from '../../../../storage/object-storage.port';
 import type {
@@ -382,6 +382,9 @@ export abstract class KycConnector<
       onboardingId,
       resolvedConnector,
       buildKycSubmittedData(decision),
+      decision.kycOutcome === 'verified' && verdict.kind === 'approved'
+        ? verdict.documentExpiry
+        : undefined,
     );
   }
 
@@ -482,12 +485,13 @@ export abstract class KycConnector<
     onboardingId: string,
     resolvedConnector: AwaitingCallbackConnectorResolution,
     submittedData: KycCallbackSubmission,
+    documentExpiry?: DocumentExpiry,
   ): ConnectorCallbackResult {
     return {
       onboardingId,
       submittedData,
       resolvedConnector,
-      result: ConnectorExecutionResult.accepted(),
+      result: ConnectorExecutionResult.accepted(undefined, undefined, documentExpiry),
     };
   }
 }

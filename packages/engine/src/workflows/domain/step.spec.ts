@@ -1,3 +1,4 @@
+import type { CustomerEssentials } from '@tsh/ddl-schema';
 import { normalizeUntypedSteps } from '../testing/untyped-steps.helper';
 import { Step } from './step';
 
@@ -645,5 +646,59 @@ describe('Step', () => {
     );
     expect(step.resolveTransition('success', {}, undefined, { risk: 10 })?.target).toBe('approved');
     expect(step.resolveTransition('success', {}, undefined)?.target).toBe('approved');
+  });
+
+  describe('customer leaves in a transition when', () => {
+    const buildStep = (when: Record<string, unknown>) =>
+      new Step(
+        normalizeUntypedSteps({
+          id: 'customer-routing',
+          version: 1,
+          initial: 'collect_data',
+          steps: [
+            {
+              name: 'collect_data',
+              status: 'awaiting_user',
+              data: {},
+              transitions: [
+                { status: 'success', when, target: 'matched' },
+                { status: 'success', target: 'fallback' },
+              ],
+            },
+            { name: 'matched', status: 'approved', data: {}, transitions: [] },
+            { name: 'fallback', status: 'approved', data: {}, transitions: [] },
+          ],
+        }).stepsByName.collect_data,
+      );
+    const target = (step: Step, customer: CustomerEssentials | null) =>
+      step.resolveTransition('success', {}, undefined, {}, customer)?.target;
+    const soon = new Date();
+    soon.setUTCDate(soon.getUTCDate() + 90);
+    const withExpiry: CustomerEssentials = {
+      documentExpiry: { expiresAt: soon.toISOString().slice(0, 10) },
+      acceptedAgreementKeys: ['terms'],
+    };
+
+    it('routes on documentValidDays from the customer essentials', () => {
+      const step = buildStep({ customer: 'documentValidDays', gte: 30 });
+
+      expect(target(step, withExpiry)).toBe('matched');
+      expect(target(step, { documentExpiry: null, acceptedAgreementKeys: [] })).toBe('fallback');
+      expect(target(step, null)).toBe('fallback');
+    });
+
+    it('routes on documentExpiry isSet', () => {
+      const step = buildStep({ customer: 'documentExpiry', isSet: false });
+
+      expect(target(step, { documentExpiry: null, acceptedAgreementKeys: [] })).toBe('matched');
+      expect(target(step, withExpiry)).toBe('fallback');
+    });
+
+    it('routes on agreementAccepted', () => {
+      const step = buildStep({ customer: 'agreementAccepted', key: 'terms' });
+
+      expect(target(step, withExpiry)).toBe('matched');
+      expect(target(step, { documentExpiry: null, acceptedAgreementKeys: [] })).toBe('fallback');
+    });
   });
 });

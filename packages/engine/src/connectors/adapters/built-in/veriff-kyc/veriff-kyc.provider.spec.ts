@@ -597,6 +597,30 @@ describe('VeriffKycProvider', () => {
       });
     });
 
+    it('carries the document validUntil of an approved decision', async () => {
+      await expect(
+        decideWith({
+          status: 'approved',
+          person: { lastName: 'Kowalski', dateOfBirth: '1990-01-01' },
+          document: { type: 'PASSPORT', country: 'PL', validUntil: '2031-04-09' },
+        }),
+      ).resolves.toEqual({
+        kind: 'approved',
+        verifiedIdentity: { lastName: 'Kowalski', dateOfBirth: '1990-01-01' },
+        documentExpiry: { expiresAt: '2031-04-09' },
+      });
+    });
+
+    it.each([
+      ['no validUntil', { type: 'PASSPORT', country: 'PL' }],
+      ['a null validUntil', { type: 'PASSPORT', country: 'PL', validUntil: null }],
+      ['a garbled validUntil', { type: 'PASSPORT', validUntil: 'next year' }],
+    ])('carries no expiry for %s', async (_label, document) => {
+      await expect(decideWith({ status: 'approved', document })).resolves.not.toHaveProperty(
+        'documentExpiry',
+      );
+    });
+
     it('maps declined with its reason code and message', async () => {
       await expect(
         decideWith({ status: 'declined', reasonCode: 102, reason: 'Suspected fraud' }),

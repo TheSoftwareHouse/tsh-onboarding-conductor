@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { Injectable } from '@nestjs/common';
+import type { DocumentExpiry } from '@tsh/ddl-schema';
 import type {
   ConnectorAdapter,
   ConnectorCallbackMappingInput,
@@ -28,6 +29,7 @@ type MockProviderCallbackPayload = Readonly<{
   submittedData: Record<string, unknown>;
   reason?: ConnectorRejectionReason;
   errors?: Record<string, readonly string[]>;
+  documentExpiry?: DocumentExpiry;
 }>;
 
 export type MockAsyncProviderInitiation = Readonly<{
@@ -107,6 +109,7 @@ abstract class AsyncCallbackMockConnector implements ConnectorAdapter {
     status?: MockCallbackStatus;
     reason?: ConnectorRejectionReason;
     errors?: Record<string, readonly string[]>;
+    documentExpiry?: DocumentExpiry;
     headers?: Readonly<Record<string, string | undefined>>;
   }): MockAsyncProviderCallbackFixture {
     const payload: Record<string, unknown> = {
@@ -124,6 +127,10 @@ abstract class AsyncCallbackMockConnector implements ConnectorAdapter {
 
     if (input.errors !== undefined) {
       payload.errors = this.optionalErrors(input.errors);
+    }
+
+    if (input.documentExpiry !== undefined) {
+      payload.documentExpiry = this.optionalDocumentExpiry(input.documentExpiry);
     }
 
     return {
@@ -229,7 +236,7 @@ abstract class AsyncCallbackMockConnector implements ConnectorAdapter {
         return ConnectorExecutionResult.invalidData(payload.errors ?? {});
       case 'accepted':
       default:
-        return ConnectorExecutionResult.accepted();
+        return ConnectorExecutionResult.accepted(undefined, undefined, payload.documentExpiry);
     }
   }
 
@@ -273,6 +280,7 @@ abstract class AsyncCallbackMockConnector implements ConnectorAdapter {
       status: this.optionalStatus(parsedRecord.status),
       reason: this.optionalRejectionReason(parsedRecord.reason),
       errors: this.optionalErrors(parsedRecord.errors),
+      documentExpiry: this.optionalDocumentExpiry(parsedRecord.documentExpiry),
     };
   }
 
@@ -324,6 +332,26 @@ abstract class AsyncCallbackMockConnector implements ConnectorAdapter {
     }
 
     throw new Error('reason must be a valid ConnectorRejectionReason');
+  }
+
+  private optionalDocumentExpiry(value: unknown): DocumentExpiry | undefined {
+    if (value === undefined) {
+      return undefined;
+    }
+
+    if (value && typeof value === 'object' && !Array.isArray(value)) {
+      const { expiresAt, termless } = value as Record<string, unknown>;
+
+      if (termless === true && expiresAt === undefined) {
+        return { termless: true };
+      }
+
+      if (typeof expiresAt === 'string' && termless === undefined) {
+        return { expiresAt };
+      }
+    }
+
+    throw new Error('documentExpiry must be { expiresAt: string } or { termless: true }');
   }
 
   private optionalErrors(value: unknown): Record<string, readonly string[]> | undefined {

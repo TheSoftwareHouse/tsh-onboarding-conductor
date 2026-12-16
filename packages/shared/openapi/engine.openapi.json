@@ -11669,6 +11669,28 @@
           "items"
         ]
       },
+      "DocumentExpiryDto": {
+        "type": "object",
+        "properties": {
+          "expiresAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date",
+            "description": "The expiry calendar date (`YYYY-MM-DD`). `null` when the document has no expiry date (`termless`).",
+            "example": "2030-05-01"
+          },
+          "termless": {
+            "type": "boolean",
+            "description": "`true` when the document never expires, so `expiresAt` is `null`."
+          }
+        },
+        "required": [
+          "expiresAt",
+          "termless"
+        ]
+      },
       "CustomerLatestOnboardingResponseDto": {
         "type": "object",
         "properties": {
@@ -11718,6 +11740,22 @@
             "type": "string",
             "format": "date-time"
           },
+          "documentExpiry": {
+            "description": "When the customer's identity document expires, kept after the local record is dropped. `null` when no verification has reported one.",
+            "oneOf": [
+              {
+                "type": "object",
+                "allOf": [
+                  {
+                    "$ref": "#/components/schemas/DocumentExpiryDto"
+                  }
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "latestOnboarding": {
             "description": "The customer's newest onboarding. `null` when the customer has none.",
             "oneOf": [
@@ -11739,6 +11777,7 @@
           "id",
           "externalId",
           "createdAt",
+          "documentExpiry",
           "latestOnboarding"
         ]
       },
@@ -11780,12 +11819,29 @@
           "createdAt": {
             "type": "string",
             "format": "date-time"
+          },
+          "documentExpiry": {
+            "description": "When the customer's identity document expires, kept after the local record is dropped. `null` when no verification has reported one.",
+            "oneOf": [
+              {
+                "type": "object",
+                "allOf": [
+                  {
+                    "$ref": "#/components/schemas/DocumentExpiryDto"
+                  }
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
           "id",
           "externalId",
-          "createdAt"
+          "createdAt",
+          "documentExpiry"
         ]
       },
       "CustomerOnboardingResponseDto": {
@@ -12817,6 +12873,41 @@
           }
         }
       },
+      "WorkflowDocument_conditionCustomerComparison": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "customer"
+        ],
+        "properties": {
+          "customer": {
+            "enum": [
+              "documentExpiry",
+              "documentValidDays",
+              "agreementAccepted"
+            ]
+          },
+          "isSet": {
+            "type": "boolean"
+          },
+          "key": {
+            "type": "string",
+            "minLength": 1
+          },
+          "gte": {
+            "type": "integer"
+          },
+          "gt": {
+            "type": "integer"
+          },
+          "lte": {
+            "type": "integer"
+          },
+          "lt": {
+            "type": "integer"
+          }
+        }
+      },
       "WorkflowDocument_transitionCondition": {
         "type": "object",
         "additionalProperties": false,
@@ -12870,6 +12961,17 @@
           },
           "lt": {
             "type": "integer"
+          },
+          "customer": {
+            "enum": [
+              "documentExpiry",
+              "documentValidDays",
+              "agreementAccepted"
+            ]
+          },
+          "key": {
+            "type": "string",
+            "minLength": 1
           }
         },
         "oneOf": [
@@ -12887,6 +12989,9 @@
           },
           {
             "$ref": "#/components/schemas/WorkflowDocument_conditionScoreComparison"
+          },
+          {
+            "$ref": "#/components/schemas/WorkflowDocument_conditionCustomerComparison"
           }
         ]
       },
@@ -16430,6 +16535,41 @@
           }
         }
       },
+      "CompiledWorkflowDocument_conditionCustomerComparison": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "customer"
+        ],
+        "properties": {
+          "customer": {
+            "enum": [
+              "documentExpiry",
+              "documentValidDays",
+              "agreementAccepted"
+            ]
+          },
+          "isSet": {
+            "type": "boolean"
+          },
+          "key": {
+            "type": "string",
+            "minLength": 1
+          },
+          "gte": {
+            "type": "integer"
+          },
+          "gt": {
+            "type": "integer"
+          },
+          "lte": {
+            "type": "integer"
+          },
+          "lt": {
+            "type": "integer"
+          }
+        }
+      },
       "CompiledWorkflowDocument_transitionCondition": {
         "type": "object",
         "additionalProperties": false,
@@ -16483,6 +16623,17 @@
           },
           "lt": {
             "type": "integer"
+          },
+          "customer": {
+            "enum": [
+              "documentExpiry",
+              "documentValidDays",
+              "agreementAccepted"
+            ]
+          },
+          "key": {
+            "type": "string",
+            "minLength": 1
           }
         },
         "oneOf": [
@@ -16500,6 +16651,9 @@
           },
           {
             "$ref": "#/components/schemas/CompiledWorkflowDocument_conditionScoreComparison"
+          },
+          {
+            "$ref": "#/components/schemas/CompiledWorkflowDocument_conditionCustomerComparison"
           }
         ]
       },

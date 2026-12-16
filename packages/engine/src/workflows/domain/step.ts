@@ -13,6 +13,7 @@ import {
   type NormalizedWorkflowStep,
   type NormalizedWorkflowTransition,
   type ConnectorRejectionReason,
+  type CustomerEssentials,
   type StepDataValidator,
   type WorkflowStatus,
   type WorkflowTransitionStatus,
@@ -181,6 +182,7 @@ export class Step {
     context?: Readonly<Record<string, unknown>>,
     rejectionReason?: ConnectorRejectionReason,
     scores?: Readonly<Record<string, number>>,
+    customer?: CustomerEssentials | null,
   ): NormalizedWorkflowTransition | undefined {
     return this.definition.transitions.find((candidate) => {
       if (candidate.status !== trigger) {
@@ -193,7 +195,9 @@ export class Step {
         }
       }
 
-      return candidate.when === undefined || evaluateCondition(candidate.when, context, scores);
+      return (
+        candidate.when === undefined || evaluateCondition(candidate.when, context, scores, customer)
+      );
     });
   }
 

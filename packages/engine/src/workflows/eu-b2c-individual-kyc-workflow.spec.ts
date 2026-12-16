@@ -421,6 +421,7 @@ describe('built-in workflows', () => {
             onboardingScores: {},
             customerId: null,
             customerExternalId: null,
+            customerEssentials: null,
           });
 
         it('routes each kycOutcome value to a distinct target', async () => {

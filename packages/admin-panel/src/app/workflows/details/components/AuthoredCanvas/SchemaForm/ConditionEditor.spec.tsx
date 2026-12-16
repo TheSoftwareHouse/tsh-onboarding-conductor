@@ -328,4 +328,28 @@ describe('ConditionEditor', () => {
     expect(await screen.findByRole('option', { name: 'Field' })).toBeInTheDocument();
     expect(screen.queryByRole('option', { name: 'Score' })).not.toBeInTheDocument();
   });
+
+  it('shows a customer leaf read-only and leaves it untouched when a sibling row is edited', async () => {
+    const user = userEvent.setup();
+    const customerLeaf = { customer: 'documentValidDays', gte: 30 };
+    const onChange = renderEditor({
+      all: [customerLeaf, { field: 'country', equals: 'P' }],
+    });
+
+    expect(screen.getByText('customer document valid days ≥ 30')).toBeVisible();
+    expect(screen.getAllByRole('combobox', { name: /^Field/ })).toHaveLength(1);
+
+    await user.type(screen.getByRole('textbox', { name: 'Value of condition 2' }), 'L');
+    await user.tab();
+
+    expect(onChange).toHaveBeenLastCalledWith({
+      all: [customerLeaf, { field: 'country', equals: 'PL' }],
+    });
+  });
+
+  it('keeps the negation when it describes a customer leaf', () => {
+    renderEditor({ not: { customer: 'documentExpiry', isSet: true } });
+
+    expect(screen.getByText('not (customer document expiry is set)')).toBeVisible();
+  });
 });

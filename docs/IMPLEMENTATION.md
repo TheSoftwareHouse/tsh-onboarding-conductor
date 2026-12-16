@@ -661,8 +661,9 @@ The projection is shared with the CSV export (§8, Export): `listPersistedDataFi
 `src/onboardings/domain/collected-data-fields.ts`, and `onboardings-csv.ts` imports them. The page
 and the export therefore show the same fields. `CustomersModule` imports `WorkflowsModule` and must
 never import `OnboardingsModule`, which imports it; the onboarding and agreement entities are reached
-through the transaction's `manager`. No document expiry is stored, so the page shows "Not known"
-until Story 3.4. Decision record [0062](decisions/0062-customer-detail-reads.md) has the reasoning.
+through the transaction's `manager`. The page shows the customer's document expiry (§4, "Document
+expiry and the customer's essentials") and "Not known" when none is stored. Decision record
+[0062](decisions/0062-customer-detail-reads.md) has the reasoning.
 
 ### Organization settings
 
@@ -1383,6 +1384,8 @@ scopes, and holds each fixture's file name to its `id`, which the fixtures site 
 | `scoring`                            | `otp_verification`, `kyc`, `email_delivery` | Two root scores (`risk` 0-100, higher worse; `trust` 0-50, higher better) across an 11-step individual KYC flow; `collect_profile` scores both from applicant data and gates straight to `manual_review` or falls through to `request_code`; the sync `twilio_sms_otp` step (`verify_code`) carries a `trust` rule gated on `pepSelfDeclared` being `false`, so a proven phone raises identity confidence but a self-declared PEP cannot offset their exposure with it, and the async `sumsub_kyc` step (`submit_kyc`) also carries scoring rules, with `submit_kyc`'s `retry` outcomes looping back to `capture_identity` / `capture_selfie` and accumulating `risk` across attempts until a later `verified` pass can still land on `manual_review`; `manual_review` declares a score-gated `manual.invalid` arm (`risk <= 45`) ahead of its unconditional `manual.invalid` fallback, so an operator can send a borderline case back to `request_code` for another phone verification instead of only approving or rejecting |
 | `send-customer-data-drop`            | `customer_data_delivery`                    | Written in specialized step types: `form`, `create-customer`, `consents`, `document-capture`, then `send-customer-data` with `localRecord: essentials` and `errorHandler: continue_on_error` — an acknowledged send drops the onboarding's data and documents at finish, a failed one continues and drops nothing (Story 3.3)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
 | `send-customer-data-default`         | `customer_data_delivery`                    | The same flow with `localRecord` unset, so the send follows the organization's `localRecord` setting, frozen at the send (Story 3.3)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
+| `customer-essentials`                | `kyc`                                       | A KYC step whose approval stores the document expiry on the customer at finish; run by `mock_async_callback`, whose callback accepts `documentExpiry` (Story 3.4)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
+| `customer-essentials-followup`       | none                                        | `requires-existing` root whose first step routes on the `customer` leaf (`documentValidDays`, `agreementAccepted`, `documentExpiry isSet`) to a named form step, so the branch shows as the current step (Story 3.4)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
 
 ---
 
@@ -1967,7 +1970,7 @@ like any other adapter; a new provider is one class there (`docs/EXTENDING.md`).
 `http_request` performs one synchronous JSON call per step, entirely from `config`. Placeholders
 are `{{namespace.path}}` over exactly three namespaces: `payload.<key>` (a `fieldMapping` key),
 `secrets.<alias>.<key>` (an entry of the `HTTP_CONNECTOR_SECRETS` environment map), and
-`execution.onboardingId` / `execution.stepName` / `execution.customerId` / `execution.customerExternalId` (the last two are `null` until the onboarding has a customer: a placeholder that is the whole value resolves to `null`, and one embedded in text fails the call). In `request.url` every `execution` value is percent-encoded (`encodeURIComponent`), so an id with `/`, `?` or `#` stays inside its path segment, and a value of exactly `.` or `..` fails the call; the body, headers and payload values are not encoded. Response mapping: `2xx` accepts; `4xx` becomes
+`execution.onboardingId` / `execution.stepName` / `execution.customerId` / `execution.customerExternalId` (the last two are `null` until the onboarding has a customer: a placeholder that is the whole value resolves to `null`, and one embedded in text fails the call) / `execution.documentExpiresAt` / `execution.documentTermless` (the customer's stored document expiry: the `YYYY-MM-DD` date, `null` when unknown or termless; `documentTermless` is a boolean, `false` when unknown). In `request.url` every `execution` value is percent-encoded (`encodeURIComponent`), so an id with `/`, `?` or `#` stays inside its path segment, and a value of exactly `.` or `..` fails the call; the body, headers and payload values are not encoded. Response mapping: `2xx` accepts; `4xx` becomes
 **retryable invalid data** with field errors read from `response.errorsPath` and translated back
 from payload keys to workflow field names via `fieldMapping`; `3xx`/`5xx`/network/timeout throws.
 
@@ -2060,6 +2063,39 @@ backlog. A failed send leaves no delivery row and drops nothing: it rolls the su
 metadata remain after a drop. The encryption sweep needs no change: it loads and writes each row
 under its claim's `FOR UPDATE SKIP LOCKED` lock in one transaction, so it serializes with a drop; a
 change to it must keep that.
+
+**Document expiry and the customer's essentials** (Story 3.4, decision record
+[0070](decisions/0070-customer-essentials-always-kept.md)). The customer's ID, external ID,
+accepted agreement versions and document expiry survive a drop, because none of them lives in the
+dropped `context`. The expiry is stored in `customers.document_expiry` and
+`onboardings.document_expiry` (migration `0017_document_expiry`, encrypted jsonb), as
+`{ "expiresAt": "YYYY-MM-DD" }` or `{ "termless": true }`; `null` means not known.
+
+- **Where it comes from.** `KycVerdict` `approved` carries an optional `documentExpiry`: Sumsub reads
+  it from `info.idDocs`, taking only the identity types in `SUMSUB_IDENTITY_DOC_TYPES`, and Veriff
+  from `document.validUntil`. The kernel hands it to the engine over a side channel,
+  `ConnectorExecutionResult.accepted(metadata?, deliveries?, documentExpiry?)` read with
+  `getDocumentExpiry()`, and only for a `verified` outcome: an approval the identity guard rewrites
+  to `human_review` carries none. The `mock_async_callback` fixture's callback accepts a
+  `documentExpiry` for tests. The submit stores it on the onboarding row.
+- **When it reaches the customer.** `recordDocumentExpiry` runs in `submit()` and `manualReview()`
+  when the onboarding has finished, has a customer and holds an expiry. It overwrites the customer's
+  earlier value under the customer's verification lock, before the local-record drop, and writes
+  `customer.document_expiry_recorded` with `{ onboardingId }`. The value is never in audit metadata
+  or `submittedData`.
+- **Use in a later workflow.** `WorkflowEvaluationInput.customerEssentials` carries the customer's
+  stored expiry and accepted agreement keys. A transition's `when` may name a `customer` leaf:
+  `{ customer: "documentExpiry", isSet: true }`, `{ customer: "documentValidDays", gte | gt | lte | lt:
+<integer> }` (whole UTC days from today to expiry; a termless document passes any lower bound and an unknown
+  expiry matches nothing) and `{ customer: "agreementAccepted", key }`. The leaf is refused in a
+  field's `when` and in a scoring rule's `when`, as the score leaf is. A manual transition evaluates
+  it against the same essentials: `manualReview()` loads them inside its transaction, under the
+  customer verification lock, when the onboarding has a customer, and `evaluateManual` passes
+  them to its transition resolution. `ConnectorExecutionContext` gains `documentExpiry?` and
+  `acceptedAgreementKeys?`. Fixtures: `customer-essentials` (the first onboarding, KYC) and
+  `customer-essentials-followup` (a second one that routes on the leaf).
+- **Sweep.** `EncryptionSweepService` re-seals both columns (see "The sweep"; decision record
+  0070 §9).
 
 **Duplicates are possible.** A timeout after the endpoint stored the data, a retry, or a `2xx`
 followed by a failed commit can deliver the same data twice, so the receiver stores the data under
@@ -3244,13 +3280,20 @@ which must be kept as long as those backups are.
 `MODE=api-only` starts no sweep) polls every `ENCRYPTION_SWEEP_POLL_INTERVAL_MS` and moves up to
 `ENCRYPTION_SWEEP_BATCH_SIZE` rows per tick onto the active key, and it only ever encrypts: no code
 path writes an envelope back to plain JSON. It walks `SWEEP_SOURCES`
-(`encryption-keys.repository.ts`), each naming a table, the column whose envelope marker stands for
-the row, the entity that owns the encrypted columns and the columns it re-writes:
+(`encryption-keys.repository.ts`), each naming a table, the columns whose envelope markers decide
+whether a row is pending, the entity that owns the encrypted columns and the columns it re-writes:
 
-| Source        | Marker column | Columns moved                 | Plaintext index                                             |
-| ------------- | ------------- | ----------------------------- | ----------------------------------------------------------- |
-| `onboardings` | `context`     | `context`, `updated_at`       | `idx_onboardings_plaintext_context` (`0001_initial_schema`) |
-| `audit_log`   | `metadata`    | `before`, `after`, `metadata` | `idx_audit_log_plaintext_payload` (`0016`)                  |
+| Source        | Marker columns               | Columns moved                              | Plaintext indexes                                                                                                 |
+| ------------- | ---------------------------- | ------------------------------------------ | ----------------------------------------------------------------------------------------------------------------- |
+| `onboardings` | `context`, `document_expiry` | `context`, `document_expiry`, `updated_at` | `idx_onboardings_plaintext_context` (`0001_initial_schema`), `idx_onboardings_plaintext_document_expiry` (`0017`) |
+| `customers`   | `document_expiry`            | `document_expiry`                          | `idx_customers_plaintext_document_expiry` (`0017`)                                                                |
+| `audit_log`   | `metadata`                   | `before`, `after`, `metadata`              | `idx_audit_log_plaintext_payload` (`0016`)                                                                        |
+
+A row is pending when ANY of its marker columns is plaintext or, during a re-encryption, on a
+source key; a `NULL` column is never pending. `onboardings` needs both markers because `save()`
+rewrites only changed columns, so `document_expiry` can stay sealed under an older key while
+`context` moves to the active one. `customers.document_expiry` is mostly `NULL` (expiry unknown),
+so a customer without one is neither pending nor counted in `progress.total`.
 
 Plaintext rows are what the sweep seals: rows left by a deployment that predates mandatory
 encryption, and rows inserted with raw SQL. **A rotation of the data key sweeps nothing** (record
@@ -3266,14 +3309,14 @@ and a tamper-evident log built later has to hash the stored envelope or the decr
 say which. The sweep's own `encryption.*` audit rows are encrypted like any other.
 
 Rows are found by index, never by an inequality a btree cannot serve. On `onboardings` the claim
-uses `idx_onboardings_encryption_key` and the plaintext index; `audit_log` has no key-id index, so
-a re-encryption there is a scan. A row the sweep cannot read — tampered ciphertext, or a key this
+uses `idx_onboardings_encryption_key` and the plaintext indexes for `context`; `document_expiry`
+(both tables) and `audit_log` have no key-id index, so a re-encryption looking for them is a scan. A row the sweep cannot read — tampered ciphertext, or a key this
 process cannot unwrap — is skipped, audited once as `encryption.reencryption_failed` with metadata
 `{ table, onboardingId }` or `{ table, rowId }`, and left for a peer or a restart, so one such row
 never stalls the rest. Every change is asynchronous, and a row the sweep has not reached still
-reads normally. Progress is the sum of the pending counts over both sources, derived from the rows
+reads normally. Progress is the sum of the pending counts over every source, each row counted once, derived from the rows
 themselves — never a stored counter — and `GET /v1/admin/encryption` reports it as
-`progress.pending`/`total` (every onboarding and audit-log row); it reuses one count for two
+`progress.pending`/`total` (every onboarding and audit-log row, and every customer with a document expiry); it reuses one count for two
 seconds so the panel's poll from every open tab does not scan both tables once per reader, and
 every committed change drops it. The sweep waits longer than one ring refresh interval after first
 observing a target before it moves a row, so no row is written under a key a reading process has
@@ -3282,7 +3325,7 @@ recorded exactly once across replicas under an advisory lock; the `completed` ro
 whichever check first observes nothing pending, so a target that drains while this process holds no
 rows still closes its episode.
 
-**Known limits.** While the sweep has work, its progress is a full `count(*)` over `onboardings` and `audit_log` on every working tick and on every uncached `GET /v1/admin/encryption`, so the first sweep after an upgrade costs time that grows with the square of the table size. That is acceptable while no installation holds a large `audit_log`. `MODE=worker-only` runs no migrations, so a worker must start after the API has migrated; Compose enforces this with `engine-worker` depending on `engine: service_healthy`, and a worker started first fails with Postgres's "column kek_fingerprint does not exist". A process whose cached ring resolves no active key, for example during a stale ring window, writes plain JSON and the sweep encrypts those rows later; boot always provisions a key, so this is a transient window and not a way to switch encryption off.
+**Known limits.** While the sweep has work, its progress is a full `count(*)` over `onboardings`, `customers` and `audit_log` on every working tick and on every uncached `GET /v1/admin/encryption`, so the first sweep after an upgrade costs time that grows with the square of the table size. That is acceptable while no installation holds a large `audit_log`. `MODE=worker-only` runs no migrations, so a worker must start after the API has migrated; Compose enforces this with `engine-worker` depending on `engine: service_healthy`, and a worker started first fails with Postgres's "column kek_fingerprint does not exist". A process whose cached ring resolves no active key, for example during a stale ring window, writes plain JSON and the sweep encrypts those rows later; boot always provisions a key, so this is a transient window and not a way to switch encryption off.
 
 `POST /v1/admin/encryption/reencryption` is the one way to move stored rows off a key deliberately,
 for a data key whose material leaked. It stamps `encryption_keys.reencrypt_requested_at` on the
@@ -4374,7 +4417,7 @@ and `describeAdminOnboardingStatusTone` in `src/lib/admin-onboarding-status.ts`.
 The customer details page (`/customers/:customerId`, `ADMIN_ROUTES.customers.details(id)`, registered in
 `ADMIN_DETAIL_ROUTES`) lives in `src/app/customers/details/`. Its header shows the customer ID, a
 breadcrumb back to the list, the external ID ("Not set" when none), the creation date and "Document
-expiry: Not known", a fixed value until Story 3.4 stores one. Three sections load independently,
+expiry" (the date, "No expiry" for a termless document, or "Not known"), from `CustomerResponseDto.documentExpiry`. Three sections load independently,
 each with the kit's loading, error and empty states; a `404` from `GET /v1/admin/customers/:id` renders
 the `LoadFailure` not-found state. Onboardings is a table (workflow key, version, status chip, started,
 completed) whose rows link to the onboarding details page by URL, with no import from

@@ -10,6 +10,7 @@ import {
   type WorkflowScoreComparator,
 } from '@tsh/ddl-schema/workflow-contract';
 import { DEFAULT_CONDITION } from '../../../utils/config-schema';
+import { describeCondition } from '../../../utils/describe-condition';
 import { AddButton, DeleteButton } from '../EntryActions';
 import { useFieldSuggestions, useWorkflowContents } from '../workflow-contents';
 import { asObject, parseNumberInput } from './form-values';
@@ -103,6 +104,11 @@ function readCondition(value: unknown): {
     };
   }
   return { subject: 'field', operator: 'equals', base: condition };
+}
+
+function isCustomerLeaf(value: unknown): boolean {
+  const condition = asObject(value);
+  return 'customer' in condition || 'customer' in asObject(condition.not);
 }
 
 /** A list as one value: its only item, or empty when it holds several, which no single value can stand for. */
@@ -201,6 +207,15 @@ export function ConditionEditor({
   const groupItems = subject === 'all' ? base.all : base.any;
   const items = Array.isArray(groupItems) ? (groupItems as RawWorkflowCondition[]) : [];
   const hint = GROUP_HINTS[subject];
+
+  // A customer leaf, negated or not, has no sentence form here: it shows as read and is never rewritten.
+  if (isCustomerLeaf(value)) {
+    return (
+      <Typography variant="meta" as="span">
+        {describeCondition(value)}
+      </Typography>
+    );
+  }
 
   return (
     <div className="flex flex-col gap-1.5">

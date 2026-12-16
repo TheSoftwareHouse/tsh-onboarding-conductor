@@ -1,5 +1,6 @@
 import { EntityManager, IsNull } from 'typeorm';
 import { AuditLogEntity } from '../audit/entity/audit-log.entity';
+import { CustomerEntity } from '../customers/entity/customer.entity';
 import { isUniqueViolation } from '../database/unique-violation';
 import type { EncryptionKeyRotationInterval } from './encryption-key-rotation';
 import { OnboardingEntity } from '../onboardings/entity/onboarding.entity';
@@ -34,25 +35,40 @@ export interface SweepTarget {
 }
 
 /**
- * One table whose encrypted columns the sweep moves. `markerColumn` is the column whose
- * `__tsh_enc` marker (and `k` key id) tells an envelope from plain JSON — the table's
- * `idx_*_plaintext_*` partial index is built on it. `movedColumns` are the entity properties
- * re-written through `update` so each column's transformer re-seals them together; a property that
- * is not encrypted but would otherwise be restamped by `update` (`updatedAt`) is named with its
- * current value so it is left as it was.
+ * One table whose encrypted columns the sweep moves. `markerColumns` are the database columns whose
+ * `__tsh_enc` marker (and `k` key id) tells an envelope from plain JSON, one per encrypted column
+ * that can be written on its own: a row is pending when ANY of them is plaintext or, during a
+ * re-encryption, on a source key. A `NULL` column holds nothing to seal and is never pending.
+ * The table's `idx_*_plaintext_*` partial indexes are built on them. `movedColumns` are the entity
+ * properties re-written through `update` so each column's transformer re-seals them together; a
+ * property that is not encrypted but would otherwise be restamped by `update` (`updatedAt`) is
+ * named with its current value so it is left as it was.
  */
 export interface SweepSource {
-  readonly table: 'onboardings' | 'audit_log';
-  readonly markerColumn: 'context' | 'metadata';
-  readonly entity: typeof OnboardingEntity | typeof AuditLogEntity;
+  readonly table: 'onboardings' | 'audit_log' | 'customers';
+  readonly markerColumns: readonly string[];
+  readonly entity: typeof OnboardingEntity | typeof AuditLogEntity | typeof CustomerEntity;
   readonly movedColumns: readonly string[];
 }
 
+/**
+ * `document_expiry` is nullable and written independently of `context`: TypeORM's `save()` rewrites
+ * only changed columns, so it can stay sealed under an older key while `context` moves to the
+ * active one. A marker on `context` alone would never claim such a row during a re-encryption.
+ */
 export const ONBOARDINGS_SWEEP_SOURCE: SweepSource = {
   table: 'onboardings',
-  markerColumn: 'context',
+  markerColumns: ['context', 'document_expiry'],
   entity: OnboardingEntity,
-  movedColumns: ['context', 'updatedAt'],
+  movedColumns: ['context', 'documentExpiry', 'updatedAt'],
+};
+
+/** Mostly `NULL` (expiry unknown): a row with no expiry is never pending and is not counted. */
+export const CUSTOMERS_SWEEP_SOURCE: SweepSource = {
+  table: 'customers',
+  markerColumns: ['document_expiry'],
+  entity: CustomerEntity,
+  movedColumns: ['documentExpiry'],
 };
 
 /**
@@ -61,13 +77,14 @@ export const ONBOARDINGS_SWEEP_SOURCE: SweepSource = {
  */
 export const AUDIT_LOG_SWEEP_SOURCE: SweepSource = {
   table: 'audit_log',
-  markerColumn: 'metadata',
+  markerColumns: ['metadata'],
   entity: AuditLogEntity,
   movedColumns: ['before', 'after', 'metadata'],
 };
 
 export const SWEEP_SOURCES: readonly SweepSource[] = [
   ONBOARDINGS_SWEEP_SOURCE,
+  CUSTOMERS_SWEEP_SOURCE,
   AUDIT_LOG_SWEEP_SOURCE,
 ];
 
@@ -96,11 +113,15 @@ const envelopedOnSourceKey = (marker: string, position: number): string =>
   `${marker} ? '__tsh_enc' AND ${marker} ->> 'k' = ANY($${position}::text[])`;
 
 /**
- * Everything the sweep must move in the steady state: every row still stored as plain JSON, served
- * by the table's partial `idx_*_plaintext_*` index — empty, and therefore free to check, once every
- * row is encrypted.
+ * Everything the sweep must move in the steady state: every value still stored as plain JSON,
+ * served by the table's partial `idx_*_plaintext_*` indexes — empty, and therefore free to check,
+ * once every row is encrypted. `NOT (NULL ? ...)` is `NULL`, so a `NULL` column never matches.
  */
 const plaintext = (marker: string): string => `NOT (${marker} ? '__tsh_enc')`;
+
+/** Any of the source's columns satisfies `condition`; a `NULL` column yields `NULL`, never a match. */
+const anyColumn = (source: SweepSource, condition: (marker: string) => string): string =>
+  source.markerColumns.map((marker) => `(${condition(marker)})`).join(' OR ');
 
 /** Rows this process has already found it cannot move; see `EncryptionSweepService`. */
 const notExcluded = (position: number): string => `NOT (id = ANY($${position}::uuid[]))`;
@@ -115,19 +136,17 @@ function buildSweepPredicate(
   target: SweepTarget,
   excludedIds: readonly string[],
 ): [predicate: string, parameters: (readonly string[])[]] {
-  const marker = source.markerColumn;
-
   // An operator asked for every row to move onto the active key, so both halves are in play and the
   // disjunction is worth its cost for the length of the run. With no sources — the steady state —
   // only plaintext rows are pending.
   if (target.sourceKeyIds.length > 0) {
     return [
-      `(${plaintext(marker)} OR (${envelopedOnSourceKey(marker, 1)})) AND ${notExcluded(2)}`,
+      `(${anyColumn(source, plaintext)} OR ${anyColumn(source, (marker) => envelopedOnSourceKey(marker, 1))}) AND ${notExcluded(2)}`,
       [target.sourceKeyIds, excludedIds],
     ];
   }
 
-  return [`${plaintext(marker)} AND ${notExcluded(1)}`, [excludedIds]];
+  return [`(${anyColumn(source, plaintext)}) AND ${notExcluded(1)}`, [excludedIds]];
 }
 
 /**
@@ -320,8 +339,10 @@ export class EncryptionKeysRepository {
   }
 
   /**
-   * The operator-facing progress, summed over every sweep source: `total` counts every row,
-   * `pending` the ones still plain JSON. A row on a superseded key is not pending: rotation is
+   * The operator-facing progress, summed over every sweep source: `total` counts every row that
+   * holds something to seal — every onboarding and audit row, but only a customer with a recorded
+   * document expiry, so a customer with none is neither pending nor total — and `pending` the ones with a value still plain JSON, each row counted once however
+   * many of its columns are outstanding. A row on a superseded key is not pending: rotation is
    * lazy, so it is already in an acceptable state and moves to the current key when it is next
    * written — unless `reencrypting`, when every row off the active key really is outstanding work.
    * Raw SQL rather than the entity's query builder, so this never runs a column transformer over
@@ -339,13 +360,20 @@ export class EncryptionKeysRepository {
     let total = 0;
 
     for (const source of SWEEP_SOURCES) {
-      const marker = source.markerColumn;
       const [pendingFilter, parameters] = reencrypting
-        ? [`${plaintext(marker)} OR ${marker} ->> 'k' IS DISTINCT FROM $1`, [activeKeyId]]
-        : [plaintext(marker), []];
+        ? [
+            anyColumn(
+              source,
+              (marker) =>
+                `${plaintext(marker)} OR (${marker} ? '__tsh_enc' AND ${marker} ->> 'k' IS DISTINCT FROM $1)`,
+            ),
+            [activeKeyId],
+          ]
+        : [anyColumn(source, plaintext), []];
+      const holdsValue = source.markerColumns.map((marker) => `${marker} IS NOT NULL`).join(' OR ');
 
       const [row] = await manager.query<{ total: string; pending: string }[]>(
-        `SELECT count(*) AS total,
+        `SELECT count(*) FILTER (WHERE ${holdsValue}) AS total,
                 count(*) FILTER (WHERE ${pendingFilter}) AS pending
            FROM ${source.table}`,
         parameters,

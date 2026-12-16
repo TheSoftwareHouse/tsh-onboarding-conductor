@@ -7,6 +7,7 @@ import request from 'supertest';
 import { DataSource } from 'typeorm';
 import { AuditLogEntity } from '../src/audit/entity/audit-log.entity';
 import { AppMode } from '../src/config/app.config';
+import { CustomerEntity } from '../src/customers/entity/customer.entity';
 import { parseEncryptionKey } from '../src/config/encryption.config';
 import { EncryptionKeyRingService } from '../src/encryption/encryption-key-ring.service';
 import { EncryptionKeysRepository } from '../src/encryption/encryption-keys.repository';
@@ -93,12 +94,20 @@ const SWEEP_POLL_INTERVAL_MS = 500;
 const TEST_TIMEOUT_MS = SWEEP_TIMEOUT_MS * 4;
 const ENVELOPE_MARKER = '__tsh_enc';
 
+/** The document expiries the sweep scenario seeds in plaintext, one of each shape (ADR 0070). */
+const ONBOARDING_DOCUMENT_EXPIRY = { expiresAt: '2031-05-31' };
+const CUSTOMER_DOCUMENT_EXPIRY = { termless: true };
+
+/** The organization a seeded customer belongs to: the default one, provisioned at boot. */
+const DEFAULT_ORGANIZATION_ID = `(SELECT "id" FROM auth."organization" ORDER BY "createdAt", "id" LIMIT 1)`;
+
 /**
  * Proves the encryption feature end to end against the real Compose Postgres, through the admin
  * API an operator actually uses. Encryption is mandatory: boot provisions one active data key under
- * the master key (`ENCRYPTION_KEY`), the sweep encrypts every plaintext row of `onboardings` and
- * `audit_log` that raw SQL puts there, a re-encryption request moves both tables onto the active
- * key, and rotating moves nothing by itself — with `PATCH /v1/admin/encryption` gone. The master
+ * the master key (`ENCRYPTION_KEY`), the sweep encrypts every plaintext row of `onboardings`,
+ * `customers` and `audit_log` that raw SQL puts there, a re-encryption request moves every table
+ * onto the active key — including a row only one of whose columns is still on an old key — and
+ * rotating moves nothing by itself, with `PATCH /v1/admin/encryption` gone. The master
  * key itself is rotated with a boot under `ENCRYPTION_KEY_PREVIOUS`, a boot under the new key alone
  * reads every row, and a boot under an unrelated key fails naming the fingerprint it could not
  * open. Nothing here mocks TypeORM or the sweep's SQL: raw `SELECT`s read exactly what Postgres
@@ -120,6 +129,7 @@ describe('Data encryption (e2e)', () => {
 
   const createdOnboardingIds: string[] = [];
   const createdAuditIds: string[] = [];
+  const createdCustomerIds: string[] = [];
 
   /** The rows the sweep scenario seeds in plaintext, which later scenarios read back. */
   let seeded:
@@ -128,6 +138,7 @@ describe('Data encryption (e2e)', () => {
         email: string;
         auditId: string;
         auditMetadata: Record<string, unknown>;
+        customerId: string;
       }
     | undefined;
 
@@ -261,6 +272,28 @@ describe('Data encryption (e2e)', () => {
     return rows[0];
   };
 
+  const readRawOnboardingDocumentExpiry = async (
+    onboardingId: string,
+  ): Promise<Record<string, unknown> | null> => {
+    const rows = await dataSource().query<
+      Array<{ document_expiry: Record<string, unknown> | null }>
+    >('SELECT document_expiry FROM onboardings WHERE id = $1', [onboardingId]);
+    expect(rows).toHaveLength(1);
+
+    return rows[0].document_expiry;
+  };
+
+  const readRawCustomerDocumentExpiry = async (
+    customerId: string,
+  ): Promise<Record<string, unknown> | null> => {
+    const rows = await dataSource().query<
+      Array<{ document_expiry: Record<string, unknown> | null }>
+    >('SELECT document_expiry FROM customers WHERE id = $1', [customerId]);
+    expect(rows).toHaveLength(1);
+
+    return rows[0].document_expiry;
+  };
+
   const readRawUpdatedAt = async (onboardingId: string): Promise<string> => {
     const rows = await dataSource().query<Array<{ updated_at: Date }>>(
       'SELECT updated_at FROM onboardings WHERE id = $1',
@@ -356,6 +389,12 @@ describe('Data encryption (e2e)', () => {
             createdAuditIds,
           ]);
         }
+
+        if (createdCustomerIds.length > 0) {
+          await dataSource().query('DELETE FROM customers WHERE id = ANY($1::uuid[])', [
+            createdCustomerIds,
+          ]);
+        }
       }
     } catch (error) {
       cleanupFailure = error;
@@ -421,7 +460,7 @@ describe('Data encryption (e2e)', () => {
   });
 
   it(
-    'encrypts a new write, then sweeps plaintext onboardings.context and audit_log rows inserted with raw SQL',
+    'encrypts a new write, then sweeps plaintext onboardings, customers and audit_log rows inserted with raw SQL',
     async () => {
       const activeKeyId = await readActiveKeyId();
 
@@ -429,15 +468,40 @@ describe('Data encryption (e2e)', () => {
       const email = `encryption-e2e-stored-${randomUUID()}@example.com`;
       const onboardingId = await startOnboarding(email);
       expectEnvelope(await readRawContext(onboardingId), activeKeyId);
+      // An onboarding with no KYC verdict holds no expiry, and a NULL is never sealed.
+      expect(await readRawOnboardingDocumentExpiry(onboardingId)).toBeNull();
 
-      // Put plaintext back in both tables, the way rows from before encryption was mandatory — or
+      // Put plaintext back in every table, the way rows from before encryption was mandatory — or
       // a restored backup — look. `updated_at` is read after this write: the sweep must not move it.
-      await dataSource().query('UPDATE onboardings SET context = $2::jsonb WHERE id = $1', [
-        onboardingId,
-        JSON.stringify({ email }),
-      ]);
+      // Both of the onboarding's encrypted columns are plaintext (ADR 0070).
+      await dataSource().query(
+        'UPDATE onboardings SET context = $2::jsonb, document_expiry = $3::jsonb WHERE id = $1',
+        [onboardingId, JSON.stringify({ email }), JSON.stringify(ONBOARDING_DOCUMENT_EXPIRY)],
+      );
       expect(await readRawContext(onboardingId)).toEqual({ email });
+      expect(await readRawOnboardingDocumentExpiry(onboardingId)).toEqual(
+        ONBOARDING_DOCUMENT_EXPIRY,
+      );
       const updatedAtBefore = await readRawUpdatedAt(onboardingId);
+
+      // One customer with a plaintext expiry, which the sweep must seal, and one with none, which
+      // it must leave NULL and never count as pending.
+      const customerId = randomUUID();
+      const unknownExpiryCustomerId = randomUUID();
+      createdCustomerIds.push(customerId, unknownExpiryCustomerId);
+      await dataSource().query(
+        `INSERT INTO customers (id, organization_id, external_id, document_expiry)
+         VALUES ($1, ${DEFAULT_ORGANIZATION_ID}, $2, $3::jsonb),
+                ($4, ${DEFAULT_ORGANIZATION_ID}, $5, NULL)`,
+        [
+          customerId,
+          `encryption-e2e-${customerId}`,
+          JSON.stringify(CUSTOMER_DOCUMENT_EXPIRY),
+          unknownExpiryCustomerId,
+          `encryption-e2e-${unknownExpiryCustomerId}`,
+        ],
+      );
+      expect(await readRawCustomerDocumentExpiry(customerId)).toEqual(CUSTOMER_DOCUMENT_EXPIRY);
 
       const auditId = randomUUID();
       const auditMetadata = { note: `encryption-e2e-${randomUUID()}` };
@@ -466,19 +530,34 @@ describe('Data encryption (e2e)', () => {
 
       await waitUntil(async () => {
         const context = await readRawContext(onboardingId);
+        const onboardingExpiry = await readRawOnboardingDocumentExpiry(onboardingId);
+        const customerExpiry = await readRawCustomerDocumentExpiry(customerId);
         const payload = await readRawAuditPayload(auditId);
 
         return (
           isEnvelope(context) &&
+          isEnvelope(onboardingExpiry) &&
+          isEnvelope(customerExpiry) &&
           isEnvelope(payload.before) &&
           isEnvelope(payload.after) &&
           isEnvelope(payload.metadata)
         );
-      }, 'the sweep to encrypt both plaintext rows');
+      }, 'the sweep to encrypt every plaintext row');
 
       expectEnvelope(await readRawContext(onboardingId), activeKeyId);
       expect(JSON.stringify(await readRawContext(onboardingId))).not.toContain(email);
       expect(await readRawUpdatedAt(onboardingId)).toBe(updatedAtBefore);
+
+      const sealedOnboardingExpiry = await readRawOnboardingDocumentExpiry(onboardingId);
+      expectEnvelope(sealedOnboardingExpiry as Record<string, unknown>, activeKeyId);
+      expect(JSON.stringify(sealedOnboardingExpiry)).not.toContain(
+        ONBOARDING_DOCUMENT_EXPIRY.expiresAt,
+      );
+      expectEnvelope(
+        (await readRawCustomerDocumentExpiry(customerId)) as Record<string, unknown>,
+        activeKeyId,
+      );
+      expect(await readRawCustomerDocumentExpiry(unknownExpiryCustomerId)).toBeNull();
 
       const payload = await readRawAuditPayload(auditId);
       expectEnvelope(payload.before as Record<string, unknown>, activeKeyId);
@@ -486,11 +565,16 @@ describe('Data encryption (e2e)', () => {
       expectEnvelope(payload.metadata, activeKeyId);
       expect(JSON.stringify(payload)).not.toContain(auditMetadata.note);
 
-      // Both read back through their entities, which is what every API read goes through.
+      // Every row reads back through its entity, which is what every API read goes through.
       const stored = await dataSource().getRepository(OnboardingEntity).findOneByOrFail({
         id: onboardingId,
       });
       expect(stored.context).toEqual({ email });
+      expect(stored.documentExpiry).toEqual(ONBOARDING_DOCUMENT_EXPIRY);
+      const customer = await dataSource().getRepository(CustomerEntity).findOneByOrFail({
+        id: customerId,
+      });
+      expect(customer.documentExpiry).toEqual(CUSTOMER_DOCUMENT_EXPIRY);
       const audit = await dataSource().getRepository(AuditLogEntity).findOneByOrFail({
         id: auditId,
       });
@@ -500,20 +584,45 @@ describe('Data encryption (e2e)', () => {
         metadata: auditMetadata,
       });
 
+      // Draining to zero with the NULL-expiry customer present shows a NULL column is never
+      // pending. If it were, the sweep would rewrite it as NULL again and it would stay pending
+      // forever.
       await waitUntil(
         async () => (await readState()).progress.pending === 0,
         'the sweep to catch up',
       );
 
-      seeded = { onboardingId, email, auditId, auditMetadata };
+      // `total` counts a customer only when they hold an expiry. Both counts come from one
+      // snapshot, so writes that land meanwhile cannot skew the comparison.
+      await dataSource().transaction('REPEATABLE READ', async (manager) => {
+        const { total } = await getApp()
+          .get(EncryptionKeysRepository)
+          .countSweepStatus(manager, activeKeyId);
+        const [counts] = await manager.query<
+          Array<{ onboardings: string; audit_rows: string; customers_with_expiry: string }>
+        >(
+          `SELECT (SELECT count(*) FROM onboardings) AS onboardings,
+                  (SELECT count(*) FROM audit_log) AS audit_rows,
+                  (SELECT count(*) FROM customers WHERE document_expiry IS NOT NULL)
+                    AS customers_with_expiry`,
+        );
+
+        expect(total).toBe(
+          Number(counts.onboardings) +
+            Number(counts.audit_rows) +
+            Number(counts.customers_with_expiry),
+        );
+      });
+
+      seeded = { onboardingId, email, auditId, auditMetadata, customerId };
     },
     TEST_TIMEOUT_MS,
   );
 
   it(
-    'rotates onto a new key without moving stored rows, then re-encrypts both tables onto it on request',
+    'rotates onto a new key without moving stored rows, then re-encrypts every table onto it on request',
     async () => {
-      const { onboardingId, email, auditId, auditMetadata } = getSeeded();
+      const { onboardingId, email, auditId, auditMetadata, customerId } = getSeeded();
       const firstKeyId = await readActiveKeyId();
       expectEnvelope(await readRawContext(onboardingId), firstKeyId);
 
@@ -533,6 +642,31 @@ describe('Data encryption (e2e)', () => {
       // Rotation is lazy (record 0026): nothing moved, in either table, and nothing is pending.
       expectEnvelope(await readRawContext(onboardingId), firstKeyId);
       expectEnvelope((await readRawAuditPayload(auditId)).metadata, firstKeyId);
+      expectEnvelope(
+        (await readRawOnboardingDocumentExpiry(onboardingId)) as Record<string, unknown>,
+        firstKeyId,
+      );
+      expectEnvelope(
+        (await readRawCustomerDocumentExpiry(customerId)) as Record<string, unknown>,
+        firstKeyId,
+      );
+      expect((await readState()).progress.pending).toBe(0);
+
+      // A write that changes only `context` re-seals that column under the new key and leaves
+      // `document_expiry` sealed under the first one: the split the sweep's second marker column
+      // exists for. Retried until this process's key ring has picked the new key up.
+      await waitUntil(async () => {
+        await dataSource()
+          .getRepository(OnboardingEntity)
+          .update({ id: onboardingId }, { context: { email } });
+
+        return (await readRawContext(onboardingId)).k === secondKeyId;
+      }, 'a context write to be sealed under the rotated key');
+      expectEnvelope(
+        (await readRawOnboardingDocumentExpiry(onboardingId)) as Record<string, unknown>,
+        firstKeyId,
+      );
+      // Rotation is lazy, so a column on a superseded key is not pending until a re-encryption.
       expect((await readState()).progress.pending).toBe(0);
 
       // The request is recorded, widens `pending` to every row off the active key, and is
@@ -541,23 +675,34 @@ describe('Data encryption (e2e)', () => {
       expect(requested.body.reencrypting).toBe(true);
       await http().post('/v1/admin/encryption/reencryption').expect(200);
 
+      // The onboarding is claimed through `document_expiry` alone: its `context` is already on
+      // the new key.
       await waitUntil(async () => {
         const context = await readRawContext(onboardingId);
+        const onboardingExpiry = await readRawOnboardingDocumentExpiry(onboardingId);
+        const customerExpiry = await readRawCustomerDocumentExpiry(customerId);
         const { before, after, metadata } = await readRawAuditPayload(auditId);
 
-        return [context, before, after, metadata].every((value) => value?.k === secondKeyId);
-      }, 'the sweep to move both tables onto the new key');
+        return [context, onboardingExpiry, customerExpiry, before, after, metadata].every(
+          (value) => value?.k === secondKeyId,
+        );
+      }, 'the sweep to move every table onto the new key');
       await waitUntil(async () => {
         const state = await readState();
 
         return state.progress.pending === 0 && !state.reencrypting;
       }, 'the re-encryption to complete');
 
-      // Moved, not lost: both rows still read back whole.
+      // Moved, not lost: every row still reads back whole.
       const stored = await dataSource().getRepository(OnboardingEntity).findOneByOrFail({
         id: onboardingId,
       });
       expect(stored.context).toEqual({ email });
+      expect(stored.documentExpiry).toEqual(ONBOARDING_DOCUMENT_EXPIRY);
+      const customer = await dataSource().getRepository(CustomerEntity).findOneByOrFail({
+        id: customerId,
+      });
+      expect(customer.documentExpiry).toEqual(CUSTOMER_DOCUMENT_EXPIRY);
       const audit = await dataSource().getRepository(AuditLogEntity).findOneByOrFail({
         id: auditId,
       });

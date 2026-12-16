@@ -18,6 +18,18 @@ describe('describeCondition', () => {
     expect(describeCondition({ score: 'risk', lt: 5 })).toBe('score risk < 5');
   });
 
+  it('renders customer leaves', () => {
+    expect(describeCondition({ customer: 'documentExpiry', isSet: false })).toBe(
+      'customer document expiry is not set',
+    );
+    expect(describeCondition({ customer: 'documentValidDays', lt: 30 })).toBe(
+      'customer document valid days < 30',
+    );
+    expect(describeCondition({ customer: 'agreementAccepted', key: 'tos' })).toBe(
+      'customer accepted agreement tos',
+    );
+  });
+
   it('joins all and any and wraps not', () => {
     const a = { field: 'a', equals: 1 };
     const b = { field: 'b', equals: true };

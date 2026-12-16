@@ -7,6 +7,7 @@ import type {
 } from '../../../ports/connector-adapter.port';
 import { KycConfigInvalidError, type KycConfig } from '../kyc/kyc-config';
 import type { KycRetryTarget } from '../kyc/kyc-contract';
+import { readIsoDate } from '../kyc/kyc-document-expiry';
 import {
   type KycCallbackEvent,
   type KycPendingReference,
@@ -314,14 +315,18 @@ export class VeriffKycProvider implements KycProvider<VeriffCallbackEvent> {
     switch (decision.status) {
       case VERIFF_DECISION_STATUS_REVIEW:
         return { kind: 'pending' };
-      case VERIFF_DECISION_STATUS_APPROVED:
+      case VERIFF_DECISION_STATUS_APPROVED: {
+        const validUntil = readIsoDate(decision.document?.validUntil);
+
         return {
           kind: 'approved',
           verifiedIdentity: {
             lastName: optionalString(decision.person?.lastName),
             dateOfBirth: optionalString(decision.person?.dateOfBirth),
           },
+          ...(validUntil && { documentExpiry: { expiresAt: validUntil } }),
         };
+      }
       case VERIFF_DECISION_STATUS_DECLINED:
         return { kind: 'declined', reasonCodes, customerMessage };
       case VERIFF_DECISION_STATUS_RESUBMISSION_REQUESTED:

@@ -162,6 +162,14 @@ decides the outcome — the entry step, or the check for `otp-verify`. `terminal
 refuse the list. Routing on the result needs no `risk-score` step: a conditional edge's `when` takes
 a score leaf.
 
+A transition's `when` may also take a **`customer` leaf**, which reads what is stored on the
+onboarding's customer: `{ "customer": "documentExpiry", "isSet": true }`,
+`{ "customer": "documentValidDays", "gte": 30 }` (one of `gte` / `gt` / `lte` / `lt`, whole UTC days
+until expiry; a termless document passes any lower bound, an unknown expiry matches nothing) and
+`{ "customer": "agreementAccepted", "key": "<agreement key>" }`. Use it to route on an expired
+document or an accepted agreement. `workflows/fixtures/customer-essentials-followup.workflow.json` is
+the worked example.
+
 **`risk-score`** has no fixture anywhere in the repository, so there is nothing to copy. Its grammar:
 
 ```jsonc

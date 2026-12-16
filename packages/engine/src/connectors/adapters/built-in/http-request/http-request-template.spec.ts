@@ -18,6 +18,8 @@ const scope: TemplateScope = {
     stepName: 'collect_email',
     customerId: null,
     customerExternalId: null,
+    documentExpiry: null,
+    acceptedAgreementKeys: [],
   },
 };
 
@@ -114,6 +116,27 @@ describe('resolveTemplateValue', () => {
         resolveTemplateValue('https://x.test/{{execution.customerId}}', scope, options),
       ).toThrow('must resolve to a scalar');
     });
+  });
+
+  it('renders the document expiry the customer holds', () => {
+    const dated: TemplateScope = {
+      ...scope,
+      execution: { ...scope.execution, documentExpiry: { expiresAt: '2031-05-01' } },
+    };
+    const termless: TemplateScope = {
+      ...scope,
+      execution: { ...scope.execution, documentExpiry: { termless: true } },
+    };
+
+    expect(resolveTemplateValue('{{execution.documentExpiresAt}}', dated)).toBe('2031-05-01');
+    expect(resolveTemplateValue('until-{{execution.documentExpiresAt}}', dated)).toBe(
+      'until-2031-05-01',
+    );
+    expect(resolveTemplateValue('{{execution.documentTermless}}', dated)).toBe(false);
+    expect(resolveTemplateValue('{{execution.documentExpiresAt}}', termless)).toBeNull();
+    expect(resolveTemplateValue('{{execution.documentTermless}}', termless)).toBe(true);
+    expect(resolveTemplateValue('{{execution.documentExpiresAt}}', scope)).toBeNull();
+    expect(resolveTemplateValue('{{execution.documentTermless}}', scope)).toBe(false);
   });
 
   it('treats a null customer value like a null payload value', () => {

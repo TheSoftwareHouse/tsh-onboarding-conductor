@@ -32,6 +32,8 @@ describe('MockAsyncCallbackConnector', () => {
         stepName: 'accept_terms',
         customerId: null,
         customerExternalId: null,
+        documentExpiry: null,
+        acceptedAgreementKeys: [],
       },
       context: {},
       payload: {},
@@ -55,6 +57,8 @@ describe('MockAsyncCallbackConnector', () => {
           stepName: 'accept_terms',
           customerId: null,
           customerExternalId: null,
+          documentExpiry: null,
+          acceptedAgreementKeys: [],
         },
         context: { acceptedTerms: true },
         payload: {},
@@ -87,6 +91,8 @@ describe('MockAsyncCallbackConnector', () => {
         stepName: 'accept_terms',
         customerId: null,
         customerExternalId: null,
+        documentExpiry: null,
+        acceptedAgreementKeys: [],
       },
       context: {},
       payload: {},
@@ -118,6 +124,8 @@ describe('MockAsyncCallbackConnector', () => {
         stepName: 'accept_terms',
         customerId: null,
         customerExternalId: null,
+        documentExpiry: null,
+        acceptedAgreementKeys: [],
       },
       context: {},
       payload: {},
@@ -151,6 +159,61 @@ describe('MockAsyncCallbackConnector', () => {
     });
   });
 
+  it('carries a document expiry on the result side channel, never in submittedData', async () => {
+    const connector = new MockAsyncCallbackConnector();
+    await connector.execute({
+      declaration: { order: 2, config: {} },
+      execution: {
+        onboardingId: 'onboarding-1',
+        stepName: 'accept_terms',
+        customerId: null,
+        customerExternalId: null,
+        documentExpiry: null,
+        acceptedAgreementKeys: [],
+      },
+      context: {},
+      payload: {},
+      payloadFieldSources: {},
+    });
+    const providerReference = connector.getLatestInitiation()!.providerReference;
+
+    const dated = connector.emitProviderCallback({
+      providerReference,
+      submittedData: { acceptedTerms: true },
+      documentExpiry: { expiresAt: '2030-01-31' },
+    });
+    const termless = connector.emitProviderCallback({
+      providerReference,
+      submittedData: {},
+      documentExpiry: { termless: true },
+    });
+
+    const datedResult = await connector.mapCallbackResult({ headers: {}, rawBody: dated.rawBody });
+    const termlessResult = await connector.mapCallbackResult({
+      headers: {},
+      rawBody: termless.rawBody,
+    });
+
+    expect(datedResult.submittedData).toEqual({ acceptedTerms: true });
+    expect(datedResult.result.getDocumentExpiry()).toEqual({ expiresAt: '2030-01-31' });
+    expect(termlessResult.result.getDocumentExpiry()).toEqual({ termless: true });
+  });
+
+  it('refuses a malformed document expiry in a callback body', async () => {
+    const connector = new MockAsyncCallbackConnector();
+    const body = new TextEncoder().encode(
+      JSON.stringify({
+        providerReference: 'ref',
+        submittedData: {},
+        documentExpiry: { expiresAt: 5 },
+      }),
+    );
+
+    await expect(connector.mapCallbackResult({ headers: {}, rawBody: body })).rejects.toThrow(
+      'documentExpiry must be',
+    );
+  });
+
   it('answers a reconcile with still_pending until a test sets the verdict, then with the callback', async () => {
     const connector = new MockAsyncCallbackConnector();
     await connector.execute({
@@ -160,6 +223,8 @@ describe('MockAsyncCallbackConnector', () => {
         stepName: 'accept_terms',
         customerId: null,
         customerExternalId: null,
+        documentExpiry: null,
+        acceptedAgreementKeys: [],
       },
       context: {},
       payload: {},
@@ -204,6 +269,8 @@ describe('MockAsyncCallbackConnector', () => {
         stepName: 'accept_terms',
         customerId: null,
         customerExternalId: null,
+        documentExpiry: null,
+        acceptedAgreementKeys: [],
       },
       context: {},
       payload: {},
@@ -319,6 +386,8 @@ describe('MockAsyncCallbackConnector', () => {
         stepName: 'accept_terms',
         customerId: null,
         customerExternalId: null,
+        documentExpiry: null,
+        acceptedAgreementKeys: [],
       },
       context: {},
       payload: {},

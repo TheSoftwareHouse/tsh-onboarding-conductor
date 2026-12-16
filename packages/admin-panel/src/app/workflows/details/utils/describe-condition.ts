@@ -19,6 +19,22 @@ function describeChildren(children: unknown, joiner: string): string {
     .join(joiner);
 }
 
+function describeCustomerLeaf(when: Record<string, unknown>, subject: string): string {
+  if (subject === 'documentExpiry' && typeof when.isSet === 'boolean') {
+    return `customer document expiry is ${when.isSet ? 'set' : 'not set'}`;
+  }
+  if (subject === 'documentValidDays') {
+    for (const [key, symbol] of Object.entries(SCORE_COMPARATORS)) {
+      if (typeof when[key] === 'number')
+        return `customer document valid days ${symbol} ${when[key]}`;
+    }
+  }
+  if (subject === 'agreementAccepted' && typeof when.key === 'string') {
+    return `customer accepted agreement ${when.key}`;
+  }
+  return CUSTOM;
+}
+
 function describeNode(when: unknown): string {
   if (!isPlainObject(when)) return CUSTOM;
   if ('all' in when) return describeChildren(when.all, ' and ');
@@ -31,6 +47,8 @@ function describeNode(when: unknown): string {
     }
     return CUSTOM;
   }
+
+  if (typeof when.customer === 'string') return describeCustomerLeaf(when, when.customer);
 
   if (typeof when.field !== 'string') return CUSTOM;
   if ('equals' in when) return `${when.field} = ${formatLiteral(when.equals)}`;

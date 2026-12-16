@@ -5,10 +5,12 @@ import { AuditRepository } from '../audit/audit.repository';
 import { AuditService } from '../audit/audit.service';
 import { AuditLogEntity } from '../audit/entity/audit-log.entity';
 import { AppConfig, AppMode } from '../config/app.config';
+import { CustomerEntity } from '../customers/entity/customer.entity';
 import { OnboardingEntity } from '../onboardings/entity/onboarding.entity';
 import { EncryptionKeyRingService } from './encryption-key-ring.service';
 import {
   AUDIT_LOG_SWEEP_SOURCE,
+  CUSTOMERS_SWEEP_SOURCE,
   EncryptionKeysRepository,
   ONBOARDINGS_SWEEP_SOURCE,
   type SweepSource,
@@ -66,7 +68,18 @@ describe('EncryptionSweepService', () => {
         Object.assign(new OnboardingEntity(), {
           id,
           context: { applicantId: id },
+          documentExpiry: null,
           updatedAt: UPDATED_AT,
+        }),
+      ),
+      update: jest.fn().mockResolvedValue({ affected: 1 }),
+    };
+
+    const customerRepositoryMock = {
+      findOneByOrFail: jest.fn().mockImplementation(async ({ id }: { id: string }) =>
+        Object.assign(new CustomerEntity(), {
+          id,
+          documentExpiry: { expiresAt: '2030-01-01' },
         }),
       ),
       update: jest.fn().mockResolvedValue({ affected: 1 }),
@@ -96,11 +109,13 @@ describe('EncryptionSweepService', () => {
     };
 
     const manager = {
-      getRepository: jest
-        .fn()
-        .mockImplementation((entity: unknown) =>
-          entity === AuditLogEntity ? auditLogRepositoryMock : onboardingRepositoryMock,
-        ),
+      getRepository: jest.fn().mockImplementation((entity: unknown) => {
+        if (entity === AuditLogEntity) {
+          return auditLogRepositoryMock;
+        }
+
+        return entity === CustomerEntity ? customerRepositoryMock : onboardingRepositoryMock;
+      }),
     } as unknown as EntityManager;
 
     const dataSource = {
@@ -123,14 +138,21 @@ describe('EncryptionSweepService', () => {
     // One queue per table, so a test scripting what the onboardings claim returns is not disturbed
     // by the audit_log claim that follows it within the same tick.
     const claimOnboardings = jest.fn().mockResolvedValue([]);
+    const claimCustomers = jest.fn().mockResolvedValue([]);
     const claimAuditLog = jest.fn().mockResolvedValue([]);
 
     const repository = {
       claimPendingSweepIds: jest
         .fn()
-        .mockImplementation(async (_manager: unknown, source: SweepSource) =>
-          source.table === 'onboardings' ? claimOnboardings() : claimAuditLog(),
-        ),
+        .mockImplementation(async (_manager: unknown, source: SweepSource) => {
+          const claims = {
+            onboardings: claimOnboardings,
+            customers: claimCustomers,
+            audit_log: claimAuditLog,
+          };
+
+          return claims[source.table]();
+        }),
       countSweepStatus: countSweepStatusMock,
       hasPendingSweep: hasPendingSweepMock,
       lockSweepAudit: jest.fn().mockResolvedValue(undefined),
@@ -205,8 +227,10 @@ describe('EncryptionSweepService', () => {
         isReencryptionRequested: jest.Mock;
       },
       claimOnboardings,
+      claimCustomers,
       claimAuditLog,
       auditLogRepositoryMock,
+      customerRepositoryMock,
       dataSource: dataSource as unknown as { transaction: jest.Mock },
       manager,
       onboardingRepositoryMock,
@@ -458,9 +482,22 @@ describe('EncryptionSweepService', () => {
       expect(harness.onboardingRepositoryMock.findOneByOrFail).toHaveBeenCalledWith({ id: 'o1' });
       expect(harness.onboardingRepositoryMock.update).toHaveBeenCalledWith('o1', {
         context: { applicantId: 'o1' },
+        documentExpiry: null,
         updatedAt: UPDATED_AT,
       });
       expect(harness.onboardingRepositoryMock).not.toHaveProperty('save');
+    });
+
+    it('moves a customer with its document expiry only, through update()', async () => {
+      const harness = createHarness({ pending: 1 });
+      harness.claimCustomers.mockResolvedValueOnce(['c1']);
+
+      await startAndTick(harness.service);
+
+      expect(harness.customerRepositoryMock.update).toHaveBeenCalledWith('c1', {
+        documentExpiry: { expiresAt: '2030-01-01' },
+      });
+      expect(harness.onboardingRepositoryMock.update).not.toHaveBeenCalled();
     });
 
     it('moves a plaintext audit row with all three payload columns, through update()', async () => {
@@ -479,18 +516,20 @@ describe('EncryptionSweepService', () => {
       expect(harness.onboardingRepositoryMock.update).not.toHaveBeenCalled();
     });
 
-    it('moves rows of both tables in one tick, and counts the progress of both together', async () => {
-      const harness = createHarness({ pending: 2 });
+    it('moves rows of every table in one tick, and counts the progress of all together', async () => {
+      const harness = createHarness({ pending: 3 });
       harness.claimOnboardings.mockResolvedValueOnce(['o1']);
+      harness.claimCustomers.mockResolvedValueOnce(['c1']);
       harness.claimAuditLog.mockResolvedValueOnce(['a1']);
 
       await startAndTick(harness.service);
 
       expect(harness.repository.countSweepStatus).toHaveBeenCalledTimes(1);
       expect(harness.onboardingRepositoryMock.update).toHaveBeenCalledTimes(1);
+      expect(harness.customerRepositoryMock.update).toHaveBeenCalledTimes(1);
       expect(harness.auditLogRepositoryMock.update).toHaveBeenCalledTimes(1);
       expect(harness.insertedActions('encryption.reencryption_started')).toEqual([
-        expect.objectContaining({ metadata: { keyId: ACTIVE_KEY, rowsMoved: 2 } }),
+        expect.objectContaining({ metadata: { keyId: ACTIVE_KEY, rowsMoved: 3 } }),
       ]);
     });
 
@@ -720,9 +759,13 @@ describe('EncryptionSweepService', () => {
 
       harness.repository.hasPendingSweep.mockResolvedValue(false);
       await tick();
-      // One probe per table, each over its own partial index.
-      expect(harness.repository.hasPendingSweep).toHaveBeenCalledTimes(2);
-      for (const source of [ONBOARDINGS_SWEEP_SOURCE, AUDIT_LOG_SWEEP_SOURCE]) {
+      // One probe per table, each over its own partial indexes.
+      expect(harness.repository.hasPendingSweep).toHaveBeenCalledTimes(3);
+      for (const source of [
+        ONBOARDINGS_SWEEP_SOURCE,
+        CUSTOMERS_SWEEP_SOURCE,
+        AUDIT_LOG_SWEEP_SOURCE,
+      ]) {
         expect(harness.repository.hasPendingSweep).toHaveBeenCalledWith(
           harness.manager,
           source,
@@ -733,7 +776,7 @@ describe('EncryptionSweepService', () => {
       expect(harness.repository.countSweepStatus).toHaveBeenCalledTimes(1);
 
       await tick();
-      expect(harness.repository.hasPendingSweep).toHaveBeenCalledTimes(4);
+      expect(harness.repository.hasPendingSweep).toHaveBeenCalledTimes(6);
       expect(harness.repository.countSweepStatus).toHaveBeenCalledTimes(1);
     });
 
@@ -763,7 +806,7 @@ describe('EncryptionSweepService', () => {
 
       harness.repository.hasPendingSweep.mockResolvedValue(false);
       await tick();
-      expect(harness.repository.hasPendingSweep).toHaveBeenCalledTimes(2);
+      expect(harness.repository.hasPendingSweep).toHaveBeenCalledTimes(3);
       expect(harness.repository.countSweepStatus).toHaveBeenCalledTimes(1);
     });
 
@@ -793,8 +836,8 @@ describe('EncryptionSweepService', () => {
       harness.repository.hasPendingSweep.mockResolvedValue(true);
       harness.repository.countSweepStatus.mockResolvedValue({ pending: 2, total: 2 });
       await tick();
-      // Two probes found nothing, then the first probe of the next tick found work and stopped.
-      expect(harness.repository.hasPendingSweep).toHaveBeenCalledTimes(3);
+      // Three probes found nothing, then the first probe of the next tick found work and stopped.
+      expect(harness.repository.hasPendingSweep).toHaveBeenCalledTimes(4);
       expect(harness.repository.countSweepStatus).toHaveBeenCalledTimes(2);
     });
   });

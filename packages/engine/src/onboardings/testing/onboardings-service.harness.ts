@@ -66,6 +66,7 @@ export const createOnboarding = (overrides: Partial<OnboardingEntity> = {}): Onb
     completedAt: null,
     scores: {},
     pendingConnector: null,
+    documentExpiry: null,
     customerId: null,
     customerExternalId: null,
     businessId: null,
@@ -259,6 +260,7 @@ export const createHarness = (options: HarnessOptions = {}) => {
     }),
     logRejectedAttempt: jest.fn(),
     logCustomerDataDelivered: jest.fn().mockResolvedValue(undefined),
+    logCustomerDocumentExpiryRecorded: jest.fn().mockResolvedValue(undefined),
     logWebhook: jest.fn().mockResolvedValue(undefined),
     logApiFailure: jest.fn().mockResolvedValue(undefined),
     logConnectorOutcome: jest.fn().mockResolvedValue(undefined),
@@ -318,6 +320,10 @@ export const createHarness = (options: HarnessOptions = {}) => {
     lockExternalId: jest.fn().mockResolvedValue(undefined),
     lockCustomerVerification: jest.fn().mockResolvedValue(undefined),
     findById: jest.fn().mockResolvedValue(null),
+    findEssentials: jest
+      .fn()
+      .mockResolvedValue({ documentExpiry: null, acceptedAgreementKeys: [] }),
+    setDocumentExpiry: jest.fn().mockResolvedValue(undefined),
   } as unknown as jest.Mocked<CustomersRepository>;
 
   const customerDataDeliveriesRepository = {

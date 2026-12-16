@@ -1,3 +1,4 @@
+import { CUSTOMER_CONDITION_SUBJECTS } from '../customers/customer-essentials';
 import { LOCAL_RECORD_VALUES } from '../customers/local-record';
 import type { JsonSchemaFragment, WorkflowFieldLevel } from '../fields/field-type.port';
 import {
@@ -238,7 +239,20 @@ export const buildSharedDefinitions = (): Record<string, JsonSchemaFragment> => 
       ...SCORE_COMPARATOR_PROPERTIES,
     },
   },
-  // Parallel to the `condition` family, but with a score leaf as a fifth alternative. A field's
+  // Legal only inside a transition's `when`, like the score leaf; the normalizer checks which
+  // subject takes which of `isSet`, `key` and the comparators.
+  conditionCustomerComparison: {
+    type: 'object',
+    additionalProperties: false,
+    required: ['customer'],
+    properties: {
+      customer: { enum: [...CUSTOMER_CONDITION_SUBJECTS] },
+      isSet: { type: 'boolean' },
+      key: { type: 'string', minLength: 1 },
+      ...SCORE_COMPARATOR_PROPERTIES,
+    },
+  },
+  // Parallel to the `condition` family, but with a score and a customer leaf as extra alternatives. A field's
   // `when` and a scoring rule's `when` keep pointing at `condition`; only a transition's `when`
   // resolves here, which is what keeps the score leaf out of reach everywhere else.
   transitionCondition: {
@@ -254,6 +268,8 @@ export const buildSharedDefinitions = (): Record<string, JsonSchemaFragment> => 
       isSet: { type: 'boolean' },
       score: { type: 'string', minLength: 1 },
       ...SCORE_COMPARATOR_PROPERTIES,
+      customer: { enum: [...CUSTOMER_CONDITION_SUBJECTS] },
+      key: { type: 'string', minLength: 1 },
     },
     oneOf: [
       { $ref: '#/definitions/transitionConditionAll' },
@@ -261,6 +277,7 @@ export const buildSharedDefinitions = (): Record<string, JsonSchemaFragment> => 
       { $ref: '#/definitions/transitionConditionNot' },
       { $ref: '#/definitions/conditionFieldComparison' },
       { $ref: '#/definitions/conditionScoreComparison' },
+      { $ref: '#/definitions/conditionCustomerComparison' },
     ],
   },
   transitionConditionAll: {
