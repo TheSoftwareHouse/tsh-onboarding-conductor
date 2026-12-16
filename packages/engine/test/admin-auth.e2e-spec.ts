@@ -276,6 +276,7 @@ describe('Admin endpoint authentication (e2e)', () => {
           'settings:read',
           'business:read',
         ],
+        passwordChangeRequired: false,
       });
 
       const connectors = await request(app.getHttpServer())
