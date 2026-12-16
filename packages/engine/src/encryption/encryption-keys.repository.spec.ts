@@ -315,10 +315,10 @@ describe('EncryptionKeysRepository', () => {
       );
       expect(customersSql).toContain('FROM customers');
       expect(customersSql).toContain(
-        "count(*) FILTER (WHERE (NOT (document_expiry ? '__tsh_enc'))) AS pending",
+        "count(*) FILTER (WHERE (NOT (document_expiry ? '__tsh_enc')) OR (NOT (kept_data ? '__tsh_enc'))) AS pending",
       );
       expect(customersSql).toContain(
-        'count(*) FILTER (WHERE document_expiry IS NOT NULL) AS total',
+        'count(*) FILTER (WHERE document_expiry IS NOT NULL OR kept_data IS NOT NULL) AS total',
       );
       expect(auditSql).toContain('FROM audit_log');
       expect(auditSql).toContain(
@@ -345,9 +345,11 @@ describe('EncryptionKeysRepository', () => {
           `${column} ? '__tsh_enc' AND ${column} ->> 'k' IS DISTINCT FROM $1`,
         );
       }
-      expect(customersSql).toContain(
-        "document_expiry ? '__tsh_enc' AND document_expiry ->> 'k' IS DISTINCT FROM $1",
-      );
+      for (const column of ['document_expiry', 'kept_data']) {
+        expect(customersSql).toContain(
+          `${column} ? '__tsh_enc' AND ${column} ->> 'k' IS DISTINCT FROM $1`,
+        );
+      }
       expect(auditSql).toContain("metadata ? '__tsh_enc' AND metadata ->> 'k' IS DISTINCT FROM $1");
       expect(onboardingsParams).toEqual(['key-2']);
       expect(customersParams).toEqual(['key-2']);
@@ -409,7 +411,17 @@ describe('EncryptionKeysRepository', () => {
       expect(params).toEqual([['key-1'], [], 10]);
     });
 
-    it('probes customers on document_expiry alone, which a NULL never satisfies', async () => {
+    it('claims a customer whose kept_data alone is on a source key during a re-encryption', async () => {
+      const { sut, manager, query } = createHarness();
+      query.mockResolvedValue([]);
+
+      await sut.claimPendingSweepIds(manager, CUSTOMERS_SWEEP_SOURCE, REENCRYPT_TARGET, 10, []);
+
+      const [sql] = query.mock.calls[0];
+      expect(sql).toContain("kept_data ? '__tsh_enc' AND kept_data ->> 'k' = ANY($1::text[])");
+    });
+
+    it('probes customers on both sealed columns, which a NULL never satisfies', async () => {
       const { sut, manager, query } = createHarness();
       query.mockResolvedValue([{ exists: false }]);
 
@@ -417,7 +429,9 @@ describe('EncryptionKeysRepository', () => {
 
       const [sql] = query.mock.calls[0];
       expect(sql).toContain('FROM customers WHERE');
-      expect(sql).toContain("NOT (document_expiry ? '__tsh_enc')");
+      expect(sql).toContain(
+        "((NOT (document_expiry ? '__tsh_enc')) OR (NOT (kept_data ? '__tsh_enc')))",
+      );
       expect(sql).not.toContain('IS NULL');
     });
   });
@@ -514,12 +528,12 @@ describe('EncryptionKeysRepository', () => {
         'documentExpiry',
         'updatedAt',
       ]);
-      expect(CUSTOMERS_SWEEP_SOURCE.movedColumns).toEqual(['documentExpiry']);
+      expect(CUSTOMERS_SWEEP_SOURCE.movedColumns).toEqual(['documentExpiry', 'keptData']);
     });
 
     it('marks every sealed column an onboarding row can be written with on its own', () => {
       expect(ONBOARDINGS_SWEEP_SOURCE.markerColumns).toEqual(['context', 'document_expiry']);
-      expect(CUSTOMERS_SWEEP_SOURCE.markerColumns).toEqual(['document_expiry']);
+      expect(CUSTOMERS_SWEEP_SOURCE.markerColumns).toEqual(['document_expiry', 'kept_data']);
     });
   });
 });

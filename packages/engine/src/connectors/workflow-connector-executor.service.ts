@@ -358,8 +358,15 @@ export class WorkflowConnectorExecutorService implements ConnectorExecutionPort,
         ) {
           // The adapter actually used, which a fallback or a mock substitution may make differ
           // from the declared id.
+          const keptData = executionResult.getKeptCustomerData();
+
           return ConnectorExecutionResult.accepted(executionResult.metadata, [
-            { connectorName: declaration.name, connectorId: adapter.id, deliveredAt: new Date() },
+            {
+              connectorName: declaration.name,
+              connectorId: adapter.id,
+              deliveredAt: new Date(),
+              ...(keptData ? { keptData } : {}),
+            },
           ]);
         }
 

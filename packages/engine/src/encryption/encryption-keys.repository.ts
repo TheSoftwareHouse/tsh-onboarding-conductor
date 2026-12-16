@@ -63,12 +63,16 @@ export const ONBOARDINGS_SWEEP_SOURCE: SweepSource = {
   movedColumns: ['context', 'documentExpiry', 'updatedAt'],
 };
 
-/** Mostly `NULL` (expiry unknown): a row with no expiry is never pending and is not counted. */
+/**
+ * Both columns are nullable and mostly `NULL` (expiry unknown, nothing kept), and are written
+ * independently of each other: a row holding neither is never pending and is not counted, and a
+ * marker on one column alone would never claim a row whose other column is on an older key.
+ */
 export const CUSTOMERS_SWEEP_SOURCE: SweepSource = {
   table: 'customers',
-  markerColumns: ['document_expiry'],
+  markerColumns: ['document_expiry', 'kept_data'],
   entity: CustomerEntity,
-  movedColumns: ['documentExpiry'],
+  movedColumns: ['documentExpiry', 'keptData'],
 };
 
 /**

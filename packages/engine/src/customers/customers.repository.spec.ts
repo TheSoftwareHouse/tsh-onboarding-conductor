@@ -541,6 +541,21 @@ describe('CustomersRepository', () => {
       );
     });
 
+    it('setKeptData updates only the kept columns of that customer', async () => {
+      const update = jest.fn().mockResolvedValue(undefined);
+      const save = jest.fn();
+      const manager = managerFor({ update, save });
+      const keptAt = new Date('2026-07-20T10:00:00.000Z');
+
+      await new CustomersRepository().setKeptData(manager, 'c-1', { plan: 'pro' }, keptAt);
+
+      expect(update).toHaveBeenCalledWith(
+        { id: 'c-1' },
+        { keptData: { plan: 'pro' }, keptDataUpdatedAt: keptAt },
+      );
+      expect(save).not.toHaveBeenCalled();
+    });
+
     it('findOnboardingsWithContext loads full rows of the organization and customer, newest first', async () => {
       const onboardings = [{ id: 'o-1' }];
       const find = jest.fn().mockResolvedValue(onboardings);

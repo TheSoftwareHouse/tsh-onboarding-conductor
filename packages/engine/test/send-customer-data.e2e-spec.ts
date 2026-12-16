@@ -17,6 +17,7 @@ import request from 'supertest';
 import { DataSource } from 'typeorm';
 import { createOperator, deleteOperators, type Operator } from './admin-session.support';
 import { AuditLogEntity } from '../src/audit/entity/audit-log.entity';
+import { CustomerEntity } from '../src/customers/entity/customer.entity';
 import { OnboardingEntity } from '../src/onboardings/entity/onboarding.entity';
 import { startE2eServer } from './e2e-server';
 
@@ -29,6 +30,12 @@ const CONTINUE_WORKFLOW_ID = 'send-customer-data-continue-e2e';
 const FILE_CONNECTOR_ID = 'object_storage_customer_data';
 const FILE_WORKFLOW_ID = 'send-customer-data-file-e2e';
 const FILE_ESSENTIALS_WORKFLOW_ID = 'send-customer-data-file-essentials-e2e';
+const KEPT_CONNECTOR_ID = 'conductor_customer_data';
+const KEPT_FIXTURE_ID = 'send-customer-data-kept';
+const KEPT_NAME_ONLY_WORKFLOW_ID = 'send-customer-data-kept-name-only-e2e';
+const KEPT_FALLBACK_WORKFLOW_ID = 'send-customer-data-kept-fallback-e2e';
+const KEPT_ALIAS_WORKFLOW_ID = 'send-customer-data-kept-alias-e2e';
+const ENVELOPE_MARKER = '__tsh_enc';
 const SETTINGS_URL = '/v1/admin/organization/settings';
 const SHORT_TIMEOUT_MS = 300;
 const WAIT_TIMEOUT_MS = 5000;
@@ -179,6 +186,46 @@ const fileEssentialsWorkflow = () =>
     approvedStep,
   ]);
 
+const keptSendStep = (
+  binding: Record<string, unknown>,
+  fieldMapping: Record<string, string> = { name: 'fullName' },
+) => ({
+  name: 'send',
+  type: 'send-customer-data',
+  config: {
+    connector: { ...binding, fieldMapping },
+    localRecord: 'essentials',
+  },
+  edges: { success: 'approved' },
+});
+
+// A typed workflow of the suite's own: the fixture maps three keys, these map one, and the
+// fallback pair is an HTTP primary with the Conductor as its stand-in, which no fixture expresses.
+const keptNameOnlyWorkflow = () =>
+  sendWorkflow(KEPT_NAME_ONLY_WORKFLOW_ID, [
+    fileFormStep,
+    { ...createStep, config: { acceptExisting: true }, edges: { success: 'send' } },
+    keptSendStep({ id: KEPT_CONNECTOR_ID }),
+    approvedStep,
+  ]);
+
+// Maps a key the fixture does not, so two onboardings of one customer keep disjoint keys.
+const keptAliasWorkflow = () =>
+  sendWorkflow(KEPT_ALIAS_WORKFLOW_ID, [
+    fileFormStep,
+    { ...createStep, config: { acceptExisting: true }, edges: { success: 'send' } },
+    keptSendStep({ id: KEPT_CONNECTOR_ID }, { alias: 'fullName' }),
+    approvedStep,
+  ]);
+
+const keptFallbackWorkflow = () =>
+  sendWorkflow(KEPT_FALLBACK_WORKFLOW_ID, [
+    formStep,
+    registerStep('send'),
+    keptSendStep({ fallback: [{ id: KEPT_CONNECTOR_ID }] }),
+    approvedStep,
+  ]);
+
 const continueWorkflow = () =>
   sendWorkflow(CONTINUE_WORKFLOW_ID, [
     formStep,
@@ -271,6 +318,21 @@ describe('send-customer-data (e2e)', () => {
     const response = await http()
       .post('/v1/onboardings')
       .send({ workflowId, customerExternalId: externalId })
+      .expect(201);
+    const onboardingId = response.body.onboardingId as string;
+
+    createdOnboardingIds.add(onboardingId);
+
+    return onboardingId;
+  };
+
+  const startOnboardingForCustomer = async (
+    workflowId: string,
+    customerId: string,
+  ): Promise<string> => {
+    const response = await http()
+      .post('/v1/onboardings')
+      .send({ workflowId, customerId })
       .expect(201);
     const onboardingId = response.body.onboardingId as string;
 
@@ -457,6 +519,9 @@ describe('send-customer-data (e2e)', () => {
       continueWorkflow(),
       fileWorkflow(),
       fileEssentialsWorkflow(),
+      keptNameOnlyWorkflow(),
+      keptFallbackWorkflow(),
+      keptAliasWorkflow(),
     ];
 
     for (const workflow of workflows) {
@@ -541,6 +606,9 @@ describe('send-customer-data (e2e)', () => {
           CONTINUE_WORKFLOW_ID,
           FILE_WORKFLOW_ID,
           FILE_ESSENTIALS_WORKFLOW_ID,
+          KEPT_NAME_ONLY_WORKFLOW_ID,
+          KEPT_FALLBACK_WORKFLOW_ID,
+          KEPT_ALIAS_WORKFLOW_ID,
         ],
       ]);
       await deleteOperators(app);
@@ -1015,6 +1083,185 @@ describe('send-customer-data (e2e)', () => {
         data: { name: 'Ada Lovelace', note: '=1+1' },
       });
       expect(await readDeliveries(onboardingId)).toHaveLength(1);
+    });
+  });
+
+  describe('kept customer data (conductor_customer_data)', () => {
+    const detailsOf = (fullName: string, city: string, note: string) => ({ fullName, city, note });
+
+    /** Runs a workflow whose steps are form, create-customer, send; an existing customer is linked. */
+    const runKept = async (
+      workflowId: string,
+      values: Record<string, string>,
+      customerId?: string,
+    ): Promise<{ onboardingId: string; customerId: string }> => {
+      const onboardingId =
+        customerId === undefined
+          ? await startOnboarding(workflowId)
+          : await startOnboardingForCustomer(workflowId, customerId);
+
+      await submitOk(onboardingId, values);
+      await submitOk(onboardingId, {});
+      await submitOk(onboardingId, {});
+
+      const onboarding = await readOnboarding(onboardingId);
+
+      expect(onboarding.status).toBe('approved');
+
+      return { onboardingId, customerId: onboarding.customer_id as string };
+    };
+
+    const readCustomer = (customerId: string) =>
+      getApp().get(DataSource).getRepository(CustomerEntity).findOneByOrFail({ id: customerId });
+
+    it('keeps the mapped keys on the customer, sealed, and they survive the essentials drop', async () => {
+      const { onboardingId, customerId } = await runKept(
+        KEPT_FIXTURE_ID,
+        detailsOf('Ada Lovelace', 'London', 'first note'),
+      );
+      const customer = await readCustomer(customerId);
+
+      expect(customer.keptData).toEqual({
+        name: 'Ada Lovelace',
+        city: 'London',
+        note: 'first note',
+      });
+      expect(customer.keptDataUpdatedAt).toEqual(expect.any(Date));
+
+      const record = await readRecord(onboardingId);
+
+      expect(record.context).toEqual({});
+      expect(record.dropped_at).not.toBeNull();
+
+      const [raw] = await query<{ sealed: boolean; text: string }>(
+        `SELECT kept_data ? '${ENVELOPE_MARKER}' AS sealed, kept_data::text AS text
+           FROM customers WHERE id = $1`,
+        [customerId],
+      );
+
+      expect(raw.sealed).toBe(true);
+      expect(raw.text).not.toContain('Ada Lovelace');
+      expect(await readDeliveries(onboardingId)).toEqual([
+        { step_name: 'keep', connector_id: KEPT_CONNECTOR_ID, customer_id: customerId },
+      ]);
+      expect(capturedRequests).toHaveLength(0);
+    });
+
+    it('updates the same customer on a second onboarding, overwriting changed keys and keeping unmapped ones', async () => {
+      const first = await runKept(
+        KEPT_FIXTURE_ID,
+        detailsOf('Ada Lovelace', 'London', 'first note'),
+      );
+      const firstExternalId = externalIds[externalIds.length - 1];
+      const firstWrite = (await readCustomer(first.customerId)).keptDataUpdatedAt as Date;
+
+      const second = await runKept(
+        KEPT_FIXTURE_ID,
+        detailsOf('Ada King', 'London', 'second note'),
+        first.customerId,
+      );
+
+      expect(second.customerId).toBe(first.customerId);
+      expect(
+        await query('SELECT id FROM customers WHERE external_id = $1', [firstExternalId]),
+      ).toHaveLength(1);
+
+      const updated = await readCustomer(first.customerId);
+
+      expect(updated.keptData).toEqual({ name: 'Ada King', city: 'London', note: 'second note' });
+      expect(updated.keptDataUpdatedAt!.getTime()).toBeGreaterThan(firstWrite.getTime());
+
+      // A workflow mapping only `name` leaves the keys it does not map where they were, even a
+      // `note` it collects (its form requires one) but does not map.
+      await runKept(
+        KEPT_NAME_ONLY_WORKFLOW_ID,
+        { fullName: 'Ada Byron', note: 'not mapped' },
+        first.customerId,
+      );
+
+      expect((await readCustomer(first.customerId)).keptData).toEqual({
+        name: 'Ada Byron',
+        city: 'London',
+        note: 'second note',
+      });
+    });
+
+    it('keeps both sets of keys when two onboardings of one customer submit their keep at once', async () => {
+      const { customerId } = await runKept(
+        KEPT_FIXTURE_ID,
+        detailsOf('Ada Lovelace', 'London', 'first note'),
+      );
+
+      // Both onboardings stop before their keep step, so only the two keeps race.
+      const fixtureRun = await startOnboardingForCustomer(KEPT_FIXTURE_ID, customerId);
+      const aliasRun = await startOnboardingForCustomer(KEPT_ALIAS_WORKFLOW_ID, customerId);
+
+      await submitOk(fixtureRun, detailsOf('Ada King', 'Paris', 'second note'));
+      await submitOk(fixtureRun, {});
+      await submitOk(aliasRun, { fullName: 'Countess', note: 'not mapped' });
+      await submitOk(aliasRun, {});
+
+      // A third transaction holds the customer row until both keeps wait on a lock, so both are
+      // inside their submit at once. `FOR NO KEY UPDATE` lets the delivery insert's foreign-key
+      // check through but stops the engine's row lock and its UPDATE. Without the customer's
+      // advisory lock and that row lock, each keep would merge into the record it read before the
+      // other committed, and the later commit would put back the keys the earlier one changed.
+      const dataSource = getApp().get(DataSource);
+      const holder = dataSource.createQueryRunner();
+
+      try {
+        await holder.connect();
+        await holder.startTransaction();
+        await holder.query('SELECT id FROM customers WHERE id = $1 FOR NO KEY UPDATE', [
+          customerId,
+        ]);
+
+        const keeps = Promise.all([submit(fixtureRun, {}), submit(aliasRun, {})]);
+
+        await waitUntil(async () => {
+          const [waiting] = await query<{ count: number }>(
+            `SELECT count(*)::int AS count FROM pg_stat_activity
+              WHERE datname = current_database() AND wait_event_type = 'Lock'`,
+            [],
+          );
+
+          return waiting.count >= 2;
+        }, 'both keeps to wait on a lock');
+        await holder.commitTransaction();
+
+        for (const response of await keeps) {
+          expect([200, 201]).toContain(response.status);
+        }
+      } finally {
+        if (holder.isTransactionActive) {
+          await holder.rollbackTransaction();
+        }
+
+        await holder.release();
+      }
+
+      expect((await readOnboarding(fixtureRun)).status).toBe('approved');
+      expect((await readOnboarding(aliasRun)).status).toBe('approved');
+      expect((await readCustomer(customerId)).keptData).toEqual({
+        name: 'Ada King',
+        city: 'Paris',
+        note: 'second note',
+        alias: 'Countess',
+      });
+    });
+
+    it('keeps the data when the primary HTTP connector fails and the Conductor is its fallback', async () => {
+      behaviour = 'unavailable';
+
+      const { onboardingId, customerId } = await runKept(KEPT_FALLBACK_WORKFLOW_ID, {
+        fullName: 'Ada Lovelace',
+      });
+
+      expect(capturedRequests.length).toBeGreaterThan(0);
+      expect((await readCustomer(customerId)).keptData).toEqual({ name: 'Ada Lovelace' });
+      expect(await readDeliveries(onboardingId)).toEqual([
+        { step_name: 'send', connector_id: KEPT_CONNECTOR_ID, customer_id: customerId },
+      ]);
     });
   });
 });

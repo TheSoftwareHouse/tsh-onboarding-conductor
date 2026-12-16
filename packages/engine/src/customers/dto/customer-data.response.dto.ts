@@ -61,10 +61,36 @@ export class CustomerOnboardingDataResponseDto {
   localRecordDroppedAt!: string | null;
 }
 
+/** The fields the Conductor keeps on the customer itself. */
+export class CustomerKeptDataResponseDto {
+  @ApiProperty({
+    type: () => CustomerDataFieldResponseDto,
+    isArray: true,
+    description: 'The kept fields, in the order they are stored.',
+  })
+  fields!: CustomerDataFieldResponseDto[];
+
+  @ApiProperty({
+    type: String,
+    format: 'date-time',
+    description: 'When the kept data was last written.',
+  })
+  updatedAt!: string;
+}
+
 /** The data collected about a customer, per onboarding, newest first. */
 export class CustomerDataResponseDto {
   @ApiProperty({ format: 'uuid', description: 'The customer id.' })
   customerId!: string;
+
+  @ApiProperty({
+    type: () => CustomerKeptDataResponseDto,
+    nullable: true,
+    description:
+      'The data the Conductor keeps on the customer, which outlives the onboardings. `null` ' +
+      'when nothing is kept.',
+  })
+  keptData!: CustomerKeptDataResponseDto | null;
 
   @ApiProperty({ type: () => CustomerOnboardingDataResponseDto, isArray: true })
   onboardings!: CustomerOnboardingDataResponseDto[];

@@ -33,15 +33,24 @@ const customerAgreementSchema = z.object({
   onboardingId: z.string(),
 });
 
+const customerDataFieldSchema = z.object({
+  key: z.string(),
+  label: z.string(),
+  value: z.unknown(),
+});
+
 const customerDataSchema = z.object({
   customerId: z.string(),
+  keptData: z
+    .object({ fields: z.array(customerDataFieldSchema), updatedAt: z.string() })
+    .nullable(),
   onboardings: z.array(
     z.object({
       onboardingId: z.string(),
       workflowKey: z.string(),
       workflowVersion: z.number().int().positive(),
       createdAt: z.string(),
-      fields: z.array(z.object({ key: z.string(), label: z.string(), value: z.unknown() })),
+      fields: z.array(customerDataFieldSchema),
       otherData: z.record(z.string(), z.unknown()).nullable(),
       localRecordDroppedAt: z.string().nullable(),
     }),
@@ -102,9 +111,19 @@ export interface CustomerOnboardingData {
   localRecordDroppedAt: string | null;
 }
 
-/** A customer's collected data, newest onboarding first. Every read is audited by the engine. */
+/** The fields the Conductor keeps on the customer itself, with the time they were last written. */
+export interface CustomerKeptData {
+  fields: CustomerDataField[];
+  updatedAt: string;
+}
+
+/**
+ * A customer's collected data, newest onboarding first. Every read is audited by the engine.
+ * `keptData` is null while the Conductor keeps nothing on the customer.
+ */
 export interface CustomerData {
   customerId: string;
+  keptData: CustomerKeptData | null;
   onboardings: CustomerOnboardingData[];
 }
 
@@ -178,11 +197,18 @@ export async function fetchCustomerData(customerId: string): Promise<CustomerDat
   );
 
   // Zod types an `unknown` property as optional; the contract always sends `value`, so state it.
+  const toFields = (fields: z.infer<typeof customerDataFieldSchema>[]): CustomerDataField[] =>
+    fields.map(({ key, label, value }) => ({ key, label, value }));
+
   return {
     customerId: data.customerId,
+    keptData:
+      data.keptData === null
+        ? null
+        : { fields: toFields(data.keptData.fields), updatedAt: data.keptData.updatedAt },
     onboardings: data.onboardings.map((onboarding) => ({
       ...onboarding,
-      fields: onboarding.fields.map(({ key, label, value }) => ({ key, label, value })),
+      fields: toFields(onboarding.fields),
     })),
   };
 }
