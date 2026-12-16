@@ -39,6 +39,10 @@ in a transition's `when`.
 3. **Which expiry counts (D2): the last approved KYC, identity documents only.**
    - Only an `approved` verdict sets `onboardings.document_expiry`. A later approved verdict in the
      same onboarding overwrites it.
+   - The verdict must also stay `verified`. When the identity guard rewrites an approval to
+     `human_review`, because the verified last name or date of birth does not match the declared
+     identity or is missing, the expiry is dropped, even if a human later approves. The document may
+     not be the customer's, and `recordDocumentExpiry` copies on any terminal state, `manual.reject` included.
    - Only identity documents count. For Sumsub these are `idDocType` `ID_CARD`, `PASSPORT`,
      `DRIVERS` and `RESIDENCE_PERMIT`; selfies and proof of address are ignored. Veriff returns one
      document.
@@ -186,6 +190,10 @@ identity-document filter and the termless rule.
   once an approved KYC has finished, the document expiry.
 - A customer verified before this change, or by a provider that returns no date, shows "Not known"
   until their next approved KYC finishes.
+- So does a customer whose approval went to `human_review` through the identity guard, even when a
+  human approved it. Every `documentValidDays` comparison is false for them, so a follow-up workflow
+  routes them as it would a customer with no known document. Recording the expiry only on
+  `manual.approve` would need its own decision.
 - The expiry is sealed, so SQL cannot filter customers by it. A later "documents expiring this
   month" report needs its own decision.
 - The `customer` leaf changes the raw and normalized condition types and the workflow JSON schema.

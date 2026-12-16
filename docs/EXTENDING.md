@@ -211,7 +211,7 @@ A transition's `when` may also read the customer's stored essentials with a `cus
 (`gte`, `gt`, `lte` or `lt`, an integer number of whole UTC days until expiry; a termless
 document passes a lower bound and fails an upper one) and `{ "customer": "agreementAccepted",
 "key": "<agreement key>" }`. Like the score leaf it is refused in a field's or a scoring rule's
-`when`, and a manual transition evaluates it as no customer.
+`when`, and a `manual.*` transition reads the same essentials.
 [`customer-essentials-followup.workflow.json`](../workflows/fixtures/customer-essentials-followup.workflow.json)
 is the worked example; `customer-essentials.workflow.json` beside it stores the expiry.
 
