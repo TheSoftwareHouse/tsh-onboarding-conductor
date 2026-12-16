@@ -406,8 +406,11 @@ export async function createBetterAuth(
         const beforeCall = beforeCalls.take(ctx.request);
 
         if (ctx.path === CHANGE_PASSWORD_PATH && !(ctx.context.returned instanceof Error)) {
-          // Awaited: the panel reads the session again as soon as this answers.
-          const userId = ctx.context.session?.user.id;
+          // Awaited: the panel reads the session again as soon as this answers. The endpoint returns
+          // the user it changed; the caller's session is the fallback.
+          const userId =
+            (ctx.context.returned as { user?: { id?: string } } | null)?.user?.id ??
+            (await readSession(ctx.headers).catch(() => null))?.user.id;
 
           if (userId) {
             await store.clearMustChangePassword(userId);
