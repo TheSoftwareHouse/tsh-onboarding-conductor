@@ -354,6 +354,12 @@ export async function createBetterAuth(
         const refusal = await findEndpointGuardRefusal(ctx.path, ctx.body, {
           ...store,
           findCaller: async () => {
+            // A server-side `auth.api.*` call (the seed, admin `createUser`) carries no headers and
+            // has no caller; `getSession` would throw on it.
+            if (!ctx.headers) {
+              return null;
+            }
+
             const session = await readSession(ctx.headers);
 
             return session
