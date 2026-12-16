@@ -104,6 +104,7 @@ One product version covers the whole monorepo. Every pull request adds its line 
 
 ### Changed
 
+- **Breaking:** Admin sign-in — With `ADMIN_AUTH_ENABLED=true` the engine refuses to start while no active superadmin exists and `AUTH_SUPERADMIN_EMAIL` / `AUTH_SUPERADMIN_PASSWORD` are unset. The superadmin seeded from them must change that password at its first sign-in: until then the panel shows only a change-password screen, `GET /v1/admin/session` reports `passwordChangeRequired: true`, other admin routes answer `403 ADMIN_PASSWORD_CHANGE_REQUIRED` and sign-in endpoints other than session, change-password and sign-out answer `403 PASSWORD_CHANGE_REQUIRED`. Migration `0020` adds `auth."user"."mustChangePassword"`; superadmins seeded earlier are not affected (Story 5.1, ADR 0074).
 - **Breaking:** Encryption — The engine always encrypts `onboardings.context` and the `audit_log`
   payloads (`before`, `after`, `metadata`), and `ENCRYPTION_KEY` is required in every mode. An engine
   without it, or running the `.env.dist` development key under `NODE_ENV=production`, refuses to
