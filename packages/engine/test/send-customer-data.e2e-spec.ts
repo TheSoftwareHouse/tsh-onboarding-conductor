@@ -34,6 +34,7 @@ const KEPT_CONNECTOR_ID = 'conductor_customer_data';
 const KEPT_FIXTURE_ID = 'send-customer-data-kept';
 const KEPT_NAME_ONLY_WORKFLOW_ID = 'send-customer-data-kept-name-only-e2e';
 const KEPT_FALLBACK_WORKFLOW_ID = 'send-customer-data-kept-fallback-e2e';
+const KEPT_ALIAS_WORKFLOW_ID = 'send-customer-data-kept-alias-e2e';
 const ENVELOPE_MARKER = '__tsh_enc';
 const SETTINGS_URL = '/v1/admin/organization/settings';
 const SHORT_TIMEOUT_MS = 300;
@@ -185,11 +186,14 @@ const fileEssentialsWorkflow = () =>
     approvedStep,
   ]);
 
-const keptSendStep = (binding: Record<string, unknown>) => ({
+const keptSendStep = (
+  binding: Record<string, unknown>,
+  fieldMapping: Record<string, string> = { name: 'fullName' },
+) => ({
   name: 'send',
   type: 'send-customer-data',
   config: {
-    connector: { ...binding, fieldMapping: { name: 'fullName' } },
+    connector: { ...binding, fieldMapping },
     localRecord: 'essentials',
   },
   edges: { success: 'approved' },
@@ -202,6 +206,15 @@ const keptNameOnlyWorkflow = () =>
     fileFormStep,
     { ...createStep, config: { acceptExisting: true }, edges: { success: 'send' } },
     keptSendStep({ id: KEPT_CONNECTOR_ID }),
+    approvedStep,
+  ]);
+
+// Maps a key the fixture does not, so two onboardings of one customer keep disjoint keys.
+const keptAliasWorkflow = () =>
+  sendWorkflow(KEPT_ALIAS_WORKFLOW_ID, [
+    fileFormStep,
+    { ...createStep, config: { acceptExisting: true }, edges: { success: 'send' } },
+    keptSendStep({ id: KEPT_CONNECTOR_ID }, { alias: 'fullName' }),
     approvedStep,
   ]);
 
@@ -508,6 +521,7 @@ describe('send-customer-data (e2e)', () => {
       fileEssentialsWorkflow(),
       keptNameOnlyWorkflow(),
       keptFallbackWorkflow(),
+      keptAliasWorkflow(),
     ];
 
     for (const workflow of workflows) {
@@ -594,6 +608,7 @@ describe('send-customer-data (e2e)', () => {
           FILE_ESSENTIALS_WORKFLOW_ID,
           KEPT_NAME_ONLY_WORKFLOW_ID,
           KEPT_FALLBACK_WORKFLOW_ID,
+          KEPT_ALIAS_WORKFLOW_ID,
         ],
       ]);
       await deleteOperators(app);
@@ -1168,6 +1183,70 @@ describe('send-customer-data (e2e)', () => {
         name: 'Ada Byron',
         city: 'London',
         note: 'second note',
+      });
+    });
+
+    it('keeps both sets of keys when two onboardings of one customer submit their keep at once', async () => {
+      const { customerId } = await runKept(
+        KEPT_FIXTURE_ID,
+        detailsOf('Ada Lovelace', 'London', 'first note'),
+      );
+
+      // Both onboardings stop before their keep step, so only the two keeps race.
+      const fixtureRun = await startOnboardingForCustomer(KEPT_FIXTURE_ID, customerId);
+      const aliasRun = await startOnboardingForCustomer(KEPT_ALIAS_WORKFLOW_ID, customerId);
+
+      await submitOk(fixtureRun, detailsOf('Ada King', 'Paris', 'second note'));
+      await submitOk(fixtureRun, {});
+      await submitOk(aliasRun, { fullName: 'Countess', note: 'not mapped' });
+      await submitOk(aliasRun, {});
+
+      // A third transaction holds the customer row until both keeps wait on a lock, so both are
+      // inside their submit at once. `FOR NO KEY UPDATE` lets the delivery insert's foreign-key
+      // check through but stops the engine's row lock and its UPDATE. Without the customer's
+      // advisory lock and that row lock, each keep would merge into the record it read before the
+      // other committed, and the later commit would put back the keys the earlier one changed.
+      const dataSource = getApp().get(DataSource);
+      const holder = dataSource.createQueryRunner();
+
+      try {
+        await holder.connect();
+        await holder.startTransaction();
+        await holder.query('SELECT id FROM customers WHERE id = $1 FOR NO KEY UPDATE', [
+          customerId,
+        ]);
+
+        const keeps = Promise.all([submit(fixtureRun, {}), submit(aliasRun, {})]);
+
+        await waitUntil(async () => {
+          const [waiting] = await query<{ count: number }>(
+            `SELECT count(*)::int AS count FROM pg_stat_activity
+              WHERE datname = current_database() AND wait_event_type = 'Lock'`,
+            [],
+          );
+
+          return waiting.count >= 2;
+        }, 'both keeps to wait on a lock');
+        await holder.commitTransaction();
+
+        for (const response of await keeps) {
+          expect([200, 201]).toContain(response.status);
+        }
+      } finally {
+        if (holder.isTransactionActive) {
+          await holder.rollbackTransaction();
+        }
+
+        await holder.release();
+      }
+
+      expect((await readOnboarding(fixtureRun)).status).toBe('approved');
+      expect((await readOnboarding(aliasRun)).status).toBe('approved');
+      expect((await readCustomer(customerId)).keptData).toEqual({
+        name: 'Ada King',
+        city: 'Paris',
+        note: 'second note',
+        alias: 'Countess',
       });
     });
 
