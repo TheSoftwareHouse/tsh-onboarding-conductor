@@ -1,6 +1,6 @@
 # 0072. Selected customer data kept in the Conductor's own store
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-15
 - **Tags:** customers, connectors, persistence, security, api, admin-panel
 - **Supersedes:** —
