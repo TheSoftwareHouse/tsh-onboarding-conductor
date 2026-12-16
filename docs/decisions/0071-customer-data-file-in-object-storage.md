@@ -1,6 +1,6 @@
 # 0071. Customer data delivered as a file to an operator-named bucket
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-14
 - **Tags:** customers, connectors, storage, security
 - **Supersedes:** —
