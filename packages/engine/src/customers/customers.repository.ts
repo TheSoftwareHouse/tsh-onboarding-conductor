@@ -354,6 +354,21 @@ export class CustomersRepository {
     await manager.getRepository(CustomerEntity).update({ id: customerId }, { documentExpiry });
   }
 
+  /**
+   * Overwrites the data kept for the customer. An `update`, never a `save`, so the customer's
+   * other encrypted columns are not rewritten; the caller holds the row lock it read under.
+   */
+  async setKeptData(
+    manager: EntityManager,
+    customerId: string,
+    keptData: Record<string, unknown>,
+    keptDataUpdatedAt: Date,
+  ): Promise<void> {
+    await manager
+      .getRepository(CustomerEntity)
+      .update({ id: customerId }, { keptData, keptDataUpdatedAt });
+  }
+
   /** The customer's onboardings with `context` hydrated (and decrypted) and the workflow loaded. */
   async findOnboardingsWithContext(
     manager: EntityManager,

@@ -54,7 +54,7 @@ export class CustomersService {
   /** @throws CustomerNotFoundException for an unknown id and for another organization's. */
   async listOnboardings(id: string): Promise<CustomerOnboardingRow[]> {
     const manager = this.dataSource.manager;
-    const organizationId = await this.requireCustomerOrganization(manager, id);
+    const { organizationId } = await this.requireCustomer(manager, id);
 
     return this.customersRepository.findOnboardings(manager, organizationId, id);
   }
@@ -62,7 +62,7 @@ export class CustomersService {
   /** @throws CustomerNotFoundException for an unknown id and for another organization's. */
   async listAgreements(id: string): Promise<CustomerAcceptedAgreementRow[]> {
     const manager = this.dataSource.manager;
-    const organizationId = await this.requireCustomerOrganization(manager, id);
+    const { organizationId } = await this.requireCustomer(manager, id);
 
     return this.customersRepository.findAcceptedAgreements(manager, organizationId, id);
   }
@@ -76,7 +76,8 @@ export class CustomersService {
    */
   async readData(id: string, actorId: string): Promise<CustomerDataResponseDto> {
     return this.dataSource.transaction(async (manager) => {
-      const organizationId = await this.requireCustomerOrganization(manager, id);
+      const customer = await this.requireCustomer(manager, id);
+      const organizationId = customer.organizationId;
       const onboardings = await this.customersRepository.findOnboardingsWithContext(
         manager,
         organizationId,
@@ -101,15 +102,15 @@ export class CustomersService {
         );
       }
 
-      return { customerId: id, onboardings: projected };
+      return { customerId: id, keptData: this.projectKeptData(customer), onboardings: projected };
     });
   }
 
-  /** @returns the organization id, once the customer is known to belong to it. */
-  private async requireCustomerOrganization(
+  /** @returns the customer, once it is known to belong to the default organization. */
+  private async requireCustomer(
     manager: EntityManager,
     customerId: string,
-  ): Promise<string> {
+  ): Promise<CustomerEntity> {
     const organizationId = await this.organizationsRepository.getDefaultId(manager);
     const customer = await this.customersRepository.findById(manager, organizationId, customerId);
 
@@ -117,7 +118,23 @@ export class CustomersService {
       throw new CustomerNotFoundException();
     }
 
-    return organizationId;
+    return customer;
+  }
+
+  /** The fields the Conductor keeps on the customer, in stored order; `null` while none is kept. */
+  private projectKeptData(customer: CustomerEntity): CustomerDataResponseDto['keptData'] {
+    if (customer.keptData === null || customer.keptDataUpdatedAt === null) {
+      return null;
+    }
+
+    return {
+      fields: Object.entries(customer.keptData).map(([key, value]) => ({
+        key,
+        label: humanizeKey(key),
+        value,
+      })),
+      updatedAt: customer.keptDataUpdatedAt.toISOString(),
+    };
   }
 
   /** `null` when the definition is outside the active scopes, as the CSV export treats it. */

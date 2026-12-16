@@ -646,8 +646,8 @@ resolves the customer in the organization first, so an unknown and a foreign id 
   (`findAcceptedAgreements`). It joins `agreement_versions` and `agreements`, never
   `agreements.workflow_id`, and each row carries its own `accepted_at`, unlike `findSummaries`, which
   pairs the latest date with the latest version.
-- `GET /v1/admin/customers/:id/data` returns the collected data per onboarding, newest first. It is
-  audited (§8). `CustomersService.readData` runs in one transaction: it resolves the customer, loads
+- `GET /v1/admin/customers/:id/data` returns the data kept on the customer (`keptData`, below) and the
+  collected data per onboarding, newest first. It is audited (§8). `CustomersService.readData` runs in one transaction: it resolves the customer, loads
   the onboardings with their `context` through `manager.getRepository(OnboardingEntity)` (hydration
   decrypts), writes `customer.data_read`, and only then projects, so a failed audit write returns no
   data. Each onboarding's definition comes from `WorkflowRegistryService.getDefinitionForAdmin`;
@@ -946,7 +946,7 @@ with `INVALID_VALUE` at `steps[i].config.connector` rather than a type-mismatch 
 `otp-verify` accepts `otp_verification` only, and its `channel` (`sms` or `email`) is carried to the
 adapter as derived config; `kyc-identity-verification` accepts `kyc`; `notify` accepts `email_delivery` or
 `sms_delivery`; `http-call` accepts `custom` and defaults to `http_request`; `send-customer-data` accepts
-`customer_data_delivery` and defaults to `http_customer_data`, with `fieldMapping` and `config` as its extras, the `config` passed to the adapter unchanged (`http_customer_data` ignores it; `object_storage_customer_data` reads `format`). The slot's `extras`
+`customer_data_delivery` and defaults to `http_customer_data`, with `fieldMapping` and `config` as its extras, the `config` passed to the adapter unchanged (`http_customer_data` and `conductor_customer_data` ignore it; `object_storage_customer_data` reads `format`). The slot's `extras`
 says what else the binding may carry: `otp-verify` lets the author add `fieldMapping` keys beside
 the `recipient` and `code` it derives (it has no `config` extras: the `operation` and `channel` it
 derives are the adapter's whole config), and `kyc-identity-verification` and `notify` let them add
@@ -1385,6 +1385,7 @@ scopes, and holds each fixture's file name to its `id`, which the fixtures site 
 | `send-customer-data-drop`            | `customer_data_delivery`                    | Written in specialized step types: `form`, `create-customer`, `consents`, `document-capture`, then `send-customer-data` with `localRecord: essentials` and `errorHandler: continue_on_error` — an acknowledged send drops the onboarding's data and documents at finish, a failed one continues and drops nothing (Story 3.3)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
 | `send-customer-data-default`         | `customer_data_delivery`                    | The same flow with `localRecord` unset, so the send follows the organization's `localRecord` setting, frozen at the send (Story 3.3)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
 | `send-customer-data-file`            | `customer_data_delivery`                    | A send through `object_storage_customer_data` with `config: { format: csv }` and a two-field mapping (`name`, `note`), so the customer's data is written as a CSV file to object storage (Story 3.5)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
+| `send-customer-data-kept`            | `customer_data_delivery`                    | A send through `conductor_customer_data` with `localRecord: essentials` and a three-field mapping (`name`, `city`, `note`), so the customer keeps them while the onboarding's own data is dropped (Story 3.6)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
 | `customer-essentials`                | `kyc`                                       | A KYC step whose approval stores the document expiry on the customer at finish; run by `mock_async_callback`, whose callback accepts `documentExpiry` (Story 3.4)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
 | `customer-essentials-followup`       | none                                        | `requires-existing` root whose first step routes on the `customer` leaf (`documentValidDays`, `agreementAccepted`, `documentExpiry isSet`) to a named form step, so the branch shows as the current step (Story 3.4)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
 
@@ -1873,6 +1874,7 @@ adapters directory.
 | `veriff_kyc`                   | Real        | KYC via Veriff, API-only; the same kernel and the same `async: true`-only contract as `sumsub_kyc`. See "The KYC connector" below.                                                                              |
 | `http_customer_data`           | **Generic** | Posts a customer's mapped data to an operator-set endpoint; `customer_data_delivery`. See "The customer data delivery connector" below.                                                                         |
 | `object_storage_customer_data` | **Generic** | Writes a customer's mapped data as one JSON or CSV file to an operator-named bucket; `customer_data_delivery`. See "The customer data file connector" below.                                                    |
+| `conductor_customer_data`      | **Generic** | Keeps a customer's mapped data on the customer in the Conductor, merged per key; `customer_data_delivery`, no settings. See "The kept customer data connector" below.                                           |
 | `mock_kyc_1`, `mock_kyc_2`     | Mock        | Always accept, after a five-second delay. Two exist so `base` can show ordered connectors in one step.                                                                                                          |
 | `mock_otp`                     | Mock        | In-memory OTP challenge with TTL and attempt budget, keyed by onboarding and channel; rejects with `ATTEMPTS_EXHAUSTED` / `CHALLENGE_EXPIRED` / `CHALLENGE_NOT_FOUND`.                                          |
 | `mock_email_delivery`          | Mock        | Keeps the templated message in memory instead of sending it.                                                                                                                                                    |
@@ -2172,6 +2174,70 @@ throws `CustomerDataCustomerMissingError`, as above.
 do not reach it. Granting the client read access, and the bucket's lifecycle rules, belong to the
 operator. A file written before the submit rolls back has no delivery row; the next successful submit
 overwrites it. The `send-customer-data-file` fixture exercises it.
+
+### The kept customer data connector (`conductor_customer_data`)
+
+`conductor_customer_data` is the third adapter of `customer_data_delivery`
+([0072](decisions/0072-customer-data-kept-in-the-conductor.md)). A `send-customer-data` step binds it
+by id; the step's `fieldMapping` says which collected fields the customer keeps, under which keys.
+Nothing leaves the Conductor, and the step's input, delivery record, audit row and failure policy are
+the `http_customer_data` behaviour above. A `send-customer-data` step accepts `fieldMapping` only
+(its schema rejects `optionalFieldMapping`).
+
+**Adapter.** It has no settings, so it is never `CONNECTOR_NOT_CONFIGURED`, and it ignores the
+binding's `config`. It writes nothing itself: a null `customerId` throws
+`CustomerDataCustomerMissingError`, otherwise `execute` returns `accepted` with the mapped payload.
+It can also be the `fallback` of another delivery adapter, or have one.
+
+**Side channel.** The payload travels in `ConnectorExecutionResult.keptCustomerData`, next to
+`customerDataDeliveries` and `documentExpiry`. The executor copies it into the `CustomerDataDelivery`
+it builds for an acknowledged call, as `keptData`; only this adapter sets it. The value never enters
+`metadata`, `context`, `submittedData`, an error or audit metadata.
+
+**Merge in the submit transaction.** `OnboardingsService.recordCustomerDataDeliveries` records each
+acknowledged delivery, then `mergeKeptData` merges every `keptData` into the customer. The lock order
+is `recordDocumentExpiry`'s: the customer's advisory lock (`lockCustomerVerification`), then a
+`FOR UPDATE` read of the row, so two onboardings of one customer neither deadlock nor lose each
+other's keys. The write is a targeted `UPDATE` of `kept_data` and `kept_data_updated_at`
+(`CustomersRepository.setKeptData`), never a whole-entity `save()`, so `document_expiry` keeps its own
+encryption state for the sweep. A submit that rolls back keeps nothing. No new audit action: the
+existing `customer_data.delivered` row names the connector.
+
+**Merge semantics.** Per key, last write wins. A key the step maps overwrites the stored value; a key
+it does not map stays. Every mapped source must be answered: the step accepts `fieldMapping` only,
+and a mapped field missing from the collected data fails the step before the adapter runs. An
+explicit `null` is written. An acknowledged keep is merged even when a later slot of the step
+rejects, as acknowledged HTTP and file deliveries are recorded. Within one step deliveries merge in slot order; across onboardings the
+one that commits last wins. A mapped `file` field keeps only the document's reference, as the
+collected data holds it; nothing refuses the mapping, but the `essentials` drop erases the document
+(`LocalRecordDropService.eraseDocuments`), so after it the kept reference points at nothing.
+
+**Storage.** `customers.kept_data` is an encrypted `jsonb` object (`{ <payload key>: <value> }`;
+`NULL` means nothing kept) and `customers.kept_data_updated_at` a `timestamptz`, both added nullable
+by migration `0019_customer_kept_data`. The encryption sweep reads `kept_data` as a marker column of
+`customers` (§9, the encryption sweep), with the partial index `idx_customers_plaintext_kept_data`.
+
+**Read side.** `GET /v1/admin/customers/:id/data` returns `keptData`: `null`, or `{ fields, updatedAt }`
+with `fields` as `{ key, label, value }`, the label `humanizeKey` of the key. Kept data rides on the
+route's existing `customer.data_read` audit row, which carries no values.
+
+```json
+{
+  "keptData": {
+    "fields": [
+      { "key": "name", "label": "Name", "value": "Ada King" },
+      { "key": "city", "label": "City", "value": "London" },
+      { "key": "note", "label": "Note", "value": "first note" }
+    ],
+    "updatedAt": "2026-12-15T11:31:18.054Z"
+  }
+}
+```
+
+**Not an essential.** The `essentials` drop leaves kept data in place because it is not part of
+`onboardings.context`, not because it is one of the five essentials (0070). Erasure (Stories 4.5 and
+4.12) must clear `customers.kept_data`; a later workflow cannot yet read it (Story 2.4). The
+`send-customer-data-kept` fixture exercises it.
 
 ### The KYC connector
 
@@ -3352,17 +3418,18 @@ path writes an envelope back to plain JSON. It walks `SWEEP_SOURCES`
 (`encryption-keys.repository.ts`), each naming a table, the columns whose envelope markers decide
 whether a row is pending, the entity that owns the encrypted columns and the columns it re-writes:
 
-| Source        | Marker columns               | Columns moved                              | Plaintext indexes                                                                                                 |
-| ------------- | ---------------------------- | ------------------------------------------ | ----------------------------------------------------------------------------------------------------------------- |
-| `onboardings` | `context`, `document_expiry` | `context`, `document_expiry`, `updated_at` | `idx_onboardings_plaintext_context` (`0001_initial_schema`), `idx_onboardings_plaintext_document_expiry` (`0017`) |
-| `customers`   | `document_expiry`            | `document_expiry`                          | `idx_customers_plaintext_document_expiry` (`0017`)                                                                |
-| `audit_log`   | `metadata`                   | `before`, `after`, `metadata`              | `idx_audit_log_plaintext_payload` (`0016`)                                                                        |
+| Source        | Marker columns                 | Columns moved                              | Plaintext indexes                                                                                                 |
+| ------------- | ------------------------------ | ------------------------------------------ | ----------------------------------------------------------------------------------------------------------------- |
+| `onboardings` | `context`, `document_expiry`   | `context`, `document_expiry`, `updated_at` | `idx_onboardings_plaintext_context` (`0001_initial_schema`), `idx_onboardings_plaintext_document_expiry` (`0017`) |
+| `customers`   | `document_expiry`, `kept_data` | `document_expiry`, `kept_data`             | `idx_customers_plaintext_document_expiry` (`0017`), `idx_customers_plaintext_kept_data` (`0019`)                  |
+| `audit_log`   | `metadata`                     | `before`, `after`, `metadata`              | `idx_audit_log_plaintext_payload` (`0016`)                                                                        |
 
 A row is pending when ANY of its marker columns is plaintext or, during a re-encryption, on a
 source key; a `NULL` column is never pending. `onboardings` needs both markers because `save()`
 rewrites only changed columns, so `document_expiry` can stay sealed under an older key while
-`context` moves to the active one. `customers.document_expiry` is mostly `NULL` (expiry unknown),
-so a customer without one is neither pending nor counted in `progress.total`.
+`context` moves to the active one; `customers` needs both markers for the same reason. Both
+`customers.document_expiry` and `customers.kept_data` are mostly `NULL`, so a customer with neither
+is not pending and not counted in `progress.total`.
 
 Plaintext rows are what the sweep seals: rows left by a deployment that predates mandatory
 encryption, and rows inserted with raw SQL. **A rotation of the data key sweeps nothing** (record
@@ -3561,7 +3628,7 @@ values; it renders them into the panel's `/config.js` (§12).
 | GET    | `/v1/admin/customers/:id` — one customer `{ id, externalId, createdAt }`; a non-UUID `id` is `400 VALIDATION_ERROR`                                                                                                                                                                                                                                                                                                                                                                        |
 | GET    | `/v1/admin/customers/:id/onboardings` — `{ items }`: every onboarding of the customer, newest first, unpaginated; each `{ id, workflowKey, workflowVersion, status, createdAt, completedAt }`; `404 CUSTOMER_NOT_FOUND` for an unknown or foreign customer                                                                                                                                                                                                                                 |
 | GET    | `/v1/admin/customers/:id/agreements` — `{ items }`: one row per accepted agreement version, newest `acceptedAt` first; each `{ key, type, version, acceptedAt, onboardingId }` (see "Customers")                                                                                                                                                                                                                                                                                           |
-| GET    | `/v1/admin/customers/:id/data` — `{ customerId, onboardings }`, newest onboarding first; each `{ onboardingId, workflowKey, workflowVersion, createdAt, fields: [{ key, label, value }], otherData }`. Writes one `customer.data_read` audit row before answering (see "Customers" and §8)                                                                                                                                                                                                 |
+| GET    | `/v1/admin/customers/:id/data` — `{ customerId, keptData, onboardings }`; `keptData` is `null` or `{ fields: [{ key, label, value }], updatedAt }` ("The kept customer data connector"); `onboardings` newest first; each `{ onboardingId, workflowKey, workflowVersion, createdAt, fields: [{ key, label, value }], otherData }`. Writes one `customer.data_read` audit row before answering (see "Customers" and §8)                                                                     |
 | PATCH  | `/v1/admin/customers/:id` — body `{ externalId }`, required: a string of 1 to 255 characters sets it, `null` clears it; rewrites unfinished onboardings' copies (see "Customers")                                                                                                                                                                                                                                                                                                          |
 | GET    | `/v1/admin/organization/settings` — `{ localRecord }` (`full` \| `essentials`); an organization with no stored setting reads `full` (see "Organization settings")                                                                                                                                                                                                                                                                                                                          |
 | PATCH  | `/v1/admin/organization/settings` — body `{ localRecord }`, required; answers the stored settings; `400 VALIDATION_ERROR` for any other value; a change writes `organization.settings_changed`                                                                                                                                                                                                                                                                                             |
@@ -4513,7 +4580,7 @@ each with the kit's loading, error and empty states; a `404` from `GET /v1/admin
 the `LoadFailure` not-found state. Onboardings is a table (workflow key, version, status chip, started,
 completed) whose rows link to the onboarding details page by URL, with no import from
 `app/onboardings/`. Agreements is a table (key, type, version, accepted at, link to the onboarding).
-Collected data lists, per onboarding, a label and value per declared field, scalars as text and objects
+A "Kept data" section sits above Collected data: it lists a label and value per kept field, with "Last updated" and the date, and renders nothing when `keptData` is `null`. It reads the query Collected data already runs, so it adds no audited request, and its loading and error states are Collected data's (`CustomerKeptDataSection`). Collected data lists, per onboarding, a label and value per declared field, scalars as text and objects
 and arrays as compact JSON, then "Other data" when present. An onboarding whose `localRecordDroppedAt`
 is set shows a note, "Collected data was sent on to the client's system and is not kept here." with the
 date, instead of "No data collected.". Its heading says that viewing the data is

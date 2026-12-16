@@ -20,7 +20,9 @@ function createCustomer(externalId: string | null): CustomerEntity {
     organizationId: ORGANIZATION_ID,
     externalId,
     createdAt: new Date('2026-12-01T10:00:00.000Z'),
-  } as CustomerEntity;
+    keptData: null,
+    keptDataUpdatedAt: null,
+  } as unknown as CustomerEntity;
 }
 
 function createSut() {
@@ -391,12 +393,32 @@ describe('CustomersService', () => {
       expect(workflowRegistryService.getDefinitionForAdmin).not.toHaveBeenCalled();
     });
 
+    it('projects kept data in stored order with labels and the update time', async () => {
+      const { sut, customersRepository } = createSut();
+      customersRepository.findById.mockResolvedValue({
+        ...createCustomer('X'),
+        keptData: { documentExpiry: '2030-01-01', fullName: 'Ada' },
+        keptDataUpdatedAt: new Date('2026-12-03T10:00:00.000Z'),
+      } as CustomerEntity);
+
+      const result = await sut.readData(CUSTOMER_ID, 'op-1');
+
+      expect(result.keptData).toEqual({
+        fields: [
+          { key: 'documentExpiry', label: 'Document expiry', value: '2030-01-01' },
+          { key: 'fullName', label: 'Full name', value: 'Ada' },
+        ],
+        updatedAt: '2026-12-03T10:00:00.000Z',
+      });
+    });
+
     it('writes the audit row for a customer with no onboardings', async () => {
       const { sut, customersRepository, auditService } = createSut();
       customersRepository.findById.mockResolvedValue(createCustomer('X'));
 
       await expect(sut.readData(CUSTOMER_ID, 'op-1')).resolves.toEqual({
         customerId: CUSTOMER_ID,
+        keptData: null,
         onboardings: [],
       });
       expect(auditService.logCustomerDataRead).toHaveBeenCalledWith(expect.anything(), {

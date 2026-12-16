@@ -31,6 +31,22 @@ export class CustomerEntity {
   })
   documentExpiry!: DocumentExpiry | null;
 
+  /**
+   * The fields a send step bound to `conductor_customer_data` keeps (ADR 0072). Encrypted like
+   * `documentExpiry`; `null` until one is kept.
+   */
+  @Column({
+    name: 'kept_data',
+    type: 'jsonb',
+    nullable: true,
+    transformer: createEncryptedJsonTransformer('customers.kept_data'),
+  })
+  keptData!: Record<string, unknown> | null;
+
+  /** When `keptData` was last written; `null` while nothing is kept. */
+  @Column({ name: 'kept_data_updated_at', type: 'timestamptz', nullable: true })
+  keptDataUpdatedAt!: Date | null;
+
   @CreateDateColumn({ name: 'created_at', type: 'timestamptz' })
   createdAt!: Date;
 }

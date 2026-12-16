@@ -1,0 +1,69 @@
+{
+  "id": "send-customer-data-kept",
+  "version": 1,
+  "name": "Keep customer data in the Conductor",
+  "initial": "collect_details",
+  "steps": [
+    {
+      "name": "collect_details",
+      "type": "form",
+      "config": {
+        "fields": {
+          "fullName": {
+            "type": "text",
+            "required": true,
+            "persist": true
+          },
+          "city": {
+            "type": "text",
+            "required": true,
+            "persist": true
+          },
+          "note": {
+            "type": "text",
+            "required": true,
+            "persist": true
+          }
+        }
+      },
+      "edges": {
+        "success": "register"
+      }
+    },
+    {
+      "name": "register",
+      "type": "create-customer",
+      "config": {
+        "acceptExisting": true
+      },
+      "edges": {
+        "success": "keep"
+      }
+    },
+    {
+      "name": "keep",
+      "type": "send-customer-data",
+      "config": {
+        "connector": {
+          "id": "conductor_customer_data",
+          "fieldMapping": {
+            "name": "fullName",
+            "city": "city",
+            "note": "note"
+          }
+        },
+        "localRecord": "essentials"
+      },
+      "edges": {
+        "success": "approved"
+      }
+    },
+    {
+      "name": "approved",
+      "type": "terminal",
+      "config": {
+        "outcome": "approved"
+      }
+    }
+  ]
+}

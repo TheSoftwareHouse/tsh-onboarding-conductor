@@ -72,7 +72,7 @@ const isUnreadableStoredValue = (error: unknown): error is Error =>
 
 /**
  * The background sweep that moves every encrypted row — `onboardings.context` and
- * `onboardings.document_expiry`, `customers.document_expiry` and the three `audit_log` payload
+ * `onboardings.document_expiry`, `customers.document_expiry` and `customers.kept_data` and the three `audit_log` payload
  * columns — onto the active key: plaintext rows left by a deployment that
  * predates mandatory encryption or inserted with raw SQL, and, while an operator's re-encryption
  * request stands, rows on any other key. It never decrypts a row to plain JSON. Adding a key

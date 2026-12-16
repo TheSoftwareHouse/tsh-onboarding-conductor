@@ -8,10 +8,11 @@ import { Loader } from '@/components/ui/Loader/Loader';
 import { ADMIN_ROUTES } from '@/constants/routes';
 import { CustomerAgreementsSection } from './components/CustomerAgreementsSection/CustomerAgreementsSection';
 import { CustomerDataSection } from './components/CustomerDataSection/CustomerDataSection';
+import { CustomerKeptDataSection } from './components/CustomerKeptDataSection/CustomerKeptDataSection';
 import { CustomerDetailsHeader } from './components/CustomerDetailsHeader/CustomerDetailsHeader';
 import { CustomerOnboardingsSection } from './components/CustomerOnboardingsSection/CustomerOnboardingsSection';
 
-/** One customer: header, then onboardings, agreements and collected data, each loaded on its own. */
+/** One customer: header, then onboardings, agreements, kept data and collected data, each loaded on its own. */
 export function CustomerDetailsPage(): ReactElement {
   const { customerId = '' } = useParams();
   const { search } = useLocation();
@@ -55,6 +56,7 @@ export function CustomerDetailsPage(): ReactElement {
         <div className="min-h-0 flex-1 overflow-y-auto">
           <CustomerOnboardingsSection customerId={customerId} />
           <CustomerAgreementsSection customerId={customerId} />
+          <CustomerKeptDataSection customerId={customerId} />
           <CustomerDataSection customerId={customerId} />
         </div>
       )}

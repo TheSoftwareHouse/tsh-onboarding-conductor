@@ -57,8 +57,17 @@ const AGREEMENT: CustomerAgreement = {
   onboardingId: ONBOARDING_ID,
 };
 
+const KEPT_DATA = {
+  fields: [
+    { key: 'phone', label: 'Phone', value: '+48 123 456 789' },
+    { key: 'consents', label: 'Consents', value: ['email', 'sms'] },
+  ],
+  updatedAt: '2026-07-03T08:00:00.000Z',
+};
+
 const DATA: CustomerData = {
   customerId: CUSTOMER_ID,
+  keptData: null,
   onboardings: [
     {
       onboardingId: ONBOARDING_ID,
@@ -230,6 +239,32 @@ describe('CustomerDetailsPage', () => {
     expect(screen.getByText('Viewing this data is recorded in the audit log.')).toBeInTheDocument();
   });
 
+  it('shows the kept data above the collected data, from the one data request', async () => {
+    resolveAll();
+    data.mockResolvedValue({ ...DATA, keptData: KEPT_DATA });
+
+    renderPage();
+
+    const kept = (await screen.findByText('Kept data')).closest('section') as HTMLElement;
+    expect(within(kept).getByText('Phone')).toBeInTheDocument();
+    expect(within(kept).getByText('+48 123 456 789')).toBeInTheDocument();
+    expect(within(kept).getByText('["email","sms"]')).toBeInTheDocument();
+    expect(within(kept).getByText(/^Last updated /)).toBeInTheDocument();
+    expect(
+      kept.compareDocumentPosition(screen.getByText('Collected data').closest('section')!),
+    ).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+    expect(data).toHaveBeenCalledTimes(1);
+  });
+
+  it('hides the kept data section when nothing is kept', async () => {
+    resolveAll();
+
+    renderPage();
+
+    await screen.findByText('Full name');
+    expect(screen.queryByText('Kept data')).not.toBeInTheDocument();
+  });
+
   it('omits "Other data" when there is none', async () => {
     resolveAll();
     data.mockResolvedValue({
@@ -273,7 +308,7 @@ describe('CustomerDetailsPage', () => {
     resolveAll();
     onboardings.mockResolvedValue([]);
     agreements.mockResolvedValue([]);
-    data.mockResolvedValue({ customerId: CUSTOMER_ID, onboardings: [] });
+    data.mockResolvedValue({ customerId: CUSTOMER_ID, keptData: null, onboardings: [] });
 
     renderPage();
 
@@ -309,6 +344,17 @@ describe('CustomerDetailsPage', () => {
 
     expect(await screen.findByRole('table', { name: /Agreements accepted/ })).toBeInTheDocument();
     expect(data).toHaveBeenCalledTimes(1);
+  });
+
+  it('shows one error, and no kept data, when the data request fails', async () => {
+    resolveAll();
+    data.mockRejectedValue(new ApiError('Boom', { status: 500 }));
+
+    renderPage();
+
+    expect(await screen.findByText('Unable to load collected data')).toBeInTheDocument();
+    expect(screen.getAllByText(/Unable to load/)).toHaveLength(1);
+    expect(screen.queryByText('Kept data')).not.toBeInTheDocument();
   });
 
   it('fetches the collected data exactly once per mount', async () => {

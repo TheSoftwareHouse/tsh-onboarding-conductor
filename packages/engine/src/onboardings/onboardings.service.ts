@@ -876,6 +876,50 @@ export class OnboardingsService {
         },
       });
     }
+
+    await this.mergeKeptData(manager, onboarding, deliveries);
+  }
+
+  /**
+   * Merges what the deliveries asked the Conductor to keep into the customer, per key and in
+   * delivery order: a key a delivery leaves out stays, an explicit `null` overwrites. The lock
+   * order is `recordDocumentExpiry`'s (advisory, then row) so the two writes to one customer
+   * row cannot deadlock, and the write is targeted so `document_expiry` keeps its own encryption
+   * state for the sweep.
+   */
+  private async mergeKeptData(
+    manager: EntityManager,
+    onboarding: OnboardingEntity,
+    deliveries: readonly CustomerDataDelivery[],
+  ): Promise<void> {
+    const kept = deliveries.flatMap(({ keptData }) => (keptData === undefined ? [] : [keptData]));
+
+    if (kept.length === 0) {
+      return;
+    }
+
+    await this.customersRepository.lockCustomerVerification(manager, onboarding.customerId);
+
+    const customer = await this.customersRepository.findById(
+      manager,
+      onboarding.organizationId,
+      onboarding.customerId,
+      'pessimistic_write',
+    );
+
+    // Writing without the stored record would replace it instead of merging into it.
+    if (customer === null) {
+      throw new Error(
+        `Onboarding ${onboarding.id} kept customer data for customer ${onboarding.customerId}, which its organization does not hold`,
+      );
+    }
+
+    await this.customersRepository.setKeptData(
+      manager,
+      onboarding.customerId,
+      Object.assign({}, customer.keptData, ...kept),
+      new Date(),
+    );
   }
 
   /**

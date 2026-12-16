@@ -12,4 +12,6 @@ export type CustomerDataDelivery = Readonly<{
   connectorName: string;
   connectorId: string;
   deliveredAt: Date;
+  /** What the adapter asked the Conductor to keep; never audited, never in `metadata`. */
+  keptData?: Readonly<Record<string, unknown>>;
 }>;

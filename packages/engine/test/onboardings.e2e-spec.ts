@@ -3894,6 +3894,7 @@ describe('OnboardingsController (e2e)', () => {
       { name: '0015_businesses_2057097600000' },
       { name: '0016_encryption_master_key_fingerprint_2057184000000' },
       { name: '0017_document_expiry_2057270400000' },
+      { name: '0019_customer_kept_data_2057443200000' },
     ]);
 
     const tables = await dataSource.query(
