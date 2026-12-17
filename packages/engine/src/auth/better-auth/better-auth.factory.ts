@@ -165,6 +165,7 @@ const ENDPOINT_GUARD_MESSAGES: Record<EndpointGuardRefusal, string> = {
     "A super admin's membership follows their platform role.",
   [EndpointGuardRefusal.PASSWORD_CHANGE_REQUIRED]:
     'Change your password before doing anything else.',
+  [EndpointGuardRefusal.PASSWORD_UNCHANGED]: 'The new password must differ from the current one.',
 };
 
 /** The route that clears the first-sign-in flag once it succeeds (ADR 0076). */

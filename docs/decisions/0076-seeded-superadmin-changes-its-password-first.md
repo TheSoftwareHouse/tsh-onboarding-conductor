@@ -13,7 +13,8 @@ the first superadmin from the environment.
 
 1. **The engine needs a superadmin to start.** With admin auth on, `SuperadminSeedService` throws
    at bootstrap when no non-banned superadmin exists and `AUTH_SUPERADMIN_EMAIL` /
-   `AUTH_SUPERADMIN_PASSWORD` are unset. Worker-only processes and auth-off deployments skip the
+   `AUTH_SUPERADMIN_PASSWORD` are unset, and when the email already belongs to a user who is not an
+   active superadmin, such as a banned one; the seed never promotes an existing account. Worker-only processes and auth-off deployments skip the
    check, as they skip the seed. The check runs at bootstrap and not in `validateConfig()`, because
    it depends on the database.
 2. **The seeded account must replace its password before anything else.**
@@ -27,8 +28,10 @@ the first superadmin from the environment.
      every endpoint except `/get-session`, `/change-password` and `/sign-out`. Without this, the
      flagged superadmin could still invite users or change roles, because those endpoints never pass
      the guard.
-   - Clearing: a successful `/change-password` clears the flag, and so does a password reset, which
-     also sets a password only its owner knows.
+   - Clearing: a successful `/change-password` clears the flag; one whose new password equals the
+     current one answers `403 PASSWORD_UNCHANGED`, since better-auth checks only the current
+     password and the length. A password reset clears it too, since it sets a password only its
+     owner knows.
    - Panel: the panel shows a change-password screen instead of the app while the flag is set.
 3. **Only the seed sets the flag.** Users who accept an invitation choose their own password.
    Superadmins seeded before migration `0020` start unflagged.

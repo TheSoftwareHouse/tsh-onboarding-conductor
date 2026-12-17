@@ -824,6 +824,14 @@ describe('Admin endpoint authentication (e2e)', () => {
         const authRefusal = await invite().expect(403);
         expect(authRefusal.body.code).toBe('PASSWORD_CHANGE_REQUIRED');
 
+        const unchanged = await request(app.getHttpServer())
+          .post('/v1/auth/change-password')
+          .set('Origin', PANEL_ORIGIN)
+          .set('Cookie', cookie)
+          .send({ currentPassword: OPERATOR_PASSWORD, newPassword: OPERATOR_PASSWORD })
+          .expect(403);
+        expect(unchanged.body.code).toBe('PASSWORD_UNCHANGED');
+
         await changePassword(app, cookie, OPERATOR_PASSWORD, `${OPERATOR_PASSWORD}-changed`);
 
         const changed = await request(app.getHttpServer())

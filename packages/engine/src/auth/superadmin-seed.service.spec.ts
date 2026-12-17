@@ -88,12 +88,12 @@ describe('SuperadminSeedService', () => {
     expect(query.mock.calls[0][0]).toContain('"banned" IS NOT TRUE');
   });
 
-  it('skips without promoting when the seed email already exists', async () => {
+  it('refuses to start without promoting when the seed email belongs to no active superadmin', async () => {
     query.mockResolvedValueOnce({ rowCount: 0 }).mockResolvedValueOnce({ rowCount: 1 });
 
     await expect(
       seed({ AUTH_SUPERADMIN_EMAIL: EMAIL, AUTH_SUPERADMIN_PASSWORD: PASSWORD }),
-    ).resolves.toBeUndefined();
+    ).rejects.toThrow(`${EMAIL} already exists and is not an active superadmin`);
 
     expect(createUser).not.toHaveBeenCalled();
   });

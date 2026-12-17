@@ -75,10 +75,11 @@ export class SuperadminSeedService implements OnApplicationBootstrap {
       );
     }
 
+    // Never promoted: the account may be the banned last superadmin, or not one at all.
     if (await this.emailExists(this.pool, email)) {
-      this.logger.warn(`Superadmin seed skipped: ${email} already exists and is not a superadmin`);
-
-      return;
+      throw new Error(
+        `${email} already exists and is not an active superadmin; no active superadmin exists to start with`,
+      );
     }
 
     try {

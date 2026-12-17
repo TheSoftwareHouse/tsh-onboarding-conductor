@@ -4046,8 +4046,9 @@ with the remover as actor; a user in other organizations signs in again.
 **Seed.** `SuperadminSeedService` (`src/auth/superadmin-seed.service.ts`) runs on application
 bootstrap. With no non-banned user holding the `superadmin` role, it creates one from
 `AUTH_SUPERADMIN_EMAIL` and `AUTH_SUPERADMIN_PASSWORD` through the admin plugin's `createUser`, with
-`mustChangePassword: true`, and logs the email, never the password; with the pair unset it throws
-and the engine does not start, since sign-up is invite-only and nobody could ever sign in
+`mustChangePassword: true`, and logs the email, never the password; with the pair unset, or with
+the email already held by a user who is not an active superadmin (never promoted), it throws and the
+engine does not start, since sign-up is invite-only and nobody could ever sign in
 ([ADR 0076](decisions/0076-seeded-superadmin-changes-its-password-first.md)). Worker-only processes
 skip both. A later boot creates no second superadmin. After the seed it runs the membership reconcile above, which makes every super admin, the seeded one included, a granted `admin` of the default organization. The seeded user is an ordinary
 credential user, with two-factor off until it turns it on.
@@ -4063,6 +4064,9 @@ true:
 - `findEndpointGuardRefusal` answers `403 PASSWORD_CHANGE_REQUIRED` on every better-auth endpoint the
   caller reaches with that session except `/get-session`, `/change-password` and `/sign-out`; calls
   with no session are never refused by it.
+- `findEndpointGuardRefusal` answers `403 PASSWORD_UNCHANGED` on a `/change-password` whose
+  `newPassword` equals `currentPassword`, flagged or not; better-auth itself checks only the current
+  password and the length.
 - A successful `/change-password` clears it in `hooks.after`, awaited, and `onPasswordReset` clears it
   too, since a reset sets a password only its owner knows.
 - The panel's `AuthGate` renders `ChangePasswordRequired` instead of the app until the re-read

@@ -16,17 +16,17 @@ const lookups = (overrides: Partial<EndpointGuardLookups> = {}): EndpointGuardLo
   ...overrides,
 });
 
+const mustChange = () =>
+  lookups({
+    findCaller: jest.fn().mockResolvedValue({
+      userId: 'caller',
+      activeOrganizationId: 'org-1',
+      mustChangePassword: true,
+    }),
+  });
+
 describe('findEndpointGuardRefusal', () => {
   describe('a caller who must still change their password', () => {
-    const mustChange = () =>
-      lookups({
-        findCaller: jest.fn().mockResolvedValue({
-          userId: 'caller',
-          activeOrganizationId: 'org-1',
-          mustChangePassword: true,
-        }),
-      });
-
     it.each([
       ['/admin/create-user', {}],
       ['/admin/set-role', { userId: 'u2', role: 'superadmin' }],
@@ -48,6 +48,31 @@ describe('findEndpointGuardRefusal', () => {
           '/sign-in/email',
           {},
           lookups({ findCaller: jest.fn().mockResolvedValue(null) }),
+        ),
+      ).resolves.toBeNull();
+    });
+  });
+
+  describe('password unchanged', () => {
+    it.each([
+      ['a flagged caller', mustChange],
+      ['any caller', lookups],
+    ])('refuses a change to the same password for %s', async (_, make) => {
+      await expect(
+        findEndpointGuardRefusal(
+          '/change-password',
+          { currentPassword: 'same-pass-123', newPassword: 'same-pass-123' },
+          make(),
+        ),
+      ).resolves.toBe(EndpointGuardRefusal.PASSWORD_UNCHANGED);
+    });
+
+    it('lets a change to a different password through', async () => {
+      await expect(
+        findEndpointGuardRefusal(
+          '/change-password',
+          { currentPassword: 'old-pass-123', newPassword: 'new-pass-123' },
+          mustChange(),
         ),
       ).resolves.toBeNull();
     });

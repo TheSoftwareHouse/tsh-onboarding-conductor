@@ -4,6 +4,7 @@ export enum EndpointGuardRefusal {
   LAST_SUPERADMIN = 'LAST_SUPERADMIN',
   SUPERADMIN_MEMBERSHIP = 'SUPERADMIN_MEMBERSHIP',
   PASSWORD_CHANGE_REQUIRED = 'PASSWORD_CHANGE_REQUIRED',
+  PASSWORD_UNCHANGED = 'PASSWORD_UNCHANGED',
 }
 
 /** Names one `auth."member"` row: by its id, or by the user and organisation it joins. */
@@ -36,7 +37,8 @@ const MEMBERSHIP_PATHS = [
  * What a caller who must still change their password may call (ADR 0076): read their session,
  * change the password, sign out. A call made with no session is never refused by this rule.
  */
-const PASSWORD_CHANGE_PATHS = ['/get-session', '/change-password', '/sign-out'];
+const CHANGE_PASSWORD_PATH = '/change-password';
+const PASSWORD_CHANGE_PATHS = ['/get-session', CHANGE_PASSWORD_PATH, '/sign-out'];
 
 const SET_ROLE_PATH = '/admin/set-role';
 const UPDATE_USER_PATH = '/admin/update-user';
@@ -62,10 +64,22 @@ export async function findEndpointGuardRefusal(
         userId?: string;
         role?: string | string[];
         data?: { role?: string | string[]; banned?: boolean; name?: string };
+        currentPassword?: string;
+        newPassword?: string;
       }
     | undefined,
   lookups: EndpointGuardLookups,
 ): Promise<EndpointGuardRefusal | null> {
+  // better-auth checks only the current password and the length, so a change that keeps the
+  // password would clear the first-sign-in flag on the one still in configuration (ADR 0076).
+  if (
+    path === CHANGE_PASSWORD_PATH &&
+    body?.newPassword !== undefined &&
+    body.newPassword === body.currentPassword
+  ) {
+    return EndpointGuardRefusal.PASSWORD_UNCHANGED;
+  }
+
   if (!PASSWORD_CHANGE_PATHS.includes(path) && (await lookups.findCaller())?.mustChangePassword) {
     return EndpointGuardRefusal.PASSWORD_CHANGE_REQUIRED;
   }

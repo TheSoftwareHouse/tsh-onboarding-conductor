@@ -541,13 +541,16 @@ describe('Admin access audit persistence (e2e)', () => {
     it('names the reset user for a password reset by token, which carries no session', async () => {
       const operator = await createOperator(app!);
       const token = randomUUID();
+      const pool = app!.get<Pool>(BETTER_AUTH_POOL);
+      // A reset clears the first-sign-in flag too (ADR 0076).
+      await pool.query(`UPDATE auth."user" SET "mustChangePassword" = TRUE WHERE "id" = $1`, [
+        operator.userId,
+      ]);
       // The row `/request-password-reset` writes before mailing the link, so no mail is read.
-      await app!
-        .get<Pool>(BETTER_AUTH_POOL)
-        .query(
-          `INSERT INTO auth."verification" ("id", "identifier", "value", "expiresAt") VALUES ($1, $2, $3, now() + interval '1 hour')`,
-          [randomUUID(), `reset-password:${token}`, operator.userId],
-        );
+      await pool.query(
+        `INSERT INTO auth."verification" ("id", "identifier", "value", "expiresAt") VALUES ($1, $2, $3, now() + interval '1 hour')`,
+        [randomUUID(), `reset-password:${token}`, operator.userId],
+      );
 
       await request(app!.getHttpServer())
         .post('/v1/auth/reset-password')
@@ -565,6 +568,12 @@ describe('Admin access audit persistence (e2e)', () => {
         resource_id: operator.userId,
       });
       expect(JSON.stringify(row.metadata)).not.toMatch(/Reset-pass|token/);
+
+      const { rows: flag } = await pool.query<{ mustChangePassword: boolean }>(
+        `SELECT "mustChangePassword" FROM auth."user" WHERE "id" = $1`,
+        [operator.userId],
+      );
+      expect(flag[0].mustChangePassword).toBe(false);
     });
 
     it('writes nothing for a call better-auth refused', async () => {
