@@ -3,6 +3,7 @@
  * a controller or a decorator can name a tag or a component without pulling the document builder,
  * and the DDL package it embeds, into its own import graph.
  */
+import { CONSUMER_API_KEY_HEADER } from '../auth/consumer-api-key-verifier.port';
 
 /**
  * Where the running engine serves the document. Under `/v1` deliberately: the admin panel's SPA
@@ -12,6 +13,9 @@ export const OPENAPI_DOCUMENT_PATH = '/v1/openapi.json';
 
 /** The cookie scheme every admin operation references; `buildOpenApiDocument` registers it. */
 export const ADMIN_SESSION_AUTH = 'adminSession';
+
+/** The header scheme every consumer operation of the onboarding flow references. */
+export const CONSUMER_API_KEY_AUTH = 'consumerApiKey';
 
 /** Components decorators reference by `$ref`; `buildOpenApiDocument` fills each of them in. */
 export const API_ERROR_SCHEMA = 'ApiError';
@@ -39,9 +43,10 @@ export const API_TAGS = {
     description:
       "The end customer's own onboarding: start it, read the step to render, submit that step's " +
       'data, upload the documents a step asks for and accept an agreement version it owes. These ' +
-      'routes carry no authentication ' +
-      'because an end customer holds no operator identity; the onboarding id is the only handle, ' +
-      'so treat it as a capability and never log or share it.',
+      "routes are for the consumer's backend or BFF, never a browser: send the organization's " +
+      `API key in \`${CONSUMER_API_KEY_HEADER}\`. An onboarding is reachable only with the key ` +
+      'of its organization. ' +
+      'With `ADMIN_AUTH_ENABLED=false` the key is not checked outside production.',
   },
   manualReview: {
     name: 'Admin: manual review',

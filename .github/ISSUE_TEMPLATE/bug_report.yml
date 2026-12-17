@@ -23,7 +23,7 @@ body:
         and the request you sent, if the problem involves running an onboarding.
       placeholder: |
         1. cp .env.dist .env && pnpm stack:up
-        2. curl -X POST localhost:3000/v1/onboardings -d '{"workflowId":"base"}'
+        2. curl -X POST localhost:3000/v1/onboardings -H 'x-api-key: <your key>' -d '{"workflowId":"base"}'
         3. …
     validations:
       required: true

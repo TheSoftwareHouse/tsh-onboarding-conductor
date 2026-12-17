@@ -8,7 +8,7 @@ describe('OnboardingsService webhook integration', () => {
     const harness = createHarness();
     (harness.repository.createInitial as jest.Mock).mockImplementation(async (_tx, data) => data);
 
-    const response = await harness.service.start({ workflowId: 'unused-name' });
+    const response = await harness.service.start({ workflowId: 'unused-name' }, null);
 
     expect(harness.onboardingWebhookService.notify).toHaveBeenCalledTimes(1);
     expect(harness.onboardingWebhookService.notify).toHaveBeenCalledWith(
@@ -40,7 +40,7 @@ describe('OnboardingsService webhook integration', () => {
     const harness = createHarness();
     (harness.repository.createInitial as jest.Mock).mockRejectedValue(new Error('db write failed'));
 
-    await expect(harness.service.start({ workflowId: 'passport-check' })).rejects.toThrow(
+    await expect(harness.service.start({ workflowId: 'passport-check' }, null)).rejects.toThrow(
       'db write failed',
     );
 

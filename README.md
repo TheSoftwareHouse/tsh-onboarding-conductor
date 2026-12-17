@@ -92,20 +92,22 @@ boot.
 ### Your first onboarding
 
 The `base` example workflow ships with the repository, so there is something to run immediately.
-The responses below are from a real local run:
+The responses below are from a real local run. The consumer routes take an organisation API key in
+`x-api-key` (create one in the admin panel under Admin → API keys); with `ADMIN_AUTH_ENABLED=false`
+the header is not checked:
 
 ```bash
-$ curl -X POST localhost:3000/v1/onboardings \
+$ curl -X POST localhost:3000/v1/onboardings -H "x-api-key: $ENGINE_API_KEY" \
     -H 'Content-Type: application/json' -d '{"workflowId":"base"}'
 {"onboardingId":"01a023ea-bf9e-772d-9f5a-f49b33b3dd1a","status":"awaiting_user",
  "currentStep":"collect_email","expiresAt":null}
 
-$ curl localhost:3000/v1/onboardings/01a023ea-.../state
+$ curl localhost:3000/v1/onboardings/01a023ea-.../state -H "x-api-key: $ENGINE_API_KEY"
 … "step": { "name": "collect_email", "canSubmit": true, "fields": [
      { "name": "email", "type": "text", "required": true, "value": null,
        "schema": { "type": "string", "format": "email" } } ] }
 
-$ curl -X POST localhost:3000/v1/onboardings/01a023ea-.../submit \
+$ curl -X POST localhost:3000/v1/onboardings/01a023ea-.../submit -H "x-api-key: $ENGINE_API_KEY" \
     -H 'Content-Type: application/json' -d '{"email":"person@example.com"}'
 {"appliedStep":"collect_email","status":"awaiting_user",
  "currentStep":"accept_terms","rejectionReason":null}
@@ -115,7 +117,7 @@ You send exactly the fields the current step declares. Anything missing, unknown
 back as `400` with a per-field explanation, and the onboarding stays where it was:
 
 ```bash
-$ curl -X POST localhost:3000/v1/onboardings/01a023ea-.../submit \
+$ curl -X POST localhost:3000/v1/onboardings/01a023ea-.../submit -H "x-api-key: $ENGINE_API_KEY" \
     -H 'Content-Type: application/json' -d '{"acceptedTerms":"yes"}'
 {"code":"INVALID_STEP_DATA","message":"INVALID_STEP_DATA","errors":{"acceptedTerms":["INVALID"]}}
 ```

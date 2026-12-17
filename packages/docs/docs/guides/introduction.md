@@ -8,7 +8,7 @@ description: What Onboarding Conductor is, what ships in the box, and the three 
 
 → Customer onboarding is the same handful of moving parts arranged differently for every product, market and regulator: identity checks, phone and email verification, document upload, a human review step. Conductor makes that arrangement a JSON file instead of a codebase.
 
-You describe an onboarding as a list of steps: what each step asks the customer for, which third-party services it calls, and where each outcome leads. The engine runs it, keeps track of where every customer is, retries and resumes what needs it, and records what happened. Your front-end asks "what should I show now?" and posts back the answer.
+You describe an onboarding as a list of steps: what each step asks the customer for, which third-party services it calls, and where each outcome leads. The engine runs it, keeps track of where every customer is, retries and resumes what needs it, and records what happened. Your backend asks "what should I show now?" for your front end and posts back the answer.
 
 ## What ships
 

@@ -9,25 +9,46 @@ the controller rather than trusting this table alone — auth is declared per ro
 
 ## Routes
 
-| Route                                                | Auth          | A BFF                                                                                             |
-| ---------------------------------------------------- | ------------- | ------------------------------------------------------------------------------------------------- |
-| `POST /v1/onboardings`                               | none          | calls it — body `{ workflowId }`                                                                  |
-| `GET /v1/onboardings/:id/state`                      | none          | calls it — the only customer-facing read                                                          |
-| `POST /v1/onboardings/:id/submit`                    | none          | calls it — body is the step's own fields                                                          |
-| `POST /v1/onboardings/:id/documents`                 | none          | calls it — reserve an upload                                                                      |
-| `POST /v1/onboardings/:id/documents/:docId/complete` | none          | calls it — body `{}`                                                                              |
-| `POST /v1/onboardings/:id/review/:action`            | Admin session | **never proxies** — an operator's decision, behind the same guard as the admin routes             |
-| `GET /v1/health/live`                                | none          | may use it for readiness                                                                          |
-| `GET /v1/onboardings`                                | Admin session | **never proxies** — the admin list                                                                |
-| `GET /v1/onboardings/:id`                            | Admin session | **never proxies** — the admin record                                                              |
-| `GET /v1/onboardings/:id/transitions`                | Admin session | **never proxies** — there is no `/history` route; this is the admin-only successor                |
-| `GET /v1/onboardings/:id/agreements`                 | Admin session | **never proxies** — accepted-versus-latest per agreement family                                   |
-| `/v1/admin/*`                                        | Admin session | **never proxies** — audit, connectors, workflows, `step-types`, `workflows/compile`, `agreements` |
-| `POST /v1/webhooks/:providerKey/callback`            | per-adapter   | never calls — providers call this, not the BFF                                                    |
+| Route                                                | Auth                               | A BFF                                                                                             |
+| ---------------------------------------------------- | ---------------------------------- | ------------------------------------------------------------------------------------------------- |
+| `POST /v1/onboardings`                               | organisation API key (`x-api-key`) | calls it — body `{ workflowId }`                                                                  |
+| `GET /v1/onboardings/:id/state`                      | organisation API key (`x-api-key`) | calls it — the only customer-facing read                                                          |
+| `POST /v1/onboardings/:id/submit`                    | organisation API key (`x-api-key`) | calls it — body is the step's own fields                                                          |
+| `POST /v1/onboardings/:id/documents`                 | organisation API key (`x-api-key`) | calls it — reserve an upload                                                                      |
+| `POST /v1/onboardings/:id/documents/:docId/complete` | organisation API key (`x-api-key`) | calls it — body `{}`                                                                              |
+| `POST /v1/onboardings/:id/review/:action`            | Admin session                      | **never proxies** — an operator's decision, behind the same guard as the admin routes             |
+| `GET /v1/health/live`                                | none                               | may use it for readiness                                                                          |
+| `GET /v1/onboardings`                                | Admin session                      | **never proxies** — the admin list                                                                |
+| `GET /v1/onboardings/:id`                            | Admin session                      | **never proxies** — the admin record                                                              |
+| `GET /v1/onboardings/:id/transitions`                | Admin session                      | **never proxies** — there is no `/history` route; this is the admin-only successor                |
+| `GET /v1/onboardings/:id/agreements`                 | Admin session                      | **never proxies** — accepted-versus-latest per agreement family                                   |
+| `/v1/admin/*`                                        | Admin session                      | **never proxies** — audit, connectors, workflows, `step-types`, `workflows/compile`, `agreements` |
+| `POST /v1/webhooks/:providerKey/callback`            | per-adapter                        | never calls — providers call this, not the BFF                                                    |
 
 `review/:action` takes `approve`, `reject` or `invalid` and answers `200`. It requires an operator's
 better-auth session cookie (`/v1/auth/*`, `superadmin` or an org permission), so a BFF serving customers has nothing to send it with and must not try;
 exposing a review decision to a customer would be a privilege escalation.
+
+## Consumer API key
+
+The five customer-facing routes — start, `/state`, submit, document reservation and completion —
+require the organisation's API key in `x-api-key` when `ADMIN_AUTH_ENABLED=true`. An organisation
+admin creates it in the admin panel (Admin → API keys); it is shown once. Webhooks, health and admin
+routes are unchanged. Source: `packages/engine/src/auth/consumer-api-key.guard.ts`.
+
+| Condition                                                           | Status | Body `code`                 |
+| ------------------------------------------------------------------- | ------ | --------------------------- |
+| Header missing, blank or repeated; key unknown, revoked or disabled | 401    | `API_KEY_REQUIRED`          |
+| Key check itself fails unexpectedly (not a key-store outage)        | 503    | `AUTH_UNAVAILABLE`          |
+| Onboarding belongs to another organisation (state, submit)          | 404    | `ONBOARDING_NOT_FOUND`      |
+| Onboarding belongs to another organisation (documents, complete)    | 404    | `DOCUMENT_UPLOAD_NOT_FOUND` |
+
+The 401 body is `{"code":"API_KEY_REQUIRED","message":"A valid organization API key is required."}`;
+one code covers every key failure so a caller cannot probe which keys exist. A key-store outage
+currently answers this same `401`, indistinguishable from a bad key. Another organisation's
+onboarding answers exactly like an unknown id. A BFF maps `401` and `503` to its own `502` — the key
+is the BFF's configuration, not the caller's input — and `404` to its `404`. With
+`ADMIN_AUTH_ENABLED=false` (refused in production) the key is not checked.
 
 ## Agreements
 

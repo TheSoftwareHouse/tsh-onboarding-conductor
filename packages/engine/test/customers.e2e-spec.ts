@@ -9,6 +9,12 @@ import request from 'supertest';
 import { DataSource } from 'typeorm';
 import { AuditLogEntity } from '../src/audit/entity/audit-log.entity';
 import { createOperator, deleteOperators, type Operator } from './admin-session.support';
+import {
+  CONSUMER_API_KEY_HEADER,
+  createDefaultOrganizationApiKey,
+  deleteConsumerApiKeys,
+  type ConsumerApiKey,
+} from './consumer-api-key.support';
 import { startE2eServer } from './e2e-server';
 
 const CREATES_WORKFLOW_ID = 'customers-api-creates-e2e';
@@ -76,6 +82,8 @@ describe('admin customer API (e2e)', () => {
     return app;
   };
 
+  let consumerKey: ConsumerApiKey;
+
   const http = () => request(getApp().getHttpServer());
   const query = <T>(sql: string, parameters: unknown[]): Promise<T[]> =>
     getApp().get(DataSource).query(sql, parameters) as Promise<T[]>;
@@ -87,7 +95,11 @@ describe('admin customer API (e2e)', () => {
     asAdmin('patch', `/v1/admin/customers/${id}`, operator).send(body);
 
   const startOnboarding = async (body: Record<string, unknown>): Promise<string> => {
-    const response = await http().post('/v1/onboardings').send(body).expect(201);
+    const response = await http()
+      .post('/v1/onboardings')
+      .set(CONSUMER_API_KEY_HEADER, consumerKey.key)
+      .send(body)
+      .expect(201);
     const onboardingId = response.body.onboardingId as string;
 
     createdOnboardingIds.add(onboardingId);
@@ -98,6 +110,7 @@ describe('admin customer API (e2e)', () => {
   const submit = (onboardingId: string, body: Record<string, unknown>) =>
     http()
       .post(`/v1/onboardings/${onboardingId}/submit`)
+      .set(CONSUMER_API_KEY_HEADER, consumerKey.key)
       .set('Content-Type', 'application/json')
       .send(JSON.stringify(body));
 
@@ -172,6 +185,7 @@ describe('admin customer API (e2e)', () => {
 
     admin = await createOperator(app, { organizationRole: 'admin', twoFactor: true });
     manager = await createOperator(app, { organizationRole: 'manager', twoFactor: true });
+    consumerKey = await createDefaultOrganizationApiKey(app);
   });
 
   afterAll(async () => {
@@ -203,6 +217,7 @@ describe('admin customer API (e2e)', () => {
         foreignOrganizationId,
       ]);
 
+      await deleteConsumerApiKeys(app);
       await deleteOperators(app);
 
       // Startup published these throwaway workflows into the shared workflows table.

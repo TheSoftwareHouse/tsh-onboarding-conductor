@@ -103,7 +103,10 @@ export class OnboardingsService {
     private readonly businessesRepository: BusinessesRepository,
   ) {}
 
-  async start(dto: CreateOnboardingDto): Promise<CreateOnboardingResponseDto> {
+  async start(
+    dto: CreateOnboardingDto,
+    keyOrganizationId: string | null,
+  ): Promise<CreateOnboardingResponseDto> {
     const { workflow, versionId } = await this.workflowRegistryService.resolveForStart(
       dto.workflowId,
     );
@@ -159,7 +162,8 @@ export class OnboardingsService {
           : await this.agreementsService.findLatestForKeys(manager, declaredKeys),
       );
 
-      const organizationId = await this.organizationsRepository.getDefaultId(manager);
+      const organizationId =
+        keyOrganizationId ?? (await this.organizationsRepository.getDefaultId(manager));
 
       let customerId: string | null = null;
       let customerExternalId = externalId;
@@ -488,13 +492,15 @@ export class OnboardingsService {
     onboardingId: string,
     submittedData: unknown,
     continuation?: SubmitContinuation,
+    organizationId?: string | null,
   ): Promise<SubmitOnboardingResponseDto> {
     const onboarding = await this.onboardingsRepository.findById(
       this.dataSource.manager,
       onboardingId,
     );
 
-    if (!onboarding) {
+    // Another organization's onboarding is refused exactly as an unknown id, audit row included.
+    if (!onboarding || (organizationId != null && onboarding.organizationId !== organizationId)) {
       await this.auditService.logRejectedAttempt(this.dataSource, {
         operation: 'submit',
         outcome: 'onboarding_not_found',

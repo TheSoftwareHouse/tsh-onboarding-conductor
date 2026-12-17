@@ -17,6 +17,12 @@ import {
 import { exceptionFactory } from '../src/validation/validation-exception.factory';
 import { startE2eServer } from './e2e-server';
 import { createOperator, deleteOperators, type Operator } from './admin-session.support';
+import {
+  CONSUMER_API_KEY_HEADER,
+  createDefaultOrganizationApiKey,
+  deleteConsumerApiKeys,
+  type ConsumerApiKey,
+} from './consumer-api-key.support';
 
 const WORKFLOW_ID = 'pending-connector-lifecycle-e2e';
 const GUARDED_WORKFLOW_ID = 'pending-connector-lifecycle-guard-e2e';
@@ -102,6 +108,8 @@ describe('Parked onboarding lifecycle (e2e)', () => {
 
   const createdOnboardingIds = new Set<string>();
 
+  let consumerKey: ConsumerApiKey;
+
   const http = () => request(app.getHttpServer());
 
   const admin = (test: request.Test) => test.set('Cookie', operator.cookie);
@@ -109,12 +117,17 @@ describe('Parked onboarding lifecycle (e2e)', () => {
   const startParked = async (): Promise<{ onboardingId: string; providerReference: string }> => {
     const response = await http()
       .post('/v1/onboardings')
+      .set(CONSUMER_API_KEY_HEADER, consumerKey.key)
       .send({ workflowId: WORKFLOW_ID })
       .expect(201);
     const onboardingId = response.body.onboardingId as string;
     createdOnboardingIds.add(onboardingId);
 
-    await http().post(`/v1/onboardings/${onboardingId}/submit`).send({}).expect(201);
+    await http()
+      .post(`/v1/onboardings/${onboardingId}/submit`)
+      .set(CONSUMER_API_KEY_HEADER, consumerKey.key)
+      .send({})
+      .expect(201);
     const initiation = provider.getLatestInitiation();
     expect(initiation).toMatchObject({ onboardingId, connectorOrder: 1 });
 
@@ -214,10 +227,12 @@ describe('Parked onboarding lifecycle (e2e)', () => {
     provider = app.get(MockAsyncCallbackConnector);
 
     operator = await createOperator(app!, { platformRole: 'superadmin', twoFactor: true });
+    consumerKey = await createDefaultOrganizationApiKey(app!);
   });
 
   afterAll(async () => {
     if (dataSource?.isInitialized) {
+      await deleteConsumerApiKeys(app!);
       await deleteOperators(app);
       const onboardingIds = Array.from(createdOnboardingIds);
 
@@ -272,6 +287,7 @@ describe('Parked onboarding lifecycle (e2e)', () => {
 
     const refused = await http()
       .post(`/v1/onboardings/${onboardingId}/submit`)
+      .set(CONSUMER_API_KEY_HEADER, consumerKey.key)
       .send({})
       .expect(409);
     expect(refused.body).toEqual({
@@ -301,6 +317,7 @@ describe('Parked onboarding lifecycle (e2e)', () => {
     const verdictProvider = app.get(MockAsyncCallback2Connector);
     const started = await http()
       .post('/v1/onboardings')
+      .set(CONSUMER_API_KEY_HEADER, consumerKey.key)
       .send({ workflowId: GUARDED_WORKFLOW_ID })
       .expect(201);
     const onboardingId = started.body.onboardingId as string;
@@ -308,6 +325,7 @@ describe('Parked onboarding lifecycle (e2e)', () => {
 
     const refused = await http()
       .post(`/v1/onboardings/${onboardingId}/submit`)
+      .set(CONSUMER_API_KEY_HEADER, consumerKey.key)
       .send({ [MOCK_ASYNC_CALLBACK_VERDICT_FIELD]: 'approved' })
       .expect(400);
     expect(refused.body).toEqual({
@@ -318,7 +336,11 @@ describe('Parked onboarding lifecycle (e2e)', () => {
     expect(verdictProvider.getLatestInitiation()?.onboardingId).not.toBe(onboardingId);
     await expect(readStatus(onboardingId)).resolves.toBe('awaiting_user');
 
-    await http().post(`/v1/onboardings/${onboardingId}/submit`).send({}).expect(201);
+    await http()
+      .post(`/v1/onboardings/${onboardingId}/submit`)
+      .set(CONSUMER_API_KEY_HEADER, consumerKey.key)
+      .send({})
+      .expect(201);
     const initiation = verdictProvider.getLatestInitiation();
     expect(initiation).toMatchObject({ onboardingId, connectorOrder: 1 });
 
@@ -368,6 +390,7 @@ describe('Parked onboarding lifecycle (e2e)', () => {
     it('refuses an onboarding that is not parked', async () => {
       const response = await http()
         .post('/v1/onboardings')
+        .set(CONSUMER_API_KEY_HEADER, consumerKey.key)
         .send({ workflowId: WORKFLOW_ID })
         .expect(201);
       const onboardingId = response.body.onboardingId as string;

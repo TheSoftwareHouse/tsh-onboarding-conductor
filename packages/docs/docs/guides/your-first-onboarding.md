@@ -5,7 +5,7 @@ sidebar_label: Your first onboarding
 description: Start an onboarding, read the step to render, submit its data. Three requests against a workflow that ships with the repository.
 ---
 
-→ The `base` example workflow ships with the repository, so there is something to run the moment the stack is up. After one operator call to publish the agreement it declares, three requests take a customer through its first step; the responses below come from a real local run.
+→ The `base` example workflow ships with the repository, so there is something to run the moment the stack is up. After one operator call to publish the agreement it declares, three requests take a customer through its first step; the responses below come from a real local run. The requests carry an `x-api-key` header: a fresh clone runs with `ADMIN_AUTH_ENABLED=false` and ignores it, but a deployment rejects a call without a valid organisation API key.
 
 ## Publish the agreement it declares
 
@@ -24,13 +24,14 @@ An onboarding starts from a workflow id. The response carries the onboarding id 
 
 ```bash
 $ curl -X POST localhost:3000/v1/onboardings \
+    -H 'x-api-key: <organisation API key>' \
     -H 'Content-Type: application/json' -d '{"workflowId":"base"}'
 {"onboardingId":"01a023ea-bf9e-772d-9f5a-f49b33b3dd1a","status":"awaiting_user",
  "currentStep":"collect_email","expiresAt":null}
 ```
 
 :::warning Treat the id as a capability
-The onboarding flow is unauthenticated: an end customer holds no operator identity, so the onboarding id is the only handle. Never log or share it beyond the client that owns the onboarding.
+Your backend calls these routes with the organisation API key, never the customer's browser. The onboarding id then identifies one onboarding for that key's organisation: never log it or share it beyond the client that owns the onboarding.
 :::
 
 ## Read the step to render
@@ -38,13 +39,14 @@ The onboarding flow is unauthenticated: an end customer holds no operator identi
 The state route says what to show right now: the current step, its fields, which of them apply given the data so far, their persisted values for prefill, and the JSON Schema the next submit will be checked against.
 
 ```bash
-$ curl localhost:3000/v1/onboardings/01a023ea-.../state
+$ curl localhost:3000/v1/onboardings/01a023ea-.../state \
+    -H 'x-api-key: <organisation API key>'
 … "step": { "name": "collect_email", "canSubmit": true, "fields": [
      { "name": "email", "type": "text", "required": true, "value": null,
        "schema": { "type": "string", "format": "email" } } ] }
 ```
 
-A front-end renders from this and nothing else. It does not need to know the workflow: `fields` lists what to ask for, `schema` says what the engine will accept, and `terminal: true` with `step: null` means there is nothing left to show.
+A front-end, through your backend, renders from this and nothing else. It does not need to know the workflow: `fields` lists what to ask for, `schema` says what the engine will accept, and `terminal: true` with `step: null` means there is nothing left to show.
 
 ## Submit the answers
 
@@ -52,6 +54,7 @@ You send exactly the fields the current step declares. The engine validates them
 
 ```bash
 $ curl -X POST localhost:3000/v1/onboardings/01a023ea-.../submit \
+    -H 'x-api-key: <organisation API key>' \
     -H 'Content-Type: application/json' -d '{"email":"person@example.com"}'
 {"appliedStep":"collect_email","status":"awaiting_user",
  "currentStep":"accept_terms","rejectionReason":null}
@@ -61,11 +64,12 @@ Anything missing, unknown or malformed comes back as `400` with a per-field expl
 
 ```bash
 $ curl -X POST localhost:3000/v1/onboardings/01a023ea-.../submit \
+    -H 'x-api-key: <organisation API key>' \
     -H 'Content-Type: application/json' -d '{"acceptedTerms":"yes"}'
 {"code":"INVALID_STEP_DATA","message":"INVALID_STEP_DATA","errors":{"acceptedTerms":["INVALID"]}}
 ```
 
-## The loop your front-end runs
+## The loop your backend runs
 
 1. `GET /v1/onboardings/{id}/state` and render `step.fields`.
 2. `POST /v1/onboardings/{id}/submit` with the answers.

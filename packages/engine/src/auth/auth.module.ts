@@ -17,8 +17,14 @@ import {
   type AdminSessionVerifierPort,
 } from './admin-session-verifier.port';
 import { AUTH_CHANGE_AUDIT, type AuthChangeAuditPort } from './auth-change-audit.port';
+import {
+  CONSUMER_API_KEY_VERIFIER,
+  type ConsumerApiKeyVerifierPort,
+} from './consumer-api-key-verifier.port';
 import { AuthMailer } from './auth-mailer';
 import { AdminSessionGuard } from './admin-session.guard';
+import { ConsumerApiKeyGuard } from './consumer-api-key.guard';
+import { BetterAuthApiKeyVerifier } from './better-auth/better-auth-api-key.verifier';
 import { BetterAuthSessionVerifier } from './better-auth/better-auth-session.verifier';
 import { createAuthPool, createBetterAuth } from './better-auth/better-auth.factory';
 import { InFlightWork } from './better-auth/in-flight-work';
@@ -91,14 +97,27 @@ const isAdminAuthEnabled = (configService: ConfigService): boolean =>
       useFactory: (auth: BetterAuthInstance | null): AdminSessionVerifierPort | null =>
         auth ? new BetterAuthSessionVerifier(auth) : null,
     },
+    {
+      provide: CONSUMER_API_KEY_VERIFIER,
+      inject: [BETTER_AUTH],
+      useFactory: (auth: BetterAuthInstance | null): ConsumerApiKeyVerifierPort | null =>
+        auth ? new BetterAuthApiKeyVerifier(auth) : null,
+    },
     AdminSessionGuard,
+    ConsumerApiKeyGuard,
     BetterAuthMiddleware,
     AuthMailer,
     SuperadminMembershipService,
     SuperadminSeedService,
     InFlightWork,
   ],
-  exports: [ADMIN_SESSION_VERIFIER, AdminSessionGuard, BETTER_AUTH],
+  exports: [
+    ADMIN_SESSION_VERIFIER,
+    CONSUMER_API_KEY_VERIFIER,
+    AdminSessionGuard,
+    ConsumerApiKeyGuard,
+    BETTER_AUTH,
+  ],
 })
 export class AuthModule implements NestModule, OnModuleDestroy {
   constructor(

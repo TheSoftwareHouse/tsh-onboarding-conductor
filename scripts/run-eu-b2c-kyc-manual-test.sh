@@ -26,6 +26,10 @@
 # It also stops for the one thing neither it nor you can hurry: approving the applicant as GREEN
 # in the Sumsub dashboard.
 #
+# Consumer calls send the organisation API key from ENGINE_API_KEY (x-api-key) when it is set. Get
+# one in the admin panel under Admin -> API keys. The admin calls here are not keyed and still need
+# ADMIN_AUTH_ENABLED=false.
+
 # Every setting below is read from the environment first and falls back to the value written into
 # the block, so editing the file and exporting a variable both work.
 
@@ -58,6 +62,10 @@ TUNNEL=${TUNNEL:-''}
 # --- the rest rarely changes --------------------------------------------------
 
 API=${API:-http://localhost:3000}
+
+# Organisation API key for the consumer routes (create one in the admin panel: Admin -> API keys).
+# Required when the engine runs with ADMIN_AUTH_ENABLED=true; leave unset when it is false.
+ENGINE_API_KEY=${ENGINE_API_KEY:-}
 STUB=${STUB:-http://localhost:4600}
 KYC_TIMEOUT=${KYC_TIMEOUT:-600}
 
@@ -320,8 +328,18 @@ ensure_agreement_published() {
   ok "$key is published (version $(jq -r '.version' "$tmp_agreement"))"
 }
 
+# consumer_curl <curl args>: curl for the consumer routes. Sends x-api-key when ENGINE_API_KEY is set,
+# and nothing otherwise, so the run still works against a stack with ADMIN_AUTH_ENABLED=false.
+consumer_curl() {
+  if [[ -n "${ENGINE_API_KEY:-}" ]]; then
+    curl -H "x-api-key: $ENGINE_API_KEY" "$@"
+  else
+    curl "$@"
+  fi
+}
+
 state() {
-  curl -sS "$API/v1/onboardings/$ID/state"
+  consumer_curl -sS "$API/v1/onboardings/$ID/state"
 }
 
 current_step() {
@@ -343,7 +361,7 @@ expect_step() {
 # post_submit <json> <expected-next-step>: POST /submit, assert where it landed.
 post_submit() {
   local body=$1 want=$2
-  curl -sS -X POST "$API/v1/onboardings/$ID/submit" \
+  consumer_curl -sS -X POST "$API/v1/onboardings/$ID/submit" \
     -H 'content-type: application/json' -d "$body" | jq -c '{status,currentStep}'
   expect_step "$want"
 }
@@ -363,7 +381,7 @@ upload_document() {
   local -a form=()
 
   info "reserving $field ($content_type, $(file_size "$path") bytes)"
-  reserve=$(curl -sS -X POST "$API/v1/onboardings/$ID/documents" \
+  reserve=$(consumer_curl -sS -X POST "$API/v1/onboardings/$ID/documents" \
     -H 'content-type: application/json' \
     -d "{\"field\":\"$field\",\"contentType\":\"$content_type\",\"sizeBytes\":$(file_size "$path")}")
 
@@ -386,7 +404,7 @@ upload_document() {
   ok "stored (HTTP $status)"
 
   info "completing the upload"
-  curl -sS -X POST "$API/v1/onboardings/$ID/documents/$DOCUMENT_ID/complete" \
+  consumer_curl -sS -X POST "$API/v1/onboardings/$ID/documents/$DOCUMENT_ID/complete" \
     -H 'content-type: application/json' -d '{}' | jq -c '{documentId}'
 }
 
@@ -460,7 +478,7 @@ done
 section "7. Call 1 — create the onboarding"
 
 pause "create the onboarding"
-created=$(curl -sS -X POST "$API/v1/onboardings" -H 'content-type: application/json' \
+created=$(consumer_curl -sS -X POST "$API/v1/onboardings" -H 'content-type: application/json' \
   -d "{\"workflowId\":\"$WORKFLOW_ID\"}")
 ID=$(printf '%s' "$created" | jq -r '.onboardingId // empty')
 [[ -n "$ID" ]] || die "the engine did not return an onboardingId: $created"

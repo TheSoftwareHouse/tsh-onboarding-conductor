@@ -3,6 +3,13 @@ import { NestExpressApplication } from '@nestjs/platform-express';
 import request from 'supertest';
 import { DataSource, Like, MoreThanOrEqual } from 'typeorm';
 import { AuditLogEntity } from '../src/audit/entity/audit-log.entity';
+import { deleteOperators } from './admin-session.support';
+import {
+  CONSUMER_API_KEY_HEADER,
+  createDefaultOrganizationApiKey,
+  deleteConsumerApiKeys,
+  type ConsumerApiKey,
+} from './consumer-api-key.support';
 
 jest.setTimeout(120000);
 
@@ -149,6 +156,7 @@ const cleanupCreatedRows = async (suiteStartedAt: Date): Promise<void> => {
 
 describe('Error audit logs (e2e)', () => {
   let suiteStartedAt: Date;
+  let consumerKey: ConsumerApiKey;
 
   beforeAll(async () => {
     suiteStartedAt = new Date();
@@ -163,10 +171,15 @@ describe('Error audit logs (e2e)', () => {
     const bundle = await createApp();
     app = bundle.app;
     await app.init();
+    consumerKey = await createDefaultOrganizationApiKey(getApp());
   });
 
   afterAll(async () => {
     await cleanupCreatedRows(suiteStartedAt);
+    if (app) {
+      await deleteConsumerApiKeys(app);
+      await deleteOperators(app);
+    }
     await app?.close();
   });
 
@@ -177,6 +190,7 @@ describe('Error audit logs (e2e)', () => {
 
     const response = await request(getApp().getHttpServer())
       .post(`/v1/onboardings/${onboardingId}/documents`)
+      .set(CONSUMER_API_KEY_HEADER, consumerKey.key)
       .send({ field: 'passport', contentType: 'image/png', sizeBytes: 1024 })
       .expect(404);
 
@@ -226,6 +240,7 @@ describe('Error audit logs (e2e)', () => {
 
     const response = await request(getApp().getHttpServer())
       .post('/v1/onboardings')
+      .set(CONSUMER_API_KEY_HEADER, consumerKey.key)
       .send({ workflowId: '' })
       .expect(400);
 
@@ -276,6 +291,7 @@ describe('Error audit logs (e2e)', () => {
 
     const response = await request(getApp().getHttpServer())
       .post(`/v1/onboardings/${onboardingId}/submit`)
+      .set(CONSUMER_API_KEY_HEADER, consumerKey.key)
       .send({})
       .expect(404);
 

@@ -10,20 +10,23 @@ import styles from './index.module.css';
 const TERMINAL: { kind: 'command' | 'output'; text: string }[] = [
   {
     kind: 'command',
-    text: `curl -X POST localhost:3000/v1/onboardings \\\n    -H 'Content-Type: application/json' -d '{"workflowId":"base"}'`,
+    text: `curl -X POST localhost:3000/v1/onboardings \\\n    -H 'x-api-key: <key>' \\\n    -H 'Content-Type: application/json' -d '{"workflowId":"base"}'`,
   },
   {
     kind: 'output',
     text: `{"onboardingId":"01a023ea-bf9e-772d-9f5a-f49b33b3dd1a","status":"awaiting_user",\n "currentStep":"collect_email","expiresAt":null}`,
   },
-  { kind: 'command', text: `curl localhost:3000/v1/onboardings/01a023ea-.../state` },
+  {
+    kind: 'command',
+    text: `curl localhost:3000/v1/onboardings/01a023ea-.../state \\\n    -H 'x-api-key: <key>'`,
+  },
   {
     kind: 'output',
     text: `… "step": { "name": "collect_email", "canSubmit": true, "fields": [\n     { "name": "email", "type": "text", "required": true, "value": null,\n       "schema": { "type": "string", "format": "email" } } ] }`,
   },
   {
     kind: 'command',
-    text: `curl -X POST localhost:3000/v1/onboardings/01a023ea-.../submit \\\n    -H 'Content-Type: application/json' -d '{"email":"person@example.com"}'`,
+    text: `curl -X POST localhost:3000/v1/onboardings/01a023ea-.../submit \\\n    -H 'x-api-key: <key>' \\\n    -H 'Content-Type: application/json' -d '{"email":"person@example.com"}'`,
   },
   {
     kind: 'output',

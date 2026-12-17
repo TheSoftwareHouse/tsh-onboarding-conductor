@@ -8,6 +8,12 @@ import { Test } from '@nestjs/testing';
 import request from 'supertest';
 import { DataSource } from 'typeorm';
 import { createOperator, deleteOperators, type Operator } from './admin-session.support';
+import {
+  CONSUMER_API_KEY_HEADER,
+  createDefaultOrganizationApiKey,
+  deleteConsumerApiKeys,
+  type ConsumerApiKey,
+} from './consumer-api-key.support';
 import { startE2eServer } from './e2e-server';
 
 const APPROVING_WORKFLOW_ID = 'create-business-e2e';
@@ -116,13 +122,16 @@ describe('create-business step (e2e)', () => {
     return app;
   };
 
+  let consumerKey: ConsumerApiKey;
+
   const http = () => request(getApp().getHttpServer());
   const query = <T>(sql: string, parameters: unknown[]): Promise<T[]> =>
     getApp().get(DataSource).query(sql, parameters) as Promise<T[]>;
 
   const asAdmin = (url: string) => http().get(url).set('Cookie', admin.cookie);
 
-  const start = (body: Record<string, unknown>) => http().post('/v1/onboardings').send(body);
+  const start = (body: Record<string, unknown>) =>
+    http().post('/v1/onboardings').set(CONSUMER_API_KEY_HEADER, consumerKey.key).send(body);
 
   const startOnboarding = async (workflowId: string, externalId?: string): Promise<string> => {
     const response = await start({
@@ -139,6 +148,7 @@ describe('create-business step (e2e)', () => {
   const submit = (onboardingId: string, body: Record<string, unknown>) =>
     http()
       .post(`/v1/onboardings/${onboardingId}/submit`)
+      .set(CONSUMER_API_KEY_HEADER, consumerKey.key)
       .set('Content-Type', 'application/json')
       .send(JSON.stringify(body));
 
@@ -198,6 +208,7 @@ describe('create-business step (e2e)', () => {
     await startE2eServer(app);
 
     admin = await createOperator(app, { organizationRole: 'admin', twoFactor: true });
+    consumerKey = await createDefaultOrganizationApiKey(app);
   });
 
   afterAll(async () => {
@@ -221,6 +232,7 @@ describe('create-business step (e2e)', () => {
         ]);
       }
 
+      await deleteConsumerApiKeys(app);
       await deleteOperators(app);
 
       // Startup published these throwaway workflows into the shared workflows table.

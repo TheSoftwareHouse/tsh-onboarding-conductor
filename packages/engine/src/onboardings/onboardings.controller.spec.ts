@@ -64,8 +64,8 @@ describe('OnboardingsController', () => {
       {} as ApiFailureAuditFilter,
     );
 
-    await expect(controller.getState('onboarding-id')).resolves.toEqual(state);
-    expect(onboardingStateService.getState).toHaveBeenCalledWith('onboarding-id');
+    await expect(controller.getState('onboarding-id', null)).resolves.toEqual(state);
+    expect(onboardingStateService.getState).toHaveBeenCalledWith('onboarding-id', null);
   });
 
   it('reads one onboarding by the id in the route param', async () => {

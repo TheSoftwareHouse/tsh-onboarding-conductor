@@ -52,6 +52,7 @@ The call fires when the client submits the `http-call` step, not when it submits
 
 ```bash
 $ curl -X POST localhost:3000/v1/onboardings/{id}/submit \
+    -H 'x-api-key: <organisation API key>' \
     -H 'Content-Type: application/json' -d '{}'
 ```
 

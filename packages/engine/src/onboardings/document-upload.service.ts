@@ -35,13 +35,16 @@ export class DocumentUploadService {
   async reserveDocumentUpload(
     onboardingId: string,
     dto: ReserveDocumentUploadDto,
+    /** `null` is an unscoped call: the guard lets it through only with `ADMIN_AUTH_ENABLED=false`. */
+    organizationId: string | null,
   ): Promise<ReserveDocumentUploadResponseDto> {
     const onboarding = await this.onboardingsRepository.findById(
       this.dataSource.manager,
       onboardingId,
     );
 
-    if (!onboarding) {
+    // Another organization's onboarding answers as an unknown id, so its existence is not revealed.
+    if (!onboarding || (organizationId != null && onboarding.organizationId !== organizationId)) {
       throw new DocumentUploadNotFoundException();
     }
 
@@ -152,6 +155,8 @@ export class DocumentUploadService {
   async completeDocumentUpload(
     onboardingId: string,
     documentId: string,
+    /** `null` is an unscoped call: the guard lets it through only with `ADMIN_AUTH_ENABLED=false`. */
+    organizationId: string | null,
   ): Promise<CompleteDocumentUploadResponseDto> {
     const reservation = await this.onboardingDocumentsRepository.findById(
       this.dataSource.manager,
@@ -165,15 +170,18 @@ export class DocumentUploadService {
       throw new DocumentUploadNotFoundException();
     }
 
-    const inspection = await this.inspectReservationObject(reservation);
     const onboarding = await this.onboardingsRepository.findById(
       this.dataSource.manager,
       onboardingId,
     );
 
-    if (!onboarding) {
+    // Loaded before the object is inspected: inspection can fail in ways of its own, and another
+    // organization's onboarding must answer as an unknown id, not reveal that it exists.
+    if (!onboarding || (organizationId != null && onboarding.organizationId !== organizationId)) {
       throw new DocumentUploadNotFoundException();
     }
+
+    const inspection = await this.inspectReservationObject(reservation);
 
     let promotionSucceeded = false;
 

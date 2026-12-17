@@ -8,6 +8,12 @@ import { Test } from '@nestjs/testing';
 import request from 'supertest';
 import { DataSource } from 'typeorm';
 import { createOperator, deleteOperators, type Operator } from './admin-session.support';
+import {
+  CONSUMER_API_KEY_HEADER,
+  createDefaultOrganizationApiKey,
+  deleteConsumerApiKeys,
+  type ConsumerApiKey,
+} from './consumer-api-key.support';
 import { startE2eServer } from './e2e-server';
 
 const WORKFLOW_ID = 'businesses-api-e2e';
@@ -54,6 +60,8 @@ describe('admin business API (e2e)', () => {
     return app;
   };
 
+  let consumerKey: ConsumerApiKey;
+
   const http = () => request(getApp().getHttpServer());
   const query = <T>(sql: string, parameters: unknown[]): Promise<T[]> =>
     getApp().get(DataSource).query(sql, parameters) as Promise<T[]>;
@@ -64,6 +72,7 @@ describe('admin business API (e2e)', () => {
   const submit = (onboardingId: string, body: Record<string, unknown>) =>
     http()
       .post(`/v1/onboardings/${onboardingId}/submit`)
+      .set(CONSUMER_API_KEY_HEADER, consumerKey.key)
       .set('Content-Type', 'application/json')
       .send(JSON.stringify(body));
 
@@ -71,6 +80,7 @@ describe('admin business API (e2e)', () => {
   const createBusiness = async (value: string): Promise<{ id: string; onboardingId: string }> => {
     const started = await http()
       .post('/v1/onboardings')
+      .set(CONSUMER_API_KEY_HEADER, consumerKey.key)
       .send({ workflowId: WORKFLOW_ID, businessExternalId: value })
       .expect(201);
     const onboardingId = started.body.onboardingId as string;
@@ -130,6 +140,7 @@ describe('admin business API (e2e)', () => {
 
     admin = await createOperator(app, { organizationRole: 'admin', twoFactor: true });
     manager = await createOperator(app, { organizationRole: 'manager', twoFactor: true });
+    consumerKey = await createDefaultOrganizationApiKey(app);
   });
 
   afterAll(async () => {
@@ -158,6 +169,7 @@ describe('admin business API (e2e)', () => {
         foreignOrganizationId,
       ]);
 
+      await deleteConsumerApiKeys(app);
       await deleteOperators(app);
 
       // Startup published this throwaway workflow into the shared workflows table.

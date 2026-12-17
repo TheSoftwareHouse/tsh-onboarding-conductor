@@ -16,6 +16,12 @@ import { Test } from '@nestjs/testing';
 import request from 'supertest';
 import { DataSource } from 'typeorm';
 import { createOperator, deleteOperators, type Operator } from './admin-session.support';
+import {
+  CONSUMER_API_KEY_HEADER,
+  createDefaultOrganizationApiKey,
+  deleteConsumerApiKeys,
+  type ConsumerApiKey,
+} from './consumer-api-key.support';
 import { AuditLogEntity } from '../src/audit/entity/audit-log.entity';
 import { CustomerEntity } from '../src/customers/entity/customer.entity';
 import { OnboardingEntity } from '../src/onboardings/entity/onboarding.entity';
@@ -306,6 +312,8 @@ describe('send-customer-data (e2e)', () => {
     return app;
   };
 
+  let consumerKey: ConsumerApiKey;
+
   const http = () => request(getApp().getHttpServer());
   const query = <T>(sql: string, parameters: unknown[]): Promise<T[]> =>
     getApp().get(DataSource).query(sql, parameters) as Promise<T[]>;
@@ -317,6 +325,7 @@ describe('send-customer-data (e2e)', () => {
 
     const response = await http()
       .post('/v1/onboardings')
+      .set(CONSUMER_API_KEY_HEADER, consumerKey.key)
       .send({ workflowId, customerExternalId: externalId })
       .expect(201);
     const onboardingId = response.body.onboardingId as string;
@@ -332,6 +341,7 @@ describe('send-customer-data (e2e)', () => {
   ): Promise<string> => {
     const response = await http()
       .post('/v1/onboardings')
+      .set(CONSUMER_API_KEY_HEADER, consumerKey.key)
       .send({ workflowId, customerId })
       .expect(201);
     const onboardingId = response.body.onboardingId as string;
@@ -344,6 +354,7 @@ describe('send-customer-data (e2e)', () => {
   const submit = (onboardingId: string, body: Record<string, unknown>) =>
     http()
       .post(`/v1/onboardings/${onboardingId}/submit`)
+      .set(CONSUMER_API_KEY_HEADER, consumerKey.key)
       .set('Content-Type', 'application/json')
       .send(JSON.stringify(body));
 
@@ -468,6 +479,7 @@ describe('send-customer-data (e2e)', () => {
   const uploadPassport = async (onboardingId: string): Promise<string> => {
     const reservation = await http()
       .post(`/v1/onboardings/${onboardingId}/documents`)
+      .set(CONSUMER_API_KEY_HEADER, consumerKey.key)
       .send({ field: 'passportDocument', contentType: 'image/png', sizeBytes: PNG_BYTES.length })
       .expect(201);
     const { documentId, upload } = reservation.body as {
@@ -484,6 +496,7 @@ describe('send-customer-data (e2e)', () => {
     expect((await fetch(upload.url, { method: 'POST', body: form })).ok).toBe(true);
     await http()
       .post(`/v1/onboardings/${onboardingId}/documents/${documentId}/complete`)
+      .set(CONSUMER_API_KEY_HEADER, consumerKey.key)
       .send({})
       .expect((response) => expect([200, 201]).toContain(response.status));
 
@@ -551,6 +564,7 @@ describe('send-customer-data (e2e)', () => {
     await getApp().get(DataSource).query('DELETE FROM connectors WHERE id = $1', [CONNECTOR_ID]);
     operator = await createOperator(getApp(), { platformRole: 'superadmin', twoFactor: true });
     orgAdmin = await createOperator(getApp(), { organizationRole: 'admin', twoFactor: true });
+    consumerKey = await createDefaultOrganizationApiKey(getApp());
 
     await http()
       .put(`/v1/admin/connectors/${CONNECTOR_ID}`)
@@ -611,6 +625,7 @@ describe('send-customer-data (e2e)', () => {
           KEPT_ALIAS_WORKFLOW_ID,
         ],
       ]);
+      await deleteConsumerApiKeys(getApp());
       await deleteOperators(app);
     }
 

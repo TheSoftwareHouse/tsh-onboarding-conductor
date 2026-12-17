@@ -9,6 +9,7 @@ import { buildOpenApiDocument, readEngineVersion } from './openapi-document';
 import {
   ADMIN_SESSION_AUTH,
   API_TAGS,
+  CONSUMER_API_KEY_AUTH,
   COMPILED_WORKFLOW_DOCUMENT_SCHEMA,
   WORKFLOW_DOCUMENT_SCHEMA,
 } from './openapi.constants';
@@ -235,15 +236,19 @@ describe('OpenAPI document', () => {
     }
   });
 
-  it('requires the session cookie on every admin operation and on nothing else', () => {
+  it('requires the session cookie on every admin operation, the API key on every onboarding-flow operation and nothing on the rest', () => {
     for (const { method, path, operation } of operations) {
       const where = `${method.toUpperCase()} ${path}`;
-      const admin = (operation.tags ?? []).some((tag) => tag.startsWith('Admin:'));
+      const tags = operation.tags ?? [];
+      const admin = tags.some((tag) => tag.startsWith('Admin:'));
+      const flow = tags.includes(API_TAGS.onboardingFlow.name);
+      const expected = admin
+        ? [{ [ADMIN_SESSION_AUTH]: [] }]
+        : flow
+          ? [{ [CONSUMER_API_KEY_AUTH]: [] }]
+          : [];
 
-      expect([where, operation.security ?? []]).toEqual([
-        where,
-        admin ? [{ [ADMIN_SESSION_AUTH]: [] }] : [],
-      ]);
+      expect([where, operation.security ?? []]).toEqual([where, expected]);
     }
   });
 

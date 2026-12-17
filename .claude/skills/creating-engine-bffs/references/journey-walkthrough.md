@@ -8,8 +8,13 @@ to re-run against the BFF's own routes once they exist.
 Prerequisite: `pnpm stack:up`. The engine listens on `ENGINE_PORT` from `.env`, which is the
 host-side port — `PORT` is the in-container one and is not what you call.
 
+The five consumer routes need the organisation's API key in `x-api-key`. Create one in the admin
+panel (Admin → API keys; it is shown once) and export it. With `ADMIN_AUTH_ENABLED=false` the engine
+does not check it, but send it anyway so the transcript matches a real environment.
+
 ```bash
 ENGINE=http://localhost:3000
+API_KEY=<the key shown once in Admin → API keys>
 ```
 
 ## A full journey on the `base` fixture
@@ -30,7 +35,7 @@ HTTP 201
 ```
 
 ```bash
-ONBOARDING_ID=$(curl -sS -X POST "$ENGINE/v1/onboardings" -H 'Content-Type: application/json' -d '{"workflowId":"base"}' | python3 -c 'import sys,json;print(json.load(sys.stdin)["onboardingId"])')
+ONBOARDING_ID=$(curl -sS -H "x-api-key: $API_KEY" -X POST "$ENGINE/v1/onboardings" -H 'Content-Type: application/json' -d '{"workflowId":"base"}' | python3 -c 'import sys,json;print(json.load(sys.stdin)["onboardingId"])')
 ```
 
 ```bash
@@ -40,7 +45,7 @@ echo "$ONBOARDING_ID"
 Read the step to render. The response is the whole descriptor; this prints the part a form needs:
 
 ```bash
-curl -sS "$ENGINE/v1/onboardings/$ONBOARDING_ID/state" | python3 -c 'import sys,json;d=json.load(sys.stdin);print(json.dumps(d["step"],indent=2))'
+curl -sS -H "x-api-key: $API_KEY" "$ENGINE/v1/onboardings/$ONBOARDING_ID/state" | python3 -c 'import sys,json;d=json.load(sys.stdin);print(json.dumps(d["step"],indent=2))'
 ```
 
 ```jsonc
@@ -71,7 +76,7 @@ curl -sS "$ENGINE/v1/onboardings/$ONBOARDING_ID/state" | python3 -c 'import sys,
 Submit the wrong field name, to see the retryable error a BFF re-renders:
 
 ```bash
-curl -sS -w '\nHTTP %{http_code}\n' -X POST "$ENGINE/v1/onboardings/$ONBOARDING_ID/submit" -H 'Content-Type: application/json' -d '{"emailAddress":"applicant@example.com"}'
+curl -sS -H "x-api-key: $API_KEY" -w '\nHTTP %{http_code}\n' -X POST "$ENGINE/v1/onboardings/$ONBOARDING_ID/submit" -H 'Content-Type: application/json' -d '{"emailAddress":"applicant@example.com"}'
 ```
 
 ```jsonc
@@ -82,7 +87,7 @@ HTTP 400
 The onboarding did not move. Submit it properly:
 
 ```bash
-curl -sS -X POST "$ENGINE/v1/onboardings/$ONBOARDING_ID/submit" -H 'Content-Type: application/json' -d '{"email":"applicant@example.com"}'
+curl -sS -H "x-api-key: $API_KEY" -X POST "$ENGINE/v1/onboardings/$ONBOARDING_ID/submit" -H 'Content-Type: application/json' -d '{"email":"applicant@example.com"}'
 ```
 
 ```jsonc
@@ -100,7 +105,7 @@ The second step runs two mock KYC connectors, five seconds each. `time` is part 
 this is the call whose timeout a BFF has to size:
 
 ```bash
-time curl -sS -X POST "$ENGINE/v1/onboardings/$ONBOARDING_ID/submit" -H 'Content-Type: application/json' -d '{"acceptedTerms":true}'
+time curl -sS -H "x-api-key: $API_KEY" -X POST "$ENGINE/v1/onboardings/$ONBOARDING_ID/submit" -H 'Content-Type: application/json' -d '{"acceptedTerms":true}'
 ```
 
 ```jsonc
@@ -116,7 +121,7 @@ time curl -sS -X POST "$ENGINE/v1/onboardings/$ONBOARDING_ID/submit" -H 'Content
 Terminal state carries no step at all:
 
 ```bash
-curl -sS "$ENGINE/v1/onboardings/$ONBOARDING_ID/state" | python3 -c 'import sys,json;d=json.load(sys.stdin);print(json.dumps({k:d[k] for k in ("status","currentStep","terminal","step")}))'
+curl -sS -H "x-api-key: $API_KEY" "$ENGINE/v1/onboardings/$ONBOARDING_ID/state" | python3 -c 'import sys,json;d=json.load(sys.stdin);print(json.dumps({k:d[k] for k in ("status","currentStep","terminal","step")}))'
 ```
 
 ```jsonc
@@ -126,7 +131,7 @@ curl -sS "$ENGINE/v1/onboardings/$ONBOARDING_ID/state" | python3 -c 'import sys,
 Submitting again is permanently refused:
 
 ```bash
-curl -sS -w '\nHTTP %{http_code}\n' -X POST "$ENGINE/v1/onboardings/$ONBOARDING_ID/submit" -H 'Content-Type: application/json' -d '{"acceptedTerms":true}'
+curl -sS -H "x-api-key: $API_KEY" -w '\nHTTP %{http_code}\n' -X POST "$ENGINE/v1/onboardings/$ONBOARDING_ID/submit" -H 'Content-Type: application/json' -d '{"acceptedTerms":true}'
 ```
 
 ```jsonc
@@ -168,7 +173,7 @@ the bodies from a real run.
 ## The document upload, on the `file-upload` fixture
 
 ```bash
-UPLOAD_ID=$(curl -sS -X POST "$ENGINE/v1/onboardings" -H 'Content-Type: application/json' -d '{"workflowId":"file-upload"}' | python3 -c 'import sys,json;print(json.load(sys.stdin)["onboardingId"])')
+UPLOAD_ID=$(curl -sS -H "x-api-key: $API_KEY" -X POST "$ENGINE/v1/onboardings" -H 'Content-Type: application/json' -d '{"workflowId":"file-upload"}' | python3 -c 'import sys,json;print(json.load(sys.stdin)["onboardingId"])')
 ```
 
 Make a file that satisfies the step's `upload` constraints — a 1×1 PNG:
@@ -195,7 +200,7 @@ Reserve. `field` must be the active `file` field of the current step, and `conte
 `sizeBytes` are both checked against its declared `validation` before anything is signed:
 
 ```bash
-curl -sS -X POST "$ENGINE/v1/onboardings/$UPLOAD_ID/documents" -H 'Content-Type: application/json' -d "{\"field\":\"identityDocument\",\"contentType\":\"image/png\",\"sizeBytes\":$UPLOAD_SIZE}" > /tmp/reserve.json
+curl -sS -H "x-api-key: $API_KEY" -X POST "$ENGINE/v1/onboardings/$UPLOAD_ID/documents" -H 'Content-Type: application/json' -d "{\"field\":\"identityDocument\",\"contentType\":\"image/png\",\"sizeBytes\":$UPLOAD_SIZE}" > /tmp/reserve.json
 ```
 
 ```bash
@@ -236,7 +241,7 @@ Complete. This is where the engine reads the bytes back, sniffs the real MIME ty
 and dimensions, and promotes staging → final:
 
 ```bash
-curl -sS -w '\nHTTP %{http_code}\n' -X POST "$ENGINE/v1/onboardings/$UPLOAD_ID/documents/$DOCUMENT_ID/complete" -H 'Content-Type: application/json' -d '{}'
+curl -sS -H "x-api-key: $API_KEY" -w '\nHTTP %{http_code}\n' -X POST "$ENGINE/v1/onboardings/$UPLOAD_ID/documents/$DOCUMENT_ID/complete" -H 'Content-Type: application/json' -d '{}'
 ```
 
 ```jsonc
@@ -247,7 +252,7 @@ HTTP 201
 The `documentId` is then the field's value in the ordinary submit:
 
 ```bash
-curl -sS -X POST "$ENGINE/v1/onboardings/$UPLOAD_ID/submit" -H 'Content-Type: application/json' -d "{\"identityDocument\":\"$DOCUMENT_ID\",\"documentLabel\":\"passport\"}"
+curl -sS -H "x-api-key: $API_KEY" -X POST "$ENGINE/v1/onboardings/$UPLOAD_ID/submit" -H 'Content-Type: application/json' -d "{\"identityDocument\":\"$DOCUMENT_ID\",\"documentLabel\":\"passport\"}"
 ```
 
 ```jsonc
@@ -278,9 +283,15 @@ Access-Control-Allow-Methods: GET,PUT,PATCH,DELETE,OPTIONS
 Access-Control-Allow-Headers: Authorization,Content-Type
 ```
 
-`POST` is absent, and any other origin is refused outright. `curl` succeeded throughout this
-document only because it sends no `Origin` header — which is exactly the position a server-side BFF
-is in, and the reason one is required.
+The browser has no key to send, and the engine's CORS does not allow the header: `packages/engine/src/main.ts`
+sets `allowedHeaders: ['Content-Type']`, so a preflight that asks for `x-api-key` is refused and the
+browser never sends the call. Any other origin is refused outright. The key therefore lives in the
+BFF only, as a server secret. `curl` succeeded throughout this document only because it sends no
+`Origin` header — exactly the position a server-side BFF is in, and the reason one is required.
+
+The block above was recorded before the engine's current CORS configuration: `main.ts` now lists
+`POST` among the allowed methods and allows `Content-Type` alone, so a fresh run differs in those two
+header values. The conclusion does not change.
 
 ## What an admin route answers locally, and why that is a trap
 

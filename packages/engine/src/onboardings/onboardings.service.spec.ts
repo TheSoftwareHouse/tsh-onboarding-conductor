@@ -301,7 +301,7 @@ describe('OnboardingsService', () => {
     const harness = createHarness();
     (harness.repository.createInitial as jest.Mock).mockImplementation(async (_tx, data) => data);
 
-    const response = await harness.service.start({ workflowId: 'unused-name' });
+    const response = await harness.service.start({ workflowId: 'unused-name' }, null);
 
     expect(harness.transaction).toHaveBeenCalledTimes(1);
     expect(harness.workflowRegistryService.resolveForStart).toHaveBeenCalledWith('unused-name');
@@ -330,11 +330,24 @@ describe('OnboardingsService', () => {
     });
   });
 
+  it("starts on the key's organization without resolving the default one", async () => {
+    const harness = createHarness();
+    (harness.repository.createInitial as jest.Mock).mockImplementation(async (_tx, data) => data);
+
+    await harness.service.start({ workflowId: 'unused-name' }, 'org_key');
+
+    expect(harness.organizationsRepository.getDefaultId).not.toHaveBeenCalled();
+    expect(harness.repository.createInitial).toHaveBeenCalledWith(
+      manager,
+      expect.objectContaining({ organizationId: 'org_key' }),
+    );
+  });
+
   it('writes a start lifecycle event inside the transaction before notifying', async () => {
     const harness = createHarness();
     (harness.repository.createInitial as jest.Mock).mockImplementation(async (_tx, data) => data);
 
-    await harness.service.start({ workflowId: 'unused-name' });
+    await harness.service.start({ workflowId: 'unused-name' }, null);
 
     expect(harness.auditService.log).toHaveBeenCalledTimes(1);
     expect(harness.auditService.log).toHaveBeenCalledWith(
@@ -362,8 +375,8 @@ describe('OnboardingsService', () => {
     const harness = createHarness();
     (harness.repository.createInitial as jest.Mock).mockImplementation(async (_tx, data) => data);
 
-    const first = await harness.service.start({ workflowId: 'first' });
-    const second = await harness.service.start({ workflowId: 'second' });
+    const first = await harness.service.start({ workflowId: 'first' }, null);
+    const second = await harness.service.start({ workflowId: 'second' }, null);
 
     expect(first.onboardingId).not.toBe(second.onboardingId);
     expect(harness.repository.createInitial).toHaveBeenCalledTimes(2);
@@ -378,7 +391,7 @@ describe('OnboardingsService', () => {
       },
     });
 
-    await expect(harness.service.start({ workflowId: 'missing' })).rejects.toMatchObject({
+    await expect(harness.service.start({ workflowId: 'missing' }, null)).rejects.toMatchObject({
       response: {
         code: 'WORKFLOW_NOT_FOUND',
         message: 'WORKFLOW_NOT_FOUND',
@@ -394,7 +407,7 @@ describe('OnboardingsService', () => {
     const harness = createHarness();
     (harness.repository.createInitial as jest.Mock).mockRejectedValue(new Error('db write failed'));
 
-    await expect(harness.service.start({ workflowId: 'passport-check' })).rejects.toThrow(
+    await expect(harness.service.start({ workflowId: 'passport-check' }, null)).rejects.toThrow(
       'db write failed',
     );
 
@@ -416,7 +429,7 @@ describe('OnboardingsService', () => {
     });
     (harness.repository.createInitial as jest.Mock).mockImplementation(async (_tx, data) => data);
 
-    const response = await harness.service.start({ workflowId: 'terms-workflow' });
+    const response = await harness.service.start({ workflowId: 'terms-workflow' }, null);
 
     expect(harness.agreementsService.findLatestForKeys).toHaveBeenCalledWith(manager, [
       'eu-b2c-terms',
@@ -455,7 +468,7 @@ describe('OnboardingsService', () => {
     });
     (harness.repository.createInitial as jest.Mock).mockImplementation(async (_tx, data) => data);
 
-    await harness.service.start({ workflowId: 'terms-workflow' });
+    await harness.service.start({ workflowId: 'terms-workflow' }, null);
 
     expect(harness.onboardingWebhookService.notify).toHaveBeenCalledTimes(1);
   });
@@ -467,7 +480,9 @@ describe('OnboardingsService', () => {
       },
     });
 
-    await expect(harness.service.start({ workflowId: 'terms-workflow' })).rejects.toMatchObject({
+    await expect(
+      harness.service.start({ workflowId: 'terms-workflow' }, null),
+    ).rejects.toMatchObject({
       response: {
         code: 'AGREEMENT_NOT_PUBLISHED',
         message: 'AGREEMENT_NOT_PUBLISHED',
@@ -484,7 +499,7 @@ describe('OnboardingsService', () => {
     const harness = createHarness();
     (harness.repository.createInitial as jest.Mock).mockImplementation(async (_tx, data) => data);
 
-    await harness.service.start({ workflowId: 'passport-check' });
+    await harness.service.start({ workflowId: 'passport-check' }, null);
 
     expect(harness.agreementsService.findLatestForKeys).not.toHaveBeenCalled();
     expect(harness.agreementsService.linkPending).not.toHaveBeenCalled();
@@ -696,6 +711,25 @@ describe('OnboardingsService', () => {
 
     expect(harness.agreementsService.findForOnboarding).not.toHaveBeenCalled();
     expect(harness.onboardingAgreementsRepository.acceptLink).not.toHaveBeenCalled();
+  });
+
+  it('refuses another organization onboarding exactly as an unknown id, audit row included', async () => {
+    const harness = createHarness({ onboarding: createOnboarding({ organizationId: 'org_a' }) });
+
+    const thrown = await harness.service
+      .submit('onboarding-1', {}, undefined, 'org_b')
+      .catch((caught: unknown) => caught);
+
+    expect(thrown).toBeInstanceOf(NotFoundException);
+    expect(thrown).toMatchObject({ response: { code: 'ONBOARDING_NOT_FOUND' } });
+    expect(isAuditRecorded(thrown)).toBe(true);
+    expect(harness.auditService.logRejectedAttempt).toHaveBeenCalledWith(harness.dataSource, {
+      operation: 'submit',
+      outcome: 'onboarding_not_found',
+      resourceId: 'onboarding-1',
+    });
+    expect(harness.repository.lockAndRefreshPreflight).not.toHaveBeenCalled();
+    expect(harness.workflowRegistryService.getByVersionId).not.toHaveBeenCalled();
   });
 
   it('returns the stable not-found error for an unknown onboarding', async () => {
@@ -2458,11 +2492,14 @@ describe('OnboardingsService', () => {
       const harness = createHarness();
 
       await expect(
-        harness.service.start({
-          workflowId: 'w',
-          customerId: '01912345-6789-7abc-8def-0123456789cc',
-          customerExternalId: 'crm-1',
-        }),
+        harness.service.start(
+          {
+            workflowId: 'w',
+            customerId: '01912345-6789-7abc-8def-0123456789cc',
+            customerExternalId: 'crm-1',
+          },
+          null,
+        ),
       ).rejects.toBeInstanceOf(CustomerIdNotAcceptedException);
 
       expect(harness.customersRepository.findByExternalId).not.toHaveBeenCalled();
@@ -2500,7 +2537,7 @@ describe('OnboardingsService', () => {
           const harness = startHarness(modes[mode]);
 
           await expect(
-            harness.service.start({ workflowId: 'w', customerId: EXISTING_ID }),
+            harness.service.start({ workflowId: 'w', customerId: EXISTING_ID }, null),
           ).rejects.toBeInstanceOf(CustomerIdNotAcceptedException);
 
           expect(harness.customersRepository.findById).not.toHaveBeenCalled();
@@ -2513,7 +2550,7 @@ describe('OnboardingsService', () => {
         async (mode) => {
           const harness = startHarness(modes[mode]);
 
-          await harness.service.start({ workflowId: 'w', customerId: EXISTING_ID });
+          await harness.service.start({ workflowId: 'w', customerId: EXISTING_ID }, null);
 
           expect(harness.customersRepository.findById).toHaveBeenCalledWith(
             manager,
@@ -2538,11 +2575,14 @@ describe('OnboardingsService', () => {
           const harness = startHarness(modes[mode]);
 
           await expect(
-            harness.service.start({
-              workflowId: 'w',
-              customerId: EXISTING_ID,
-              customerExternalId: 'crm-1',
-            }),
+            harness.service.start(
+              {
+                workflowId: 'w',
+                customerId: EXISTING_ID,
+                customerExternalId: 'crm-1',
+              },
+              null,
+            ),
           ).rejects.toBeInstanceOf(CustomerExternalIdNotAcceptedException);
 
           expect(harness.customersRepository.findById).not.toHaveBeenCalled();
@@ -2557,7 +2597,7 @@ describe('OnboardingsService', () => {
           (harness.customersRepository.findById as jest.Mock).mockResolvedValue(null);
 
           await expect(
-            harness.service.start({ workflowId: 'w', customerId: EXISTING_ID }),
+            harness.service.start({ workflowId: 'w', customerId: EXISTING_ID }, null),
           ).rejects.toBeInstanceOf(CustomerNotFoundException);
 
           expect(harness.repository.createInitial).not.toHaveBeenCalled();
@@ -2567,14 +2607,17 @@ describe('OnboardingsService', () => {
       it('refuses a start without a customerId when the workflow requires an existing customer', async () => {
         const harness = startHarness(modes.requiresExisting);
 
-        await expect(harness.service.start({ workflowId: 'w' })).rejects.toBeInstanceOf(
+        await expect(harness.service.start({ workflowId: 'w' }, null)).rejects.toBeInstanceOf(
           CustomerIdRequiredException,
         );
         await expect(
-          harness.service.start({
-            workflowId: 'w',
-            customerId: null,
-          } as unknown as CreateOnboardingDto),
+          harness.service.start(
+            {
+              workflowId: 'w',
+              customerId: null,
+            } as unknown as CreateOnboardingDto,
+            null,
+          ),
         ).rejects.toBeInstanceOf(CustomerIdRequiredException);
 
         expect(harness.repository.createInitial).not.toHaveBeenCalled();
@@ -2585,7 +2628,7 @@ describe('OnboardingsService', () => {
         async (mode) => {
           const harness = startHarness(modes[mode]);
 
-          await harness.service.start({ workflowId: 'w', customerExternalId: 'crm-1' });
+          await harness.service.start({ workflowId: 'w', customerExternalId: 'crm-1' }, null);
 
           expect(harness.customersRepository.findById).not.toHaveBeenCalled();
           expect(harness.repository.createInitial).toHaveBeenCalledWith(
@@ -2598,7 +2641,7 @@ describe('OnboardingsService', () => {
       it('starts a workflow without a customer declaration as before', async () => {
         const harness = startHarness(modes.none);
 
-        await harness.service.start({ workflowId: 'w' });
+        await harness.service.start({ workflowId: 'w' }, null);
 
         expect(harness.repository.createInitial).toHaveBeenCalledWith(
           manager,
@@ -2659,7 +2702,7 @@ describe('OnboardingsService', () => {
       const harness = createHarness();
 
       await expect(
-        harness.service.start({ workflowId: 'w', customerExternalId: 'crm-1' }),
+        harness.service.start({ workflowId: 'w', customerExternalId: 'crm-1' }, null),
       ).rejects.toBeInstanceOf(CustomerExternalIdNotAcceptedException);
 
       expect(harness.repository.createInitial).not.toHaveBeenCalled();
@@ -2672,7 +2715,7 @@ describe('OnboardingsService', () => {
       (harness.customersRepository.isExternalIdClaimed as jest.Mock).mockResolvedValue(true);
 
       await expect(
-        harness.service.start({ workflowId: 'w', customerExternalId: 'crm-1' }),
+        harness.service.start({ workflowId: 'w', customerExternalId: 'crm-1' }, null),
       ).rejects.toBeInstanceOf(CustomerExternalIdTakenException);
 
       expect(harness.customersRepository.isExternalIdClaimed).toHaveBeenCalledWith(
@@ -2690,7 +2733,7 @@ describe('OnboardingsService', () => {
       (harness.customersRepository.isExternalIdClaimed as jest.Mock).mockResolvedValue(true);
 
       await expect(
-        harness.service.start({ workflowId: 'w', customerExternalId: 'crm-1' }),
+        harness.service.start({ workflowId: 'w', customerExternalId: 'crm-1' }, null),
       ).rejects.toBeInstanceOf(CustomerExternalIdTakenException);
 
       expect(harness.customersRepository.isExternalIdClaimed).toHaveBeenCalledWith(
@@ -2705,11 +2748,14 @@ describe('OnboardingsService', () => {
       const harness = createHarness();
       (harness.repository.createInitial as jest.Mock).mockImplementation(async (_tx, data) => data);
 
-      await harness.service.start({
-        workflowId: 'w',
-        customerExternalId: null,
-        customerId: null,
-      } as unknown as CreateOnboardingDto);
+      await harness.service.start(
+        {
+          workflowId: 'w',
+          customerExternalId: null,
+          customerId: null,
+        } as unknown as CreateOnboardingDto,
+        null,
+      );
 
       expect(harness.customersRepository.isExternalIdClaimed).not.toHaveBeenCalled();
       expect(harness.repository.createInitial).toHaveBeenCalledWith(
@@ -2724,7 +2770,7 @@ describe('OnboardingsService', () => {
       });
       (harness.repository.createInitial as jest.Mock).mockImplementation(async (_tx, data) => data);
 
-      await harness.service.start({ workflowId: 'w', customerExternalId: 'crm-1' });
+      await harness.service.start({ workflowId: 'w', customerExternalId: 'crm-1' }, null);
 
       expect(harness.repository.createInitial).toHaveBeenCalledWith(
         manager,
@@ -2751,7 +2797,7 @@ describe('OnboardingsService', () => {
         return data;
       });
 
-      await harness.service.start({ workflowId: 'w', customerExternalId: 'crm-1' });
+      await harness.service.start({ workflowId: 'w', customerExternalId: 'crm-1' }, null);
 
       expect(order).toEqual(['lock', 'checkClaimed', 'createInitial']);
       expect(harness.customersRepository.lockExternalId).toHaveBeenCalledWith(
@@ -2784,7 +2830,7 @@ describe('OnboardingsService', () => {
       const harness = createHarness();
       (harness.repository.createInitial as jest.Mock).mockImplementation(async (_tx, data) => data);
 
-      await harness.service.start({ workflowId: 'w' });
+      await harness.service.start({ workflowId: 'w' }, null);
 
       expect(harness.customersRepository.lockExternalId).not.toHaveBeenCalled();
     });
@@ -3199,7 +3245,7 @@ describe('OnboardingsService', () => {
       const harness = createHarness();
       (harness.repository.createInitial as jest.Mock).mockImplementation(async (_tx, data) => data);
 
-      await harness.service.start({ workflowId: 'w' });
+      await harness.service.start({ workflowId: 'w' }, null);
 
       expect(harness.customersRepository.findByExternalId).not.toHaveBeenCalled();
       expect(harness.repository.createInitial).toHaveBeenCalledWith(
@@ -3409,10 +3455,13 @@ describe('OnboardingsService', () => {
         const harness = startHarness(declaration);
 
         await expect(
-          harness.service.start({
-            workflowId: 'w',
-            businessId: '01912345-6789-7abc-8def-0123456789ee',
-          }),
+          harness.service.start(
+            {
+              workflowId: 'w',
+              businessId: '01912345-6789-7abc-8def-0123456789ee',
+            },
+            null,
+          ),
         ).rejects.toBeInstanceOf(BusinessIdNotAcceptedException);
 
         expect(harness.businessesRepository.isExternalIdClaimed).not.toHaveBeenCalled();
@@ -3423,7 +3472,7 @@ describe('OnboardingsService', () => {
         const harness = startHarness(undefined);
 
         await expect(
-          harness.service.start({ workflowId: 'w', businessExternalId: 'biz-1' }),
+          harness.service.start({ workflowId: 'w', businessExternalId: 'biz-1' }, null),
         ).rejects.toBeInstanceOf(BusinessExternalIdNotAcceptedException);
 
         expect(harness.repository.createInitial).not.toHaveBeenCalled();
@@ -3434,7 +3483,7 @@ describe('OnboardingsService', () => {
         (harness.businessesRepository.isExternalIdClaimed as jest.Mock).mockResolvedValue(true);
 
         await expect(
-          harness.service.start({ workflowId: 'w', businessExternalId: 'biz-1' }),
+          harness.service.start({ workflowId: 'w', businessExternalId: 'biz-1' }, null),
         ).rejects.toBeInstanceOf(BusinessExternalIdTakenException);
 
         expect(harness.businessesRepository.isExternalIdClaimed).toHaveBeenCalledWith(
@@ -3462,7 +3511,7 @@ describe('OnboardingsService', () => {
           return data;
         });
 
-        await harness.service.start({ workflowId: 'w', businessExternalId: 'biz-1' });
+        await harness.service.start({ workflowId: 'w', businessExternalId: 'biz-1' }, null);
 
         expect(harness.businessesRepository.lockExternalId).toHaveBeenCalledWith(
           manager,
@@ -3479,11 +3528,14 @@ describe('OnboardingsService', () => {
       it('treats null keys as absent and takes no lock', async () => {
         const harness = startHarness(undefined);
 
-        await harness.service.start({
-          workflowId: 'w',
-          businessId: null,
-          businessExternalId: null,
-        } as unknown as CreateOnboardingDto);
+        await harness.service.start(
+          {
+            workflowId: 'w',
+            businessId: null,
+            businessExternalId: null,
+          } as unknown as CreateOnboardingDto,
+          null,
+        );
 
         expect(harness.businessesRepository.lockExternalId).not.toHaveBeenCalled();
         expect(harness.repository.createInitial).toHaveBeenCalledWith(

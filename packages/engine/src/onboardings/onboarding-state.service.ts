@@ -13,13 +13,18 @@ export class OnboardingStateService {
     private readonly workflowRegistryService: WorkflowRegistryService,
   ) {}
 
-  async getState(onboardingId: string): Promise<OnboardingStateResponseDto> {
+  async getState(
+    onboardingId: string,
+    /** `null` is an unscoped call: the guard lets it through only with `ADMIN_AUTH_ENABLED=false`. */
+    organizationId: string | null,
+  ): Promise<OnboardingStateResponseDto> {
     const onboarding = await this.onboardingsRepository.findById(
       this.dataSource.manager,
       onboardingId,
     );
 
-    if (!onboarding) {
+    // Another organization's onboarding answers as an unknown id, so its existence is not revealed.
+    if (!onboarding || (organizationId != null && onboarding.organizationId !== organizationId)) {
       throw new OnboardingNotFoundException();
     }
 
