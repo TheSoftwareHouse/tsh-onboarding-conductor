@@ -2,15 +2,15 @@ import { MigrationInterface, QueryRunner } from 'typeorm';
 
 /**
  * `auth."apikey"`, the table of the better-auth api-key plugin (organisation-owned keys,
- * ADR 0064). Ported from the SQL `auth@1.7.25 generate` emits for that plugin: camelCase columns
+ * ADR 0073). Ported from the SQL `auth@1.7.25 generate` emits for that plugin: camelCase columns
  * untouched, the plugin's own defaults and nullability kept, since it writes the rows and
  * `better-auth migrate` is never run. Only the hash of a key is stored (`key`), plus its short
  * non-secret `start`. The foreign key is a standalone constraint (ADR 0027); organisations are
  * never deleted (ADR 0055), so the cascade only keeps the table consistent.
  * `lock_timeout` turns a blocked lock on `auth."organization"` into a failed boot instead of a hang.
  */
-export class ApiKeys0009 implements MigrationInterface {
-  name = '0009_api_keys_2056579200000';
+export class ApiKeys0018 implements MigrationInterface {
+  name = '0018_api_keys_2057356800000';
 
   public async up(queryRunner: QueryRunner): Promise<void> {
     await queryRunner.query(`SET LOCAL lock_timeout = '5s'`);

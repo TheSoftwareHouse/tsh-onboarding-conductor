@@ -19,7 +19,7 @@ Every route under `/v1/admin/` and the operator routes on onboardings (`GET /v1/
 Cookie: better-auth.session_token=<session cookie>
 ```
 
-There is no bearer token, and an API key never signs in: organization API keys exist, and organization admins create and revoke them in the admin panel (ADR 0064), but no route checks them yet and the admin routes still need an operator session. A service calling admin routes needs an operator account of its own. A browser front end must be served from, or be same-site with, the engine and send credentials; the engine answers cross-origin calls only for `ADMIN_PANEL_ORIGIN`.
+There is no bearer token, and an API key never signs in: organization API keys exist, and organization admins create and revoke them in the admin panel (ADR 0073), but no route checks them yet and the admin routes still need an operator session. A service calling admin routes needs an operator account of its own. A browser front end must be served from, or be same-site with, the engine and send credentials; the engine answers cross-origin calls only for `ADMIN_PANEL_ORIGIN`.
 
 ### Who may sign in
 

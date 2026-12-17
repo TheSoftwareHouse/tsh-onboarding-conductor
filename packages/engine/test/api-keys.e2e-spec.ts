@@ -4,7 +4,7 @@ import { NestExpressApplication } from '@nestjs/platform-express';
 import { Test } from '@nestjs/testing';
 import type { Pool } from 'pg';
 import request from 'supertest';
-import { DataSource } from 'typeorm';
+import { DataSource, In, MoreThanOrEqual } from 'typeorm';
 import { startE2eServer } from './e2e-server';
 import { createOperator, deleteOperators, type Operator } from './admin-session.support';
 
@@ -25,6 +25,7 @@ process.env.ADMIN_PANEL_ORIGIN = 'http://localhost:5173';
 process.env.ADMIN_AUTH_ENABLED = 'true';
 
 import { AppModule } from '../src/app.module';
+import { AuditLogEntity } from '../src/audit/entity/audit-log.entity';
 import { BETTER_AUTH, BETTER_AUTH_POOL } from '../src/auth/better-auth/better-auth.tokens';
 import type { BetterAuthInstance } from '../src/auth/better-auth/load-better-auth';
 
@@ -89,7 +90,8 @@ describe('Organisation API keys (e2e)', () => {
 
   /**
    * The audit write is fire-and-forget, so a row can land after the next test has started; scoping
-   * to this test's operators keeps a straggler from an earlier test out of the count.
+   * to this test's operators keeps a straggler from an earlier test out of the count. Rows are read
+   * through the entity: `metadata` is encrypted at rest (ADR 0068), so SQL cannot see its contents.
    */
   async function waitForRows(
     expectedCount: number,
@@ -99,13 +101,22 @@ describe('Organisation API keys (e2e)', () => {
     const deadline = Date.now() + timeoutMs;
 
     for (;;) {
-      const rows: AuditRow[] = await dataSource.query(
-        `SELECT action, actor_type, actor_id, resource_type, resource_id, metadata
-           FROM audit_log
-          WHERE action = ANY($1) AND occurred_at >= $2 AND actor_id = ANY($3)
-          ORDER BY occurred_at ASC, id ASC`,
-        [API_KEY_ACTIONS, startedAt, actorIds],
-      );
+      const entities = await dataSource.getRepository(AuditLogEntity).find({
+        where: {
+          action: In(API_KEY_ACTIONS),
+          occurredAt: MoreThanOrEqual(startedAt),
+          actorId: In(actorIds),
+        },
+        order: { occurredAt: 'ASC', id: 'ASC' },
+      });
+      const rows: AuditRow[] = entities.map((row) => ({
+        action: row.action,
+        actor_type: row.actorType,
+        actor_id: row.actorId,
+        resource_type: row.resourceType,
+        resource_id: row.resourceId,
+        metadata: row.metadata,
+      }));
 
       if (rows.length >= expectedCount || Date.now() > deadline) {
         return rows;
@@ -236,7 +247,7 @@ describe('Organisation API keys (e2e)', () => {
     expect(updated?.metadata.enabled).toBe(false);
   });
 
-  it('refuses a manager of the same organisation on list, create and delete', async () => {
+  it('refuses a manager of the same organisation on list, create, update and delete', async () => {
     const admin = await adminOperator();
     const manager = await managerOperator();
     const adminKey = await createKey(admin, 'Admin only');
@@ -259,16 +270,22 @@ describe('Organisation API keys (e2e)', () => {
       .send({ organizationId: admin.organizationId, configId: 'organization', name: 'Nope' })
       .expect(403);
 
+    const update = await http()
+      .post('/v1/auth/api-key/update')
+      .set('Cookie', manager.cookie)
+      .send({ keyId: adminKey.id, configId: 'organization', enabled: false })
+      .expect(403);
+
     const remove = await http()
       .post('/v1/auth/api-key/delete')
       .set('Cookie', manager.cookie)
       .send({ keyId: adminKey.id, configId: 'organization' })
       .expect(403);
 
-    for (const response of [list, create, remove]) {
+    for (const response of [list, create, update, remove]) {
       expect(response.body.code).toBe('INSUFFICIENT_API_KEY_PERMISSIONS');
     }
-    // The refused delete changed nothing.
+    // The refused update and delete changed nothing: the key still verifies.
     expect((await verify(adminKey.key)).valid).toBe(true);
   });
 

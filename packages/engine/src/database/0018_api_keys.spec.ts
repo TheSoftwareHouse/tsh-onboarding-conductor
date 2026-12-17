@@ -1,4 +1,4 @@
-import { ApiKeys0009 } from './migrations/0009_api_keys';
+import { ApiKeys0018 } from './migrations/0018_api_keys';
 
 // Sits beside the migrations directory rather than in it: the migrations glob loads every file
 // there as a migration, and a spec is not one.
@@ -8,7 +8,7 @@ const normalize = (sql: string): string => sql.replace(/\s+/g, ' ').trim();
 const runMigration = async (direction: 'up' | 'down'): Promise<string[]> => {
   const query = jest.fn<Promise<unknown>, [string]>(async () => undefined);
 
-  await new ApiKeys0009()[direction]({ query } as never);
+  await new ApiKeys0018()[direction]({ query } as never);
 
   return query.mock.calls.map(([sql]) => normalize(sql));
 };
@@ -39,10 +39,10 @@ const PLUGIN_FIELDS = [
   'metadata',
 ];
 
-describe('0009_api_keys', () => {
+describe('0018_api_keys', () => {
   it('is named for TypeORM to run it in sequence', () => {
-    expect(ApiKeys0009.name).toBe('ApiKeys0009');
-    expect(new ApiKeys0009().name).toBe('0009_api_keys_2056579200000');
+    expect(ApiKeys0018.name).toBe('ApiKeys0018');
+    expect(new ApiKeys0018().name).toBe('0018_api_keys_2057356800000');
   });
 
   it('sets lock_timeout before anything else', async () => {

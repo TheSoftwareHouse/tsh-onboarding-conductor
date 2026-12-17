@@ -556,7 +556,7 @@ export async function createBetterAuth(
           enableSessionForAPIKeys: false,
           // Matches the admin panel's 64-character label limit; the plugin's default of 32 would refuse 33-64.
           maximumNameLength: 64,
-          // Keys have no expiry (ADR 0064), so a client must not be able to set one.
+          // Keys have no expiry (ADR 0073), so a client must not be able to set one.
           keyExpiration: { disableCustomExpiresTime: true },
         },
       ]),

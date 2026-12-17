@@ -3061,7 +3061,7 @@ target), `_role_changed`, `_banned`, `_unbanned`, `_removed`, `_password_set`, `
 unverified secret), `auth.two_factor_enabled` (a `/two-factor/verify-totp` that replaced the caller's
 session, which is how enrolment differs from a sign-in verification),
 `auth.two_factor_backup_codes_generated` and `_disabled`; and `auth.api_key_created`, `_updated` and `_revoked`
-(`/api-key/create`, `/update` and `/delete` of the `@better-auth/api-key` plugin, ADR 0064; resource type `api_key`,
+(`/api-key/create`, `/update` and `/delete` of the `@better-auth/api-key` plugin, ADR 0073; resource type `api_key`,
 metadata `name`, `start` and `organizationId`, plus `enabled` on an update that set it, never the key; a delete answers only `{ success }`, so `hooks.before`
 reads the key's `name`, `start` and organisation before the revoke removes it). The row's
 `actorId` is the session's user. better-auth 1.7.25 gives the after hook no session, so for a listed
@@ -4307,7 +4307,7 @@ page's Activity section, `connector:write` and `encryption:write` on their pages
 `invitation:create`, `invitation:cancel`, `member:update` and `member:delete` on the Organization
 page. A gated area's queries live inside the gate's children. The sidebar footer shows the operator's
 name (email when there is none) with the role label under it: Super admin, Admin or Manager (`src/lib/role-labels.ts`, also used by the role pickers).
-`apiKey:create` and `apiKey:delete` (better-auth's statement, so `canInOrganization`) gate the create form and the Revoke button on the **API keys** page (`/api-keys`, Admin group, ADR 0064): a label-only create form, a one-time panel showing the new key with a Copy button (the value lives only in component state, never in the query cache), and a table of label, start and creation date, marking a key that `/api-key/update` disabled as **Disabled**; revoking asks for confirmation and deletes the key. Nothing in the engine checks a key yet (Story 4.2). `agreement:write` gates the publish dialog on the Agreements pages (the panel has no control that links an agreement), and `customer:write` gates nothing yet, because the panel cannot change a customer.
+`apiKey:create` and `apiKey:delete` (better-auth's statement, so `canInOrganization`) gate the create form and the Revoke button on the **API keys** page (`/api-keys`, Admin group, ADR 0073): a label-only create form, a one-time panel showing the new key with a Copy button (the value lives only in component state, never in the query cache), and a table of label, start and creation date, marking a key that `/api-key/update` disabled as **Disabled**; revoking asks for confirmation and deletes the key. Nothing in the engine checks a key yet (Story 4.2). `agreement:write` gates the publish dialog on the Agreements pages (the panel has no control that links an agreement), and `customer:write` gates nothing yet, because the panel cannot change a customer.
 
 The Organization page opens with a **General** section: the organization's name and ID. An operator with
 `organization:update` edits the name in a form (Save, Discard changes; a blank name is refused in the panel, and a toast reports the
