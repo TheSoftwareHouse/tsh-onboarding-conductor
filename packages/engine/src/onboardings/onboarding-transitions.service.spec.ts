@@ -81,6 +81,19 @@ function createService(options: {
 }
 
 describe('OnboardingTransitionsService', () => {
+  it('describes the transitions of a loaded onboarding on the manager it is given', async () => {
+    const { service, auditService } = createService({
+      trail: { entries: [entry()], truncated: true },
+    });
+    const manager = {} as EntityManager;
+
+    const response = await service.describeTransitions(manager, onboarding);
+
+    expect(auditService.listOnboardingLifecycle).toHaveBeenCalledWith(manager, ONBOARDING_ID, 100);
+    expect(response.items).toHaveLength(1);
+    expect(response.meta.truncated).toBe(true);
+  });
+
   it('reports an id that matches no onboarding as not found', async () => {
     const { service } = createService({ onboarding: null });
 

@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { AUDIT_RESOURCE_TYPES, isAuditResourceType } from '@/api/audit/audit-events';
 import {
   describeAuditActorTone,
+  describeAuditActorType,
   describeAuditResourceType,
   hasAuditActorIdentity,
 } from './describe-audit-events';
@@ -24,6 +25,12 @@ describe('describeAuditResourceType', () => {
   });
 });
 
+describe('describeAuditActorType', () => {
+  it('labels an API key actor', () => {
+    expect(describeAuditActorType('api_key')).toBe('API key');
+  });
+});
+
 describe('describeAuditActorTone', () => {
   it('tones an operator apart from system and anonymous', () => {
     expect(describeAuditActorTone('operator')).toBe('operator');
@@ -40,6 +47,7 @@ describe('hasAuditActorIdentity', () => {
 
   it('accepts an operator and any actor type it does not recognize', () => {
     expect(hasAuditActorIdentity('operator')).toBe(true);
+    expect(hasAuditActorIdentity('api_key')).toBe(true);
     expect(hasAuditActorIdentity('scheduler')).toBe(true);
   });
 });

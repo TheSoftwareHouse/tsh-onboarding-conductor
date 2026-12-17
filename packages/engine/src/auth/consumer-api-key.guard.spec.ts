@@ -6,7 +6,7 @@ import { ApiKeyRequiredException } from './errors/api-key-required.exception';
 import { AuthUnavailableException } from './errors/auth-unavailable.exception';
 
 const KEY = 'osk_super-secret-value';
-const CONSUMER: ConsumerApiKey = { keyId: 'key-1', organizationId: 'org-1' };
+const CONSUMER: ConsumerApiKey = { keyId: 'key-1', organizationId: 'org-1', name: 'Back end' };
 
 function createSut({
   enabled = true,

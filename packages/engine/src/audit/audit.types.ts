@@ -222,6 +222,17 @@ export const CUSTOMER_AUDIT_ACTIONS = [
 
 export type CustomerAuditAction = (typeof CUSTOMER_AUDIT_ACTIONS)[number];
 
+/**
+ * An integrator's back end reading one onboarding's result or one of its documents with the
+ * organisation API key. Filed against the onboarding, fail-closed like the operator's data read.
+ */
+export const ONBOARDING_READ_AUDIT_ACTIONS = [
+  'onboarding.result_read',
+  'onboarding.document_read',
+] as const;
+
+export type OnboardingReadAuditAction = (typeof ONBOARDING_READ_AUDIT_ACTIONS)[number];
+
 /** An operator creating, replacing, deleting or publishing a workflow draft through the admin API (ADR 0034). */
 export const WORKFLOW_DRAFT_AUDIT_ACTIONS = [
   'workflow_draft.created',
@@ -330,7 +341,8 @@ export type AuditAction =
   | WorkflowDraftAuditAction
   | PendingConnectorAuditAction
   | EncryptionAuditAction
-  | AuthChangeAction;
+  | AuthChangeAction
+  | OnboardingReadAuditAction;
 
 /**
  * The entry type each action writes, for every action there is.
@@ -437,6 +449,10 @@ export const AUDIT_ACTION_ENTRY_TYPES: Record<AuditAction, AuditEntryType> = {
   'customer.data_read': 'success',
   // The engine copied a finished onboarding's document expiry onto the customer.
   'customer.document_expiry_recorded': 'success',
+
+  // An integrator read an onboarding's result or a document with its API key: reads that went through.
+  'onboarding.result_read': 'success',
+  'onboarding.document_read': 'success',
 
   // Workflow drafts: each write went through.
   'workflow_draft.created': 'success',
@@ -960,6 +976,27 @@ export type CustomerDocumentExpiryRecordedAuditInput = {
   /** The customer's id. */
   customerId: string;
   metadata: CustomerDocumentExpiryRecordedAuditMetadata;
+};
+
+/** The actor type of a read made with an organisation API key (ADR 0074). */
+export const API_KEY_ACTOR_TYPE = 'api_key';
+
+/** Ids and the key's label only, never a field value (ADR 0062). The label is copied because revoking deletes the key. */
+export type OnboardingReadAuditMetadata = {
+  apiKeyName: string | null;
+  organizationId: string | null;
+  documentId?: string;
+};
+
+export type OnboardingReadAuditInput = {
+  /**
+   * The verified key's slice this module needs, typed structurally so the audit module does not
+   * import `auth/`. `null` when the guard let the call through with auth off.
+   */
+  key: { keyId: string; organizationId: string; name: string | null } | null;
+  onboardingId: string;
+  /** Set for a document read; absent for a result read. */
+  documentId?: string;
 };
 
 export type CustomerDataReadAuditInput = {

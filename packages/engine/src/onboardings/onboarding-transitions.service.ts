@@ -1,5 +1,5 @@
 import { Injectable, Logger } from '@nestjs/common';
-import { DataSource } from 'typeorm';
+import { DataSource, EntityManager } from 'typeorm';
 import { AuditService, type OnboardingLifecycleEntry } from '../audit/audit.service';
 import type { Workflow } from '../workflows/domain/workflow';
 import { WorkflowRegistryService } from '../workflows/workflow-registry.service';
@@ -30,11 +30,7 @@ export class OnboardingTransitionsService {
   ) {}
 
   /**
-   * The chain of states one onboarding moved through.
-   *
-   * The trail says which step each move left and which it landed on, except for a terminal move,
-   * which clears the current step. The workflow revision the onboarding runs on is what names that
-   * last step, so it is resolved here rather than left to every reader to infer.
+   * The chain of states one onboarding moved through, for an id the admin route was asked for.
    */
   async listTransitions(onboardingId: string): Promise<ListOnboardingTransitionsResponseDto> {
     const manager = this.dataSource.manager;
@@ -44,9 +40,23 @@ export class OnboardingTransitionsService {
       throw new OnboardingNotFoundException();
     }
 
+    return this.describeTransitions(manager, onboarding);
+  }
+
+  /**
+   * The chain of states an already loaded onboarding moved through, read on the caller's manager.
+   *
+   * The trail says which step each move left and which it landed on, except for a terminal move,
+   * which clears the current step. The workflow revision the onboarding runs on is what names that
+   * last step, so it is resolved here rather than left to every reader to infer.
+   */
+  async describeTransitions(
+    manager: EntityManager,
+    onboarding: OnboardingEntity,
+  ): Promise<ListOnboardingTransitionsResponseDto> {
     const trail = await this.auditService.listOnboardingLifecycle(
       manager,
-      onboardingId,
+      onboarding.id,
       TRANSITIONS_LIMIT,
     );
     const workflow = await this.findWorkflowForNaming(onboarding);

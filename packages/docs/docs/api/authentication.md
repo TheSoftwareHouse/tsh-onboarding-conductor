@@ -9,7 +9,7 @@ description: Which routes need a credential, how the onboarding flow is keyed by
 
 ## The onboarding flow requires an organisation API key
 
-Your backend authenticates `POST /v1/onboardings`, `GET /v1/onboardings/{id}/state`, `POST /v1/onboardings/{id}/submit`, `POST /v1/onboardings/{id}/documents` and `POST /v1/onboardings/{id}/documents/{documentId}/complete` with an organisation API key in the `x-api-key` header. An organisation admin creates the key in the admin panel under Admin → API keys; its value is shown once, so store it at creation.
+Your backend authenticates `POST /v1/onboardings`, `GET /v1/onboardings/{id}/state`, `POST /v1/onboardings/{id}/submit`, `POST /v1/onboardings/{id}/documents` and `POST /v1/onboardings/{id}/documents/{documentId}/complete`, plus the reads `GET /v1/onboardings/{id}/result` and `GET /v1/onboardings/{id}/documents/{documentId}`, with an organisation API key in the `x-api-key` header. An organisation admin creates the key in the admin panel under Admin → API keys; its value is shown once, so store it at creation.
 
 ```http
 x-api-key: <organisation API key>
@@ -28,11 +28,11 @@ Content-Type: application/json; charset=utf-8
 
 A key-store outage currently answers the same `401 API_KEY_REQUIRED`, so it cannot be told apart from a bad key. `503 AUTH_UNAVAILABLE` is the engine's answer only when the key check itself fails unexpectedly.
 
-The key belongs to one organisation, and an onboarding started with it belongs to that organisation. An onboarding of another organisation answers exactly like one that does not exist: `404 ONBOARDING_NOT_FOUND` on the state and submit routes, `404 DOCUMENT_UPLOAD_NOT_FOUND` on the document routes.
+The key belongs to one organisation, and an onboarding started with it belongs to that organisation. An onboarding of another organisation answers exactly like one that does not exist: `404 ONBOARDING_NOT_FOUND` on the state and submit routes, `404 DOCUMENT_UPLOAD_NOT_FOUND` on the document upload routes, and `404 ONBOARDING_NOT_FOUND` or `404 DOCUMENT_NOT_FOUND` on the two reads. [Reading an onboarding](/guides/reading-an-onboarding) shows them.
 
 Keep the key on your backend or BFF. The engine's CORS policy does not allow the `x-api-key` header, so a browser cannot send it, and a key shipped in a front end is public. Your front end talks to your backend, which calls the engine. The onboarding id remains the handle for one onboarding; do not log it or put it in analytics.
 
-With `ADMIN_AUTH_ENABLED=false`, which the engine refuses when `NODE_ENV=production`, the check is skipped. `POST /v1/onboardings` creates the onboarding in the default organisation; the other four routes are unscoped and serve any onboarding by id. Webhooks, health, `GET /v1/openapi.json` and the admin routes are not affected.
+With `ADMIN_AUTH_ENABLED=false`, which the engine refuses when `NODE_ENV=production`, the check is skipped. `POST /v1/onboardings` creates the onboarding in the default organisation; the other routes are unscoped and serve any onboarding by id. Webhooks, health, `GET /v1/openapi.json` and the admin routes are not affected.
 
 ## Admin routes require a session
 

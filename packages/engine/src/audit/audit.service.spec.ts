@@ -2379,6 +2379,79 @@ describe('AuditService', () => {
       );
     });
 
+    it('files a result read under the key, with its label and organisation, on the caller manager', async () => {
+      const { sut, repository, manager } = createSut();
+
+      await sut.logOnboardingRead(manager, {
+        key: { keyId: 'key-1', organizationId: 'org-1', name: 'Back end' },
+        onboardingId: 'ob-1',
+      });
+
+      expect(repository.insert).toHaveBeenCalledWith(manager, {
+        actorType: 'api_key',
+        actorId: 'key-1',
+        action: 'onboarding.result_read',
+        entryType: 'success',
+        resourceType: 'onboarding',
+        resourceId: 'ob-1',
+        metadata: { apiKeyName: 'Back end', organizationId: 'org-1' },
+        before: null,
+        after: null,
+        hashPrev: null,
+        hashSelf: null,
+      });
+    });
+
+    it('files a document read with the document id and a key without a label', async () => {
+      const { sut, repository, manager } = createSut();
+
+      await sut.logOnboardingRead(manager, {
+        key: { keyId: 'key-1', organizationId: 'org-1', name: null },
+        onboardingId: 'ob-1',
+        documentId: 'doc-1',
+      });
+
+      expect(repository.insert).toHaveBeenCalledWith(
+        manager,
+        expect.objectContaining({
+          action: 'onboarding.document_read',
+          metadata: { apiKeyName: null, organizationId: 'org-1', documentId: 'doc-1' },
+        }),
+      );
+    });
+
+    it('files a read as anonymous when auth is off and there is no key', async () => {
+      const { sut, repository, manager } = createSut();
+
+      await sut.logOnboardingRead(manager, { key: null, onboardingId: 'ob-1' });
+
+      expect(repository.insert).toHaveBeenCalledWith(
+        manager,
+        expect.objectContaining({
+          actorType: 'anonymous',
+          actorId: 'unknown',
+          metadata: { apiKeyName: null, organizationId: null },
+        }),
+      );
+    });
+
+    it('drops any metadata key a read does not allow', async () => {
+      const { sut, repository, manager } = createSut();
+
+      await sut.logOnboardingRead(manager, {
+        key: { keyId: 'key-1', organizationId: 'org-1', name: 'Back end', key: 'secret' },
+        onboardingId: 'ob-1',
+        context: { email: 'a@b.c' },
+      } as never);
+
+      expect(repository.insert).toHaveBeenCalledWith(
+        manager,
+        expect.objectContaining({
+          metadata: { apiKeyName: 'Back end', organizationId: 'org-1' },
+        }),
+      );
+    });
+
     it('rejects an action outside the customer allowlist', async () => {
       const { sut, repository, manager } = createSut();
 

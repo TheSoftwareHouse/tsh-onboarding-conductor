@@ -3,7 +3,8 @@ export const CONSUMER_API_KEY_VERIFIER = Symbol('CONSUMER_API_KEY_VERIFIER');
 /** The header a consumer's backend sends its organization API key in; the plugin's own default. */
 export const CONSUMER_API_KEY_HEADER = 'x-api-key';
 
-export type ConsumerApiKey = { keyId: string; organizationId: string };
+/** `name` is the label the operator gave the key; audit rows copy it because revoking deletes the key. */
+export type ConsumerApiKey = { keyId: string; organizationId: string; name: string | null };
 
 export interface ConsumerApiKeyVerifierPort {
   /**

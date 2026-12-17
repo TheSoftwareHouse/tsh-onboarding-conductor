@@ -6,7 +6,7 @@ import type { BetterAuthInstance } from './load-better-auth';
 type ApiKeyApi = {
   verifyApiKey(input: { body: { key: string; configId: string } }): Promise<{
     valid: boolean;
-    key: { id: string; referenceId: string } | null;
+    key: { id: string; referenceId: string; name: string | null } | null;
   }>;
 };
 
@@ -28,7 +28,11 @@ export class BetterAuthApiKeyVerifier implements ConsumerApiKeyVerifierPort {
       return null;
     }
 
-    return { keyId: result.key.id, organizationId: result.key.referenceId };
+    return {
+      keyId: result.key.id,
+      organizationId: result.key.referenceId,
+      name: result.key.name,
+    };
   }
 
   private get api(): ApiKeyApi {

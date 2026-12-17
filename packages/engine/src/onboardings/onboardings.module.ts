@@ -16,6 +16,7 @@ import { OnboardingDocumentEntity } from './entity/onboarding-document.entity';
 import { OnboardingEntity } from './entity/onboarding.entity';
 import { LocalRecordDropService } from './local-record-drop.service';
 import { OnboardingDocumentsRepository } from './onboarding-documents.repository';
+import { OnboardingResultService } from './onboarding-result.service';
 import { OnboardingStateService } from './onboarding-state.service';
 import { OnboardingTransitionsService } from './onboarding-transitions.service';
 import { OnboardingsController } from './onboardings.controller';
@@ -52,6 +53,7 @@ import { UnsupportedManualReviewActionPipe } from './transport/unsupported-manua
     LocalRecordDropService,
     OnboardingsExportService,
     OnboardingStateService,
+    OnboardingResultService,
     OnboardingTransitionsService,
     DocumentUploadService,
     PendingConnectorReconcileService,
