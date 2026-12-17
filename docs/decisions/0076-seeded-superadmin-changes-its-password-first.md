@@ -1,4 +1,4 @@
-# 0074. The seeded superadmin changes its password first, and the engine needs one to start
+# 0076. The seeded superadmin changes its password first, and the engine needs one to start
 
 - **Status:** Accepted
 - **Date:** 2026-12-16

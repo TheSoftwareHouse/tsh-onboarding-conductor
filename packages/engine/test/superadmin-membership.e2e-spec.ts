@@ -96,7 +96,7 @@ describe('Super admin membership (e2e)', () => {
     await runAdminStatement(`CREATE DATABASE ${ISOLATED_DATABASE}`);
 
     // An organisation that exists before this suite's super admin does, as in an upgraded
-    // deployment. The engine no longer boots with no super admin at all (ADR 0074), so the first
+    // deployment. The engine no longer boots with no super admin at all (ADR 0076), so the first
     // boot seeds the shared e2e one, which is removed again before the suite's own is seeded.
     const before = await bootApp();
     const creator = await createOperator(before, { organizationRole: 'admin' });

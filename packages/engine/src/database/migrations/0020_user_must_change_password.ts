@@ -1,7 +1,7 @@
 import { MigrationInterface, QueryRunner } from 'typeorm';
 
 /**
- * The first-sign-in password change (ADR 0074): one boolean on better-auth's `auth."user"`, in the
+ * The first-sign-in password change (ADR 0076): one boolean on better-auth's `auth."user"`, in the
  * library's camelCase like every other column there. `NOT NULL DEFAULT FALSE` on PostgreSQL 11+ is a
  * catalogue-only change, so no row is rewritten, and every user that exists already, a superadmin
  * seeded before this migration included, starts unflagged. `lock_timeout` turns a blocked lock into

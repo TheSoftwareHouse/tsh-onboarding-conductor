@@ -9,7 +9,7 @@ export type AdminSession = {
   /** `user.role` from the admin plugin. */
   platformRole: string | null;
   activeOrganizationId: string | null;
-  /** Set until the operator replaces a password they did not choose (ADR 0074). */
+  /** Set until the operator replaces a password they did not choose (ADR 0076). */
   passwordChangeRequired: boolean;
 };
 

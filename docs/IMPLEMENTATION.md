@@ -4048,11 +4048,11 @@ bootstrap. With no non-banned user holding the `superadmin` role, it creates one
 `AUTH_SUPERADMIN_EMAIL` and `AUTH_SUPERADMIN_PASSWORD` through the admin plugin's `createUser`, with
 `mustChangePassword: true`, and logs the email, never the password; with the pair unset it throws
 and the engine does not start, since sign-up is invite-only and nobody could ever sign in
-([ADR 0074](decisions/0074-seeded-superadmin-changes-its-password-first.md)). Worker-only processes
+([ADR 0076](decisions/0076-seeded-superadmin-changes-its-password-first.md)). Worker-only processes
 skip both. A later boot creates no second superadmin. After the seed it runs the membership reconcile above, which makes every super admin, the seeded one included, a granted `admin` of the default organization. The seeded user is an ordinary
 credential user, with two-factor off until it turns it on.
 
-**First-sign-in password change** ([ADR 0074](decisions/0074-seeded-superadmin-changes-its-password-first.md)).
+**First-sign-in password change** ([ADR 0076](decisions/0076-seeded-superadmin-changes-its-password-first.md)).
 `auth."user"."mustChangePassword"` (migration `0020`, `NOT NULL DEFAULT FALSE`) is a better-auth
 `additionalFields` entry with `input: false`, so no client can set it; only the seed does. While it is
 true:

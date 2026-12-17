@@ -25,7 +25,7 @@ type CreateUserApi = {
 /**
  * Creates the first superadmin from `AUTH_SUPERADMIN_EMAIL` / `AUTH_SUPERADMIN_PASSWORD`, flagged to
  * change that password at first sign-in, and refuses to start when no active superadmin exists and
- * the pair is unset (ADR 0074); the reconcile after it makes every super admin `admin` of the
+ * the pair is unset (ADR 0076); the reconcile after it makes every super admin `admin` of the
  * default organization, so they can invite.
  */
 @Injectable()

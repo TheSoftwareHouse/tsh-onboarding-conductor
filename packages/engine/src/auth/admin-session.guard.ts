@@ -112,7 +112,7 @@ function toOperator(session: AdminSession): AdminOperatorIdentity {
  *    a page on another subdomain of the same site could otherwise post a form that carries it.
  *    A request without `Origin` comes from no browser and passes on to the session check.
  * 3. No valid session: 401 `ADMIN_SESSION_REQUIRED`.
- * 4. A session that must still change its password (ADR 0074) is refused everywhere but on a route
+ * 4. A session that must still change its password (ADR 0076) is refused everywhere but on a route
  *    marked `AnyRoleAdminRoute()`: 403 `ADMIN_PASSWORD_CHANGE_REQUIRED`.
  * 5. A route marked `AnyRoleAdminRoute()` grants any valid session. Otherwise a `superadmin` platform role is granted; otherwise the member's role in the active
  *    organization must hold every permission the route declares, else 403 `ADMIN_PERMISSION_MISSING`

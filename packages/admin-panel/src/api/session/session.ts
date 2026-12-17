@@ -48,7 +48,7 @@ const adminSessionSchema = z.object({
   organizationId: z.string().nullable(),
   organizationRole: z.enum(ORGANIZATION_ROLES).nullable(),
   permissions: z.array(z.string()),
-  /** The operator must replace a password they did not choose before anything else (ADR 0074). */
+  /** The operator must replace a password they did not choose before anything else (ADR 0076). */
   passwordChangeRequired: z.boolean(),
 });
 

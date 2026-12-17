@@ -35,7 +35,7 @@ type ChangePasswordValues = z.infer<typeof changePasswordSchema>;
 
 /**
  * Shown instead of the panel to an operator who signed in with a password they did not choose,
- * the seeded superadmin's (ADR 0074): the engine refuses everything else until it is replaced.
+ * the seeded superadmin's (ADR 0076): the engine refuses everything else until it is replaced.
  */
 export function ChangePasswordRequired(): ReactElement {
   const queryClient = useQueryClient();

@@ -33,7 +33,7 @@ const MEMBERSHIP_PATHS = [
 ];
 
 /**
- * What a caller who must still change their password may call (ADR 0074): read their session,
+ * What a caller who must still change their password may call (ADR 0076): read their session,
  * change the password, sign out. A call made with no session is never refused by this rule.
  */
 const PASSWORD_CHANGE_PATHS = ['/get-session', '/change-password', '/sign-out'];

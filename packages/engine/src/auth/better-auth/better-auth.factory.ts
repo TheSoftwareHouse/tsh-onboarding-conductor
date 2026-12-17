@@ -167,7 +167,7 @@ const ENDPOINT_GUARD_MESSAGES: Record<EndpointGuardRefusal, string> = {
     'Change your password before doing anything else.',
 };
 
-/** The route that clears the first-sign-in flag once it succeeds (ADR 0074). */
+/** The route that clears the first-sign-in flag once it succeeds (ADR 0076). */
 const CHANGE_PASSWORD_PATH = '/change-password';
 
 export async function createBetterAuth(
@@ -280,7 +280,7 @@ export async function createBetterAuth(
     },
     user: {
       additionalFields: {
-        // Set by the seed for the password it read from configuration (ADR 0074); never input.
+        // Set by the seed for the password it read from configuration (ADR 0076); never input.
         mustChangePassword: {
           type: 'boolean',
           required: false,

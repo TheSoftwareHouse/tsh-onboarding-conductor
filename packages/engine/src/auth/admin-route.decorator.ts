@@ -40,7 +40,7 @@ export function AdminRoute(
 
 /**
  * Marks a handler that needs only a valid operator session, whatever the operator's role, and that
- * an operator who must still change their password may call too (ADR 0074).
+ * an operator who must still change their password may call too (ADR 0076).
  */
 export function AnyRoleAdminRoute(): MethodDecorator {
   return applyDecorators(
