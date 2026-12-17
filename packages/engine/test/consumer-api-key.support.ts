@@ -16,6 +16,8 @@ export interface ConsumerApiKey {
   id: string;
   /** The secret value; shown once at creation, never log it. */
   key: string;
+  /** The key's label, which a read of submitted data is audited under. */
+  name: string;
   organizationId: string;
 }
 
@@ -24,18 +26,19 @@ export async function createConsumerApiKey(
   app: INestApplication,
   operator: Operator,
 ): Promise<ConsumerApiKey> {
+  const name = `${KEY_NAME_PREFIX}${randomUUID()}`;
   const response = await request(app.getHttpServer())
     .post('/v1/auth/api-key/create')
     .set('Cookie', operator.cookie)
     .send({
       organizationId: operator.organizationId,
       configId: 'organization',
-      name: `${KEY_NAME_PREFIX}${randomUUID()}`,
+      name,
     })
     .expect(200);
   const { id, key } = response.body as { id: string; key: string };
 
-  return { id, key, organizationId: operator.organizationId as string };
+  return { id, key, name, organizationId: operator.organizationId as string };
 }
 
 /**

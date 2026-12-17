@@ -5,7 +5,7 @@ import { AuditService } from '../audit/audit.service';
 import { OrganizationsRepository } from '../organizations/organizations.repository';
 import { CustomerExternalIdTakenException } from '../onboardings/errors/customer-external-id-taken.exception';
 import { CustomerNotFoundException } from '../onboardings/errors/customer-not-found.exception';
-import { humanizeKey, listPersistedDataFields } from '../onboardings/domain/collected-data-fields';
+import { humanizeKey, projectCollectedData } from '../onboardings/domain/collected-data-fields';
 import type { OnboardingEntity } from '../onboardings/entity/onboarding.entity';
 import { type PaginatedResult } from '../pagination';
 import { isWorkflowDefinitionUnavailable } from '../workflows/errors/is-workflow-definition-unavailable';
@@ -97,7 +97,7 @@ export class CustomersService {
         projected.push(
           this.projectOnboardingData(
             onboarding,
-            await this.resolveDefinition(onboarding, definitions),
+            await this.resolveDefinition(manager, onboarding, definitions),
           ),
         );
       }
@@ -137,8 +137,12 @@ export class CustomersService {
     };
   }
 
-  /** `null` when the definition is outside the active scopes, as the CSV export treats it. */
+  /**
+   * `null` when the definition is outside the active scopes, as the CSV export treats it. Read on
+   * the transaction's manager: a second pool connection here deadlocks the pool under load.
+   */
   private async resolveDefinition(
+    manager: EntityManager,
     onboarding: OnboardingEntity,
     cache: Map<string, NormalizedWorkflowDefinition | null>,
   ): Promise<NormalizedWorkflowDefinition | null> {
@@ -154,6 +158,7 @@ export class CustomersService {
       const definition = await this.workflowRegistryService.getDefinitionForAdmin(
         workflowKey,
         version,
+        manager,
       );
 
       cache.set(cacheKey, definition);
@@ -174,20 +179,15 @@ export class CustomersService {
     onboarding: OnboardingEntity,
     definition: NormalizedWorkflowDefinition | null,
   ): CustomerDataResponseDto['onboardings'][number] {
-    const context = onboarding.context;
-    const declared = definition === null ? [] : listPersistedDataFields(definition);
-    const declaredKeys = new Set(declared);
-    const other = Object.entries(context).filter(([key]) => !declaredKeys.has(key));
+    const { fields, otherData } = projectCollectedData(onboarding.context, definition);
 
     return {
       onboardingId: onboarding.id,
       workflowKey: onboarding.getWorkflowKey(),
       workflowVersion: onboarding.getWorkflowVersionNumber(),
       createdAt: onboarding.createdAt.toISOString(),
-      fields: declared
-        .filter((key) => key in context)
-        .map((key) => ({ key, label: humanizeKey(key), value: context[key] })),
-      otherData: other.length === 0 ? null : Object.fromEntries(other),
+      fields,
+      otherData,
       localRecordDroppedAt: onboarding.localRecordDroppedAt?.toISOString() ?? null,
     };
   }

@@ -379,6 +379,11 @@ describe('CustomersService', () => {
       expect(JSON.stringify(auditService.logCustomerDataRead.mock.calls)).not.toContain(
         'secret@example.com',
       );
+      expect(workflowRegistryService.getDefinitionForAdmin).toHaveBeenCalledWith(
+        expect.any(String),
+        expect.any(Number),
+        manager,
+      );
     });
 
     it('writes the audit row before it projects, and returns no data when the write fails', async () => {

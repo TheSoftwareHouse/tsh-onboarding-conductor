@@ -13,10 +13,10 @@ export const ADMIN_AUDIT_ENDPOINT = '/v1/admin/audit';
 /**
  * Actor types the engine records, mirroring the literals written by `AuditService`:
  * `system` for engine-driven lifecycle and webhook events, and the two admin-access types
- * from `AdminAccessActorType`. Kept as a local literal because the engine package is a
+ * from `AdminAccessActorType`, and `api_key` for a read made with an API key. Kept as a local literal because the engine package is a
  * server-side CommonJS build that does not belong in a browser bundle.
  */
-export const AUDIT_ACTOR_TYPES = ['system', 'operator', 'anonymous'] as const;
+export const AUDIT_ACTOR_TYPES = ['system', 'operator', 'anonymous', 'api_key'] as const;
 
 export type AuditActorType = (typeof AUDIT_ACTOR_TYPES)[number];
 

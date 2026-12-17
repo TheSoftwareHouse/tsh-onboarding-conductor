@@ -9,6 +9,7 @@ const ACTOR_TYPE_LABELS: Record<AuditActorType, string> = {
   system: 'System',
   operator: 'Operator',
   anonymous: 'Anonymous',
+  api_key: 'API key',
 };
 
 /** Human-readable actor type label, falling back to the raw value for an unrecognized one. */

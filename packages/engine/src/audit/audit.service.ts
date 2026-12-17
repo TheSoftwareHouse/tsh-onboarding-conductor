@@ -6,6 +6,8 @@ import {
   ADMIN_ACCESS_ACTIONS,
   ADMIN_ACCESS_RESOURCE_TYPE,
   ADMIN_ACCESS_UNKNOWN_ACTOR,
+  API_KEY_ACTOR_TYPE,
+  ONBOARDING_READ_AUDIT_ACTIONS,
   AGREEMENT_AUDIT_RESOURCE_TYPE,
   API_FAILURE_ACTIONS,
   API_FAILURE_RESOURCE_TYPE,
@@ -80,6 +82,9 @@ import {
   type CustomerDataReadAuditMetadata,
   type CustomerDocumentExpiryRecordedAuditInput,
   type CustomerDocumentExpiryRecordedAuditMetadata,
+  type OnboardingReadAuditAction,
+  type OnboardingReadAuditInput,
+  type OnboardingReadAuditMetadata,
   type CustomerExternalIdChangedAuditMetadata,
   type WorkflowAuditAction,
   type WorkflowAuditInput,
@@ -802,6 +807,41 @@ export class AuditService {
   }
 
   /**
+   * Records an integrator reading an onboarding's result or one of its documents with its API
+   * key, on the caller's manager so the read returns nothing when the row cannot be written.
+   * Metadata is the key's label, its organisation and the document id - never a field value.
+   */
+  async logOnboardingRead(
+    manager: EntityManager,
+    input: OnboardingReadAuditInput,
+  ): Promise<unknown> {
+    const action: OnboardingReadAuditAction =
+      input.documentId === undefined ? 'onboarding.result_read' : 'onboarding.document_read';
+    const metadata: OnboardingReadAuditMetadata = {
+      apiKeyName: input.key?.name ?? null,
+      organizationId: input.key?.organizationId ?? null,
+    };
+
+    if (input.documentId !== undefined) {
+      metadata.documentId = input.documentId;
+    }
+
+    return this.repository.insert(manager, {
+      actorType: input.key === null ? 'anonymous' : API_KEY_ACTOR_TYPE,
+      actorId: input.key === null ? ADMIN_ACCESS_UNKNOWN_ACTOR : input.key.keyId,
+      action,
+      entryType: getAuditEntryType(action),
+      resourceType: ONBOARDING_AUDIT_RESOURCE_TYPE,
+      resourceId: input.onboardingId,
+      metadata: this.filterOnboardingReadMetadata(metadata),
+      before: null,
+      after: null,
+      hashPrev: null,
+      hashSelf: null,
+    });
+  }
+
+  /**
    * Records one workflow draft write: created, updated, deleted or published.
    *
    * Writes on the caller's manager, so the row stands or falls with the draft write it describes.
@@ -997,6 +1037,10 @@ export class AuditService {
       }
 
       return this.filterCustomerMetadata(metadata as CustomerExternalIdChangedAuditMetadata);
+    }
+
+    if (action !== undefined && this.isOnboardingReadAction(action)) {
+      return this.filterOnboardingReadMetadata(metadata as OnboardingReadAuditMetadata);
     }
 
     if (action !== undefined && this.isCustomerDataDeliveryAction(action)) {
@@ -1307,6 +1351,22 @@ export class AuditService {
     metadata: CustomerDocumentExpiryRecordedAuditMetadata,
   ): CustomerDocumentExpiryRecordedAuditMetadata {
     return { onboardingId: metadata.onboardingId };
+  }
+
+  /** Allowlists a read's metadata to the key's label, its organisation and the document id. */
+  private filterOnboardingReadMetadata(
+    metadata: OnboardingReadAuditMetadata,
+  ): OnboardingReadAuditMetadata {
+    const safeMetadata: OnboardingReadAuditMetadata = {
+      apiKeyName: metadata.apiKeyName,
+      organizationId: metadata.organizationId,
+    };
+
+    if (metadata.documentId !== undefined) {
+      safeMetadata.documentId = metadata.documentId;
+    }
+
+    return safeMetadata;
   }
 
   /** Allowlists draft metadata to the identifiers; the rename pair is dropped when absent. */
@@ -1634,6 +1694,10 @@ export class AuditService {
 
   private isCustomerAction(action: string): action is CustomerAuditAction {
     return isAuditAction(CUSTOMER_AUDIT_ACTIONS, action);
+  }
+
+  private isOnboardingReadAction(action: string): action is OnboardingReadAuditAction {
+    return isAuditAction(ONBOARDING_READ_AUDIT_ACTIONS, action);
   }
 
   private isCustomerDataDeliveryAction(action: string): action is CustomerDataDeliveryAuditAction {

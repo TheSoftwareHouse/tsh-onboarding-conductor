@@ -1,5 +1,5 @@
 import { Injectable, Logger } from '@nestjs/common';
-import { DataSource } from 'typeorm';
+import { DataSource, EntityManager } from 'typeorm';
 import { AuditService, type OnboardingLifecycleEntry } from '../audit/audit.service';
 import type { Workflow } from '../workflows/domain/workflow';
 import { WorkflowRegistryService } from '../workflows/workflow-registry.service';
@@ -30,11 +30,7 @@ export class OnboardingTransitionsService {
   ) {}
 
   /**
-   * The chain of states one onboarding moved through.
-   *
-   * The trail says which step each move left and which it landed on, except for a terminal move,
-   * which clears the current step. The workflow revision the onboarding runs on is what names that
-   * last step, so it is resolved here rather than left to every reader to infer.
+   * The chain of states one onboarding moved through, for an id the admin route was asked for.
    */
   async listTransitions(onboardingId: string): Promise<ListOnboardingTransitionsResponseDto> {
     const manager = this.dataSource.manager;
@@ -44,12 +40,26 @@ export class OnboardingTransitionsService {
       throw new OnboardingNotFoundException();
     }
 
+    return this.describeTransitions(manager, onboarding);
+  }
+
+  /**
+   * The chain of states an already loaded onboarding moved through, read on the caller's manager.
+   *
+   * The trail says which step each move left and which it landed on, except for a terminal move,
+   * which clears the current step. The workflow revision the onboarding runs on is what names that
+   * last step, so it is resolved here rather than left to every reader to infer.
+   */
+  async describeTransitions(
+    manager: EntityManager,
+    onboarding: OnboardingEntity,
+  ): Promise<ListOnboardingTransitionsResponseDto> {
     const trail = await this.auditService.listOnboardingLifecycle(
       manager,
-      onboardingId,
+      onboarding.id,
       TRANSITIONS_LIMIT,
     );
-    const workflow = await this.findWorkflowForNaming(onboarding);
+    const workflow = await this.findWorkflowForNaming(manager, onboarding);
 
     return {
       items: trail.entries.map((entry, index) =>
@@ -88,10 +98,18 @@ export class OnboardingTransitionsService {
    * can no longer be resolved — retired, or dropped from the store — costs those names rather than
    * the whole answer. Refusing the trail would be the worse trade: the audit log recorded the
    * journey in full, and it is the part of this response a reader cannot reconstruct elsewhere.
+   * It reads on the caller's manager, so a caller inside a transaction never asks the pool for a
+   * second connection while holding one.
    */
-  private async findWorkflowForNaming(onboarding: OnboardingEntity): Promise<Workflow | null> {
+  private async findWorkflowForNaming(
+    manager: EntityManager,
+    onboarding: OnboardingEntity,
+  ): Promise<Workflow | null> {
     try {
-      return await this.workflowRegistryService.getByVersionId(onboarding.workflowVersionId);
+      return await this.workflowRegistryService.getByVersionId(
+        onboarding.workflowVersionId,
+        manager,
+      );
     } catch (cause) {
       this.logger.warn(
         `Cannot name terminal steps for onboarding ${onboarding.id}: workflow ${onboarding.getWorkflowKey()} v${onboarding.getWorkflowVersionNumber()} did not resolve (${cause instanceof Error ? cause.message : String(cause)})`,

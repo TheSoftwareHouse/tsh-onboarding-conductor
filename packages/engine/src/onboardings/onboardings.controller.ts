@@ -26,7 +26,8 @@ import {
 import { AgreementNotPublishedException } from '../agreements/errors/agreement-not-published.exception';
 import { ApiFailureAuditFilter } from '../audit/api-failure-audit.filter';
 import { AdminRoute } from '../auth/admin-route.decorator';
-import { ConsumerOrganization, ConsumerRoute } from '../auth/consumer-route.decorator';
+import type { ConsumerApiKey } from '../auth/consumer-api-key-verifier.port';
+import { ConsumerKey, ConsumerOrganization, ConsumerRoute } from '../auth/consumer-route.decorator';
 import { resolveOperatorId, type AdminAuthenticatedRequest } from '../auth/admin-session.guard';
 import { PendingConnectorReconcileUnsupportedException } from '../connectors/errors/pending-connector-reconcile-unsupported.exception';
 import { ConnectorNotConfiguredException } from '../connectors/errors/connector-not-configured.exception';
@@ -60,6 +61,7 @@ import { CreateOnboardingDto } from './dto/create-onboarding.dto';
 import { CreateOnboardingResponseDto } from './dto/create-onboarding.response.dto';
 import { ManualReviewResponseDto } from './dto/manual-review.response.dto';
 import { ReconcilePendingConnectorResponseDto } from './dto/reconcile-pending-connector.response.dto';
+import { OnboardingResultResponseDto } from './dto/onboarding-result.response.dto';
 import { OnboardingAgreementsResponseDto } from './dto/onboarding-agreements.response.dto';
 import { OnboardingStateResponseDto } from './dto/onboarding-state.response.dto';
 import { ReserveDocumentUploadDto } from './dto/reserve-document-upload.dto';
@@ -70,6 +72,7 @@ import {
 import { CustomerDataDeliveryFailedException } from '../connectors/errors/customer-data-delivery-failed.exception';
 import { SubmitOnboardingDto } from './dto/submit-onboarding.dto';
 import { SubmitOnboardingResponseDto } from './dto/submit-onboarding.response.dto';
+import { DocumentNotFoundException } from './errors/document-not-found.exception';
 import { DocumentUploadConflictException } from './errors/document-upload-conflict.exception';
 import { DocumentUploadExpiredException } from './errors/document-upload-expired.exception';
 import { DocumentUploadNotFoundException } from './errors/document-upload-not-found.exception';
@@ -85,6 +88,7 @@ import { EmptyJsonBodyPipe } from './transport/empty-json-body.pipe';
 import { DynamicSubmitBodyPipe } from './transport/dynamic-submit-body.pipe';
 import { UnsupportedManualReviewActionPipe } from './transport/unsupported-manual-review-action.pipe';
 import { DocumentUploadService } from './document-upload.service';
+import { OnboardingResultService } from './onboarding-result.service';
 import { OnboardingStateService } from './onboarding-state.service';
 import { OnboardingTransitionsService } from './onboarding-transitions.service';
 import { OnboardingsExportService } from './onboardings-export.service';
@@ -142,6 +146,7 @@ export class OnboardingsController {
     private readonly onboardingTransitionsService: OnboardingTransitionsService,
     private readonly pendingConnectorReconcileService: PendingConnectorReconcileService,
     private readonly onboardingsExportService: OnboardingsExportService,
+    private readonly onboardingResultService: OnboardingResultService,
     private readonly apiFailureAuditFilter: ApiFailureAuditFilter,
   ) {}
 
@@ -370,6 +375,76 @@ export class OnboardingsController {
     @ConsumerOrganization() organizationId: string | null,
   ): Promise<OnboardingStateResponseDto> {
     return this.onboardingStateService.getState(id, organizationId);
+  }
+
+  @Get(':id/result')
+  @ConsumerRoute()
+  @ApiTags(API_TAGS.onboardingFlow.name)
+  @ApiOperation({
+    operationId: 'getOnboardingResult',
+    summary: 'Read the result of an onboarding',
+    description:
+      "Everything about one of the organization's onboardings: its status, the steps it went " +
+      "through, the submitted data, the documents that can be fetched and the provider's verdict " +
+      'with its reasons. Once the engine dropped its local record after sending it on, only the ' +
+      'essentials are answered and `localRecordDropped` says so. The read is audited under the ' +
+      "key's label.",
+  })
+  @OnboardingIdParam()
+  @ApiOkResponse({
+    type: OnboardingResultResponseDto,
+    description: 'The onboarding with its steps, data, documents and verdict.',
+  })
+  @ApiErrorResponses(OnboardingNotFoundException)
+  getResult(
+    @Param('id') id: string,
+    @ConsumerKey() key: ConsumerApiKey | null,
+  ): Promise<OnboardingResultResponseDto> {
+    return this.onboardingResultService.getResult(id, key);
+  }
+
+  @Get(':id/documents/:documentId')
+  @ConsumerRoute()
+  @ApiTags(API_TAGS.onboardingFlow.name)
+  @ApiOperation({
+    operationId: 'getOnboardingDocument',
+    summary: 'Fetch a document of an onboarding',
+    description:
+      'The original bytes of one completed document, as the result read lists it. The body is the ' +
+      'file with its verified content type, sent as an attachment named by the document id and ' +
+      "never cached. The fetch is audited under the key's label.",
+  })
+  @OnboardingIdParam()
+  @ApiParam({
+    name: 'documentId',
+    format: 'uuid',
+    description: 'The document id, as the result read lists it.',
+  })
+  @ApiOkResponse({
+    description: 'The document bytes.',
+    content: { 'application/octet-stream': { schema: { type: 'string', format: 'binary' } } },
+  })
+  @ApiErrorResponses(DocumentNotFoundException)
+  async getDocument(
+    @Param('id') id: string,
+    @Param('documentId') documentId: string,
+    @ConsumerKey() key: ConsumerApiKey | null,
+    @Res({ passthrough: true }) response: Response,
+  ): Promise<StreamableFile> {
+    const { content, contentType } = await this.onboardingResultService.readDocument(
+      id,
+      documentId,
+      key,
+    );
+
+    response.setHeader('Cache-Control', 'no-store');
+    // The bytes are what an end user uploaded; never let a client re-type them by sniffing.
+    response.setHeader('X-Content-Type-Options', 'nosniff');
+
+    return new StreamableFile(content, {
+      type: contentType,
+      disposition: `attachment; filename="${documentId}"`,
+    });
   }
 
   // Admin read surface. The onboarding flow's handlers above (`@ConsumerRoute()`) take the

@@ -151,6 +151,8 @@ describe('OpenAPI document', () => {
         'GET /v1/onboardings/export',
         'GET /v1/onboardings/{id}',
         'GET /v1/onboardings/{id}/agreements',
+        'GET /v1/onboardings/{id}/documents/{documentId}',
+        'GET /v1/onboardings/{id}/result',
         'GET /v1/onboardings/{id}/state',
         'GET /v1/onboardings/{id}/transitions',
         'PATCH /v1/admin/connectors/{connectorId}',

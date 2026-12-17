@@ -66,6 +66,8 @@ off that single loop.
 ```
 POST /v1/onboardings                    → create row, status/step from workflow.initial (organisation API key)
 GET  /v1/onboardings/:id/state          → descriptor of the step the client must render now (organisation API key)
+GET  /v1/onboardings/:id/result         → status, steps, submitted data, documents, verdict (organisation API key, audited)
+GET  /v1/onboardings/:id/documents/:documentId → the bytes of one completed document (organisation API key, audited)
 POST /v1/onboardings/:id/submit         → validate → connectors → transition → commit  ← the only advancing call
 POST /v1/onboardings/:id/review/:action → operator-driven transition (approve|reject|invalid)
 POST /v1/webhooks/:providerKey/callback → provider resumes a parked async connector, then submits
@@ -763,7 +765,7 @@ businesses (§11). An unknown id and another organization's id answer the same
 
 No route creates, changes or deletes a business, and access with an organization API key is
 deferred, as it is for customers ([0074](decisions/0074-consumer-routes-require-the-organisation-api-key.md)
-puts the key on the five onboarding-flow routes only). Out of this version: `{{execution.*}}` connector keys for a
+and [0075](decisions/0075-consumer-reads-of-an-onboarding-with-the-api-key.md) put the key on the seven onboarding-flow routes only). Out of this version: `{{execution.*}}` connector keys for a
 business, a business field or filter on the admin onboarding summary, changing a business's
 external ID, audit rows for business reads, and any change to the `onboarding.state_changed`
 payload. Decision record
@@ -2956,6 +2958,22 @@ itself and not only by the server-side re-inspection above.
 A row with `erased_at IS NULL` on an onboarding with `local_record_dropped_at` set is an erase that
 failed (`customer_data.document_erase_failed`) and is not retried yet.
 
+**Reading a document.** `GET /v1/onboardings/:id/documents/:documentId`
+([0075](decisions/0075-consumer-reads-of-an-onboarding-with-the-api-key.md), Story 4.9) returns the
+bytes of a completed document to the organization's API key. `OnboardingResultService.readDocument`
+loads the onboarding and the document in one transaction, writes the `onboarding.document_read` audit
+row (§8), commits, and only then calls `readObject` with the document's `finalObjectKey`, its
+`verifiedEtag` as `expectedEtag` and its `verifiedSizeBytes` as `maxBytes`. The controller wraps the
+buffer in a `StreamableFile` with the verified content type (the requested one when none was
+verified), `Content-Disposition: attachment; filename="<documentId>"`, `Cache-Control: no-store` and
+`X-Content-Type-Options: nosniff`.
+The rule for a servable document mirrors the connectors' resolver: `completed`, not erased, a final
+object, an ETag, a size above zero. Every miss answers one `404 DOCUMENT_NOT_FOUND`: an unknown or
+foreign onboarding, a dropped one (even when its object delete failed and `erased_at` is null), an
+unknown document or another onboarding's, one that is not servable. A storage failure
+(ETag mismatch, empty body, S3 error, timeout) is not mapped and answers the framework's `500`. The
+object store does not encrypt uploads yet (Story 4.7); `readObject` is where decryption will go.
+
 ---
 
 ## 8. Audit log
@@ -3115,6 +3133,18 @@ operator (`actorType: 'operator'`), the resource is the `customer`, and metadata
 and nothing else: field values never reach the log. One call writes one row, also for a customer
 without onboardings. `GET /v1/admin/customers/:id`, `…/onboardings`, `…/agreements` and the list write
 none.
+
+`onboarding.result_read` and `onboarding.document_read` record an integrator reading an onboarding
+with its API key (`GET /v1/onboardings/:id/result` and `…/documents/:documentId`, §11), written by
+`AuditService.logOnboardingRead` on the caller's manager, inside the read's transaction and before
+anything is projected or any byte is read, so a read that cannot be written returns nothing
+([0075](decisions/0075-consumer-reads-of-an-onboarding-with-the-api-key.md)). The actor type is
+`api_key` (`API_KEY_ACTOR_TYPE`) and `actor_id` is the key id; with auth off there is no key and the
+actor is `anonymous` with the unknown-actor placeholder. The resource is the `onboarding`, and
+metadata is `apiKeyName` (the key's label, copied because revoking deletes the key), `organizationId`
+and, on a document read, `documentId`: no field value. A result read writes a row each time, also
+after a local-record drop. A refused call is still written by `ApiFailureAuditFilter` as
+`anonymous`. The admin panel's audit table labels the actor "API key".
 
 `customer_data.delivered` and `customer_data.delivery_failed` record whether the consumer's endpoint
 acknowledged a customer's data (`send-customer-data`, §4), both filed against the onboarding.
@@ -3627,6 +3657,8 @@ values; it renders them into the panel's `/config.js` (§12).
 | GET    | `/v1/onboardings/:id` — the admin record for one onboarding                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
 | GET    | `/v1/onboardings/:id/transitions` — the states it moved through, oldest first                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
 | GET    | `/v1/onboardings/:id/state` — organization API key (`x-api-key`)                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
+| GET    | `/v1/onboardings/:id/result` — organization API key (`x-api-key`); status, `steps` (as `/transitions`, `truncated` past 100), `data` (as `/v1/admin/customers/:id/data`), `documents`, `verdict` (reasons on `refused` and `retry` only); `localRecordDropped: true` leaves `data` and `verdict` `null` and `documents` empty; audited; `404 ONBOARDING_NOT_FOUND` for an unknown or foreign onboarding                                                                                                                         |
+| GET    | `/v1/onboardings/:id/documents/:documentId` — organization API key (`x-api-key`); the bytes with `Content-Type`, `Content-Disposition: attachment`, `Cache-Control: no-store` and `X-Content-Type-Options: nosniff`; audited; `404 DOCUMENT_NOT_FOUND` for every document that cannot be served                                                                                                                                                                                                                                 |
 | POST   | `/v1/onboardings/:id/submit` — organization API key (`x-api-key`)                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
 | POST   | `/v1/onboardings/:id/review/:action` — admin; the operator's decision                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
 | POST   | `/v1/onboardings/:id/pending-connector/reconcile` — admin; reads a parked connector's verdict back from its provider and applies it through the submit path (§5); `200 { outcome: applied \| still_pending \| superseded, onboarding }`, nothing is created                                                                                                                                                                                                                                                                     |
@@ -3794,7 +3826,7 @@ enum:
 
 | Code                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       | Status    |
 | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------- |
-| `ONBOARDING_NOT_FOUND`, `WORKFLOW_NOT_FOUND`, `WORKFLOW_STEP_NOT_FOUND` (carries `stepName`), `DOCUMENT_UPLOAD_NOT_FOUND`, `CLIENT_WEBHOOK_OUTBOX_NOT_FOUND`, `CONNECTOR_NOT_FOUND`, `CUSTOMER_NOT_FOUND` (a start `customerId`, or a `/v1/admin/customers/:id` or one of its three detail reads, that no customer of the organization has), `BUSINESS_NOT_FOUND` (a `/v1/admin/businesses/:id` or its `…/onboardings` that no business of the organization has)                                                                                                                                                                                                                                                                                           | 404       |
+| `ONBOARDING_NOT_FOUND`, `WORKFLOW_NOT_FOUND`, `WORKFLOW_STEP_NOT_FOUND` (carries `stepName`), `DOCUMENT_UPLOAD_NOT_FOUND`, `DOCUMENT_NOT_FOUND` (a `GET /v1/onboardings/:id/documents/:documentId` for a document that cannot be served), `CLIENT_WEBHOOK_OUTBOX_NOT_FOUND`, `CONNECTOR_NOT_FOUND`, `CUSTOMER_NOT_FOUND` (a start `customerId`, or a `/v1/admin/customers/:id` or one of its three detail reads, that no customer of the organization has), `BUSINESS_NOT_FOUND` (a `/v1/admin/businesses/:id` or its `…/onboardings` that no business of the organization has)                                                                                                                                                                            | 404       |
 | `INVALID_STEP_DATA` (carries the field-error map), `INVALID_DOCUMENT_UPLOAD`, `CONNECTOR_SETTINGS_INVALID` (carries every offending key), `AGREEMENT_TYPE_MISMATCH` (publishing under an existing `key` with a different `type`), `CUSTOMER_ID_NOT_ACCEPTED` (a start body with a `customerId` for a workflow that is not `either` or `requires-existing`), `CUSTOMER_ID_REQUIRED` (a `requires-existing` workflow started without a `customerId`), `CUSTOMER_EXTERNAL_ID_NOT_ACCEPTED` (a `customerExternalId` on a workflow that is not `creates` or `either`, or beside a `customerId`), `BUSINESS_EXTERNAL_ID_NOT_ACCEPTED` (a `businessExternalId` on a workflow with no `create-business` step), `BUSINESS_ID_NOT_ACCEPTED` (any start `businessId`) | 400       |
 | `WORKFLOW_INVALID` (carries `reason` and, when known, `path`), `WORKFLOW_CONNECTOR_DECLARATION_INVALID` (carries `stepName` and the adapter's `detail`), `WORKFLOW_CONNECTOR_SELECTION_INVALID` (carries `reason` — the table in §2 — `stepName`, `connectorId`, the refusing `workflowVersion` and, when there is one, `detail`)                                                                                                                                                                                                                                                                                                                                                                                                                          | 400       |
 | `WORKFLOW_SOURCE_KEY_CONFLICT` (carries `sourceKey` and `conflictingWorkflowId`), `WORKFLOW_VERSION_EXISTS` (carries `workflowId` and `version`), `WORKFLOW_DRAFT_EXISTS` (carries `workflowId` and `draftVersion`), `WORKFLOW_SCOPE_CONFLICT` (carries `workflowId` and `scope`), `WORKFLOW_DRAFT_IN_USE` (carries `workflowId` and `version`), `WORKFLOW_VERSION_NOT_DRAFT` (carries `workflowId`, `version` and `status`), `WORKFLOW_VERSION_NOT_LATEST` (carries `workflowId`, `version` and `latestPublishedVersion`), `WORKFLOW_VERSION_NOT_PUBLISHED` (carries `workflowId` and `version`; reached by no route yet)                                                                                                                                 | 409       |
@@ -3837,7 +3869,7 @@ httpOnly cookie (`better-auth.session_token`, `SameSite=Lax`, `Secure` when `NOD
 not a bearer token. Every route under `/v1/admin/`, the operator routes on onboardings (the reads,
 the export, the agreement link, the pending-connector reconcile) and the manual review decision
 (`POST /v1/onboardings/:id/review/:action`) require a session whose operator holds the route's
-permission. The five consumer routes of the onboarding flow require the organization's API key (see
+permission. The seven consumer routes of the onboarding flow require the organization's API key (see
 "Consumer routes and the organization API key" below). Provider webhooks, `/v1/health/live`, the
 OpenAPI document and `/v1/auth/*` stay open: a provider has no operator identity to hold, so CORS
 (`main.ts` allows exactly `ADMIN_PANEL_ORIGIN`, plus origin-less requests, with `credentials: true`,
@@ -3907,8 +3939,9 @@ Microsoft email claim, which is only safe inside one tenant.
 ([0074](decisions/0074-consumer-routes-require-the-organisation-api-key.md), Story 4.2.)
 `@ConsumerRoute()` (`src/auth/consumer-route.decorator.ts`) is on `POST /v1/onboardings`,
 `GET /v1/onboardings/:id/state`, `POST /v1/onboardings/:id/submit`,
-`POST /v1/onboardings/:id/documents` and `POST /v1/onboardings/:id/documents/:documentId/complete`
-and on nothing else. It applies `ConsumerApiKeyGuard` (`src/auth/consumer-api-key.guard.ts`), the
+`POST /v1/onboardings/:id/documents`, `POST /v1/onboardings/:id/documents/:documentId/complete`,
+`GET /v1/onboardings/:id/result` and `GET /v1/onboardings/:id/documents/:documentId`
+([0075](decisions/0075-consumer-reads-of-an-onboarding-with-the-api-key.md)) and on nothing else. It applies `ConsumerApiKeyGuard` (`src/auth/consumer-api-key.guard.ts`), the
 `consumerApiKey` OpenAPI scheme (an `apiKey` in the `x-api-key` header) and the two refusals. The
 guard decides in this order:
 
@@ -3921,8 +3954,9 @@ guard decides in this order:
 4. The verifier throws: `503 AUTH_UNAVAILABLE`. The adapter (`better-auth-api-key.verifier.ts`)
    never throws, because the plugin's `verifyApiKey` folds every failure, a store outage included,
    into an invalid result; an outage therefore answers as `401`.
-5. The key verifies: the request carries `{ keyId, organizationId }`, and
-   `@ConsumerOrganization()` hands `organizationId` (the key's `referenceId`) to the controller.
+5. The key verifies: the request carries `{ keyId, organizationId, name }`. `@ConsumerOrganization()` hands
+   `organizationId` (the key's `referenceId`) to the controller, and `@ConsumerKey()` hands the whole key
+   (`null` with auth off), which the two read routes pass on for their audit row.
 
 `OnboardingsService.start` creates the onboarding, its customer lookup and its external-id claims in
 that organization, or in the default one when `@ConsumerOrganization()` is `null`. `submit`,
@@ -4343,7 +4377,7 @@ page's Activity section, `connector:write` and `encryption:write` on their pages
 `invitation:create`, `invitation:cancel`, `member:update` and `member:delete` on the Organization
 page. A gated area's queries live inside the gate's children. The sidebar footer shows the operator's
 name (email when there is none) with the role label under it: Super admin, Admin or Manager (`src/lib/role-labels.ts`, also used by the role pickers).
-`apiKey:create` and `apiKey:delete` (better-auth's statement, so `canInOrganization`) gate the create form and the Revoke button on the **API keys** page (`/api-keys`, Admin group, ADR 0073): a label-only create form, a one-time panel showing the new key with a Copy button (the value lives only in component state, never in the query cache), and a table of label, start and creation date, marking a key that `/api-key/update` disabled as **Disabled**; revoking asks for confirmation and deletes the key. The engine checks these keys on the five consumer routes of the onboarding flow (Authentication, "Consumer routes and the organization API key"). `agreement:write` gates the publish dialog on the Agreements pages (the panel has no control that links an agreement), and `customer:write` gates nothing yet, because the panel cannot change a customer.
+`apiKey:create` and `apiKey:delete` (better-auth's statement, so `canInOrganization`) gate the create form and the Revoke button on the **API keys** page (`/api-keys`, Admin group, ADR 0073): a label-only create form, a one-time panel showing the new key with a Copy button (the value lives only in component state, never in the query cache), and a table of label, start and creation date, marking a key that `/api-key/update` disabled as **Disabled**; revoking asks for confirmation and deletes the key. The engine checks these keys on the seven consumer routes of the onboarding flow (Authentication, "Consumer routes and the organization API key"). `agreement:write` gates the publish dialog on the Agreements pages (the panel has no control that links an agreement), and `customer:write` gates nothing yet, because the panel cannot change a customer.
 
 The Organization page opens with a **General** section: the organization's name and ID. An operator with
 `organization:update` edits the name in a form (Save, Discard changes; a blank name is refused in the panel, and a toast reports the

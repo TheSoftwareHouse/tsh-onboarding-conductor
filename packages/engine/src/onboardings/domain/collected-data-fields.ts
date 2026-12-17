@@ -27,3 +27,28 @@ export const humanizeKey = (key: string): string => {
   const label = words.join(' ');
   return label.charAt(0).toUpperCase() + label.slice(1);
 };
+
+export type ProjectedCollectedData = {
+  fields: { key: string; label: string; value: unknown }[];
+  otherData: Record<string, unknown> | null;
+};
+
+/**
+ * Splits an onboarding's context into the fields the definition declares as persisted, in step
+ * order, and everything else. Without a definition every key is "other".
+ */
+export const projectCollectedData = (
+  context: Record<string, unknown>,
+  definition: NormalizedWorkflowDefinition | null,
+): ProjectedCollectedData => {
+  const declared = definition === null ? [] : listPersistedDataFields(definition);
+  const declaredKeys = new Set(declared);
+  const other = Object.entries(context).filter(([key]) => !declaredKeys.has(key));
+
+  return {
+    fields: declared
+      .filter((key) => key in context)
+      .map((key) => ({ key, label: humanizeKey(key), value: context[key] })),
+    otherData: other.length === 0 ? null : Object.fromEntries(other),
+  };
+};

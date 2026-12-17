@@ -271,9 +271,17 @@ export class WorkflowRegistryService implements OnModuleInit {
     return this.toWorkflow(await this.resolveStoredVersion(key, version, manager, false), manager);
   }
 
-  /** The normalized definition of a pinned revision: the same resolution as `getById`, except a `retired` revision is served. */
-  async getDefinitionForAdmin(key: string, version: number): Promise<NormalizedWorkflowDefinition> {
-    const storedVersion = await this.resolveStoredVersion(key, version, undefined, true);
+  /**
+   * The normalized definition of a pinned revision: the same resolution as `getById`, except a
+   * `retired` revision is served. Pass `manager` from inside a transaction: a second pool
+   * connection taken while the caller holds one deadlocks the pool under concurrent reads.
+   */
+  async getDefinitionForAdmin(
+    key: string,
+    version: number,
+    manager?: EntityManager,
+  ): Promise<NormalizedWorkflowDefinition> {
+    const storedVersion = await this.resolveStoredVersion(key, version, manager, true);
 
     return this.normalizeDefinition(storedVersion.definition);
   }
