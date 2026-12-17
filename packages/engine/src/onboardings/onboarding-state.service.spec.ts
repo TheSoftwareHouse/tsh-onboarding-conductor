@@ -81,7 +81,7 @@ describe('OnboardingStateService', () => {
       findStepDescription,
     );
 
-    await expect(service.getState('onboarding-id')).resolves.toEqual({
+    await expect(service.getState('onboarding-id', null)).resolves.toEqual({
       onboardingId: 'onboarding-id',
       workflowId: 'conditional-fields-and-transitions',
       workflowVersion: 1,
@@ -105,7 +105,7 @@ describe('OnboardingStateService', () => {
       jest.fn().mockReturnValue(undefined),
     );
 
-    await expect(service.getState('onboarding-id')).resolves.toEqual(
+    await expect(service.getState('onboarding-id', null)).resolves.toEqual(
       expect.objectContaining({
         status: 'rejected',
         currentStep: null,
@@ -116,10 +116,33 @@ describe('OnboardingStateService', () => {
     );
   });
 
+  it('reads the state of an onboarding of the caller organization', async () => {
+    const { service } = createService(
+      createOnboarding({ organizationId: 'org_a' }),
+      jest.fn().mockReturnValue(stepDescription),
+    );
+
+    await expect(service.getState('onboarding-id', 'org_a')).resolves.toEqual(
+      expect.objectContaining({ onboardingId: 'onboarding-id' }),
+    );
+  });
+
+  it('answers another organization onboarding as an unknown id', async () => {
+    const { service, workflowRegistryService } = createService(
+      createOnboarding({ organizationId: 'org_a' }),
+      jest.fn(),
+    );
+
+    await expect(service.getState('onboarding-id', 'org_b')).rejects.toBeInstanceOf(
+      OnboardingNotFoundException,
+    );
+    expect(workflowRegistryService.getByVersionId).not.toHaveBeenCalled();
+  });
+
   it('throws the stable not-found error for an unknown onboarding', async () => {
     const { service } = createService(null, jest.fn());
 
-    await expect(service.getState('missing-id')).rejects.toBeInstanceOf(
+    await expect(service.getState('missing-id', null)).rejects.toBeInstanceOf(
       OnboardingNotFoundException,
     );
   });

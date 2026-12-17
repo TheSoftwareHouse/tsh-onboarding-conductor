@@ -21,6 +21,12 @@ import { ConnectorExecutionResult } from '../src/connectors/ports/connector-exec
 import { exceptionFactory } from '../src/validation/validation-exception.factory';
 import { startE2eServer } from './e2e-server';
 import { createOperator, deleteOperators, type Operator } from './admin-session.support';
+import {
+  CONSUMER_API_KEY_HEADER,
+  createDefaultOrganizationApiKey,
+  deleteConsumerApiKeys,
+  type ConsumerApiKey,
+} from './consumer-api-key.support';
 
 const SYNC_WORKFLOW_ID = 'connector-selection-e2e-sync';
 const REFUSALS_WORKFLOW_ID = 'connector-selection-e2e-refusals';
@@ -175,6 +181,8 @@ describe('Admin workflow connector selection (e2e)', () => {
 
   const createdOnboardingIds = new Set<string>();
 
+  let consumerKey: ConsumerApiKey;
+
   const http = () => request(app.getHttpServer());
 
   const selectConnector = (workflowId: string, stepName: string, body: Record<string, unknown>) =>
@@ -217,7 +225,11 @@ describe('Admin workflow connector selection (e2e)', () => {
   };
 
   const startOnboarding = async (workflowId: string): Promise<string> => {
-    const response = await http().post('/v1/onboardings').send({ workflowId }).expect(201);
+    const response = await http()
+      .post('/v1/onboardings')
+      .set(CONSUMER_API_KEY_HEADER, consumerKey.key)
+      .send({ workflowId })
+      .expect(201);
     const onboardingId = response.body.onboardingId as string;
 
     createdOnboardingIds.add(onboardingId);
@@ -245,6 +257,7 @@ describe('Admin workflow connector selection (e2e)', () => {
   const submitEmail = (onboardingId: string) =>
     http()
       .post(`/v1/onboardings/${onboardingId}/submit`)
+      .set(CONSUMER_API_KEY_HEADER, consumerKey.key)
       .send({ email: 'person@example.com' })
       .expect(201);
 
@@ -324,10 +337,12 @@ describe('Admin workflow connector selection (e2e)', () => {
     await deleteWorkflowAuditRows();
 
     operator = await createOperator(app!, { platformRole: 'superadmin', twoFactor: true });
+    consumerKey = await createDefaultOrganizationApiKey(app!);
   });
 
   afterAll(async () => {
     if (dataSource?.isInitialized) {
+      await deleteConsumerApiKeys(app!);
       await deleteOperators(app);
       const onboardingIds = Array.from(createdOnboardingIds);
 
@@ -395,6 +410,7 @@ describe('Admin workflow connector selection (e2e)', () => {
 
       await http()
         .post(`/v1/onboardings/${onboardingId}/submit`)
+        .set(CONSUMER_API_KEY_HEADER, consumerKey.key)
         .send({ email: 'person@example.com' })
         .expect(201);
 
@@ -541,7 +557,11 @@ describe('Admin workflow connector selection (e2e)', () => {
       const providerTwo = app.get(MockAsyncCallback2Connector);
 
       const onboardingA = await startOnboarding(ASYNC_WORKFLOW_ID);
-      await http().post(`/v1/onboardings/${onboardingA}/submit`).send({}).expect(201);
+      await http()
+        .post(`/v1/onboardings/${onboardingA}/submit`)
+        .set(CONSUMER_API_KEY_HEADER, consumerKey.key)
+        .send({})
+        .expect(201);
       const initiationA = providerOne.getLatestInitiation();
       expect(initiationA).toMatchObject({ onboardingId: onboardingA, connectorOrder: 1 });
       await expect(readPendingConnector(onboardingA)).resolves.toEqual({
@@ -559,7 +579,11 @@ describe('Admin workflow connector selection (e2e)', () => {
       }).expect(200);
 
       const onboardingB = await startOnboarding(ASYNC_WORKFLOW_ID);
-      await http().post(`/v1/onboardings/${onboardingB}/submit`).send({}).expect(201);
+      await http()
+        .post(`/v1/onboardings/${onboardingB}/submit`)
+        .set(CONSUMER_API_KEY_HEADER, consumerKey.key)
+        .send({})
+        .expect(201);
       const initiationB = providerTwo.getLatestInitiation();
       expect(initiationB).toMatchObject({ onboardingId: onboardingB, connectorOrder: 1 });
       await expect(readPendingConnector(onboardingB)).resolves.toMatchObject({

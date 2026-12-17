@@ -2,14 +2,37 @@
 id: authentication
 title: Authentication
 sidebar_label: Authentication
-description: Which routes need a credential, how an operator's session and permissions are checked, and how provider callbacks are verified.
+description: Which routes need a credential, how the onboarding flow is keyed by an organisation API key, how an operator's session and permissions are checked, and how provider callbacks are verified.
 ---
 
-→ Three audiences, three postures. The onboarding flow is open and keyed by the onboarding id, the admin surface requires an operator's session cookie and the permission its route names, and a provider callback is verified with the HMAC recipe its connector adapter declares.
+→ Three audiences, three postures. The onboarding flow requires an organisation API key from your backend, the admin surface requires an operator's session cookie and the permission its route names, and a provider callback is verified with the HMAC recipe its connector adapter declares.
 
-## The onboarding flow is unauthenticated
+## The onboarding flow requires an organisation API key
 
-An end customer holds no operator identity, so `POST /v1/onboardings`, the state, submit and document routes carry no credential. The onboarding id is the only handle: it is a capability, and a client that has it can drive that onboarding. Do not log it, do not put it in analytics, and let only the client that owns the onboarding see it.
+Your backend authenticates `POST /v1/onboardings`, `GET /v1/onboardings/{id}/state`, `POST /v1/onboardings/{id}/submit`, `POST /v1/onboardings/{id}/documents` and `POST /v1/onboardings/{id}/documents/{documentId}/complete` with an organisation API key in the `x-api-key` header. An organisation admin creates the key in the admin panel under Admin → API keys; its value is shown once, so store it at creation.
+
+```http
+x-api-key: <organisation API key>
+```
+
+A missing, blank, unknown, revoked or disabled key all answer the same way, so a caller cannot tell which one it sent:
+
+```bash
+$ curl -i -X POST http://localhost:3000/v1/onboardings \
+    -H 'Content-Type: application/json' -d '{"workflowId":"base"}'
+HTTP/1.1 401 Unauthorized
+Content-Type: application/json; charset=utf-8
+
+{"code":"API_KEY_REQUIRED","message":"A valid organization API key is required."}
+```
+
+A key-store outage currently answers the same `401 API_KEY_REQUIRED`, so it cannot be told apart from a bad key. `503 AUTH_UNAVAILABLE` is the engine's answer only when the key check itself fails unexpectedly.
+
+The key belongs to one organisation, and an onboarding started with it belongs to that organisation. An onboarding of another organisation answers exactly like one that does not exist: `404 ONBOARDING_NOT_FOUND` on the state and submit routes, `404 DOCUMENT_UPLOAD_NOT_FOUND` on the document routes.
+
+Keep the key on your backend or BFF. The engine's CORS policy does not allow the `x-api-key` header, so a browser cannot send it, and a key shipped in a front end is public. Your front end talks to your backend, which calls the engine. The onboarding id remains the handle for one onboarding; do not log it or put it in analytics.
+
+With `ADMIN_AUTH_ENABLED=false`, which the engine refuses when `NODE_ENV=production`, the check is skipped. `POST /v1/onboardings` creates the onboarding in the default organisation; the other four routes are unscoped and serve any onboarding by id. Webhooks, health, `GET /v1/openapi.json` and the admin routes are not affected.
 
 ## Admin routes require a session
 
@@ -19,7 +42,7 @@ Every route under `/v1/admin/` and the operator routes on onboardings (`GET /v1/
 Cookie: better-auth.session_token=<session cookie>
 ```
 
-There is no bearer token, and an API key never signs in: organization API keys exist, and organization admins create and revoke them in the admin panel (ADR 0073), but no route checks them yet and the admin routes still need an operator session. A service calling admin routes needs an operator account of its own. A browser front end must be served from, or be same-site with, the engine and send credentials; the engine answers cross-origin calls only for `ADMIN_PANEL_ORIGIN`.
+There is no bearer token, and an API key never signs in: organisation API keys authenticate the onboarding flow only, and the admin routes still need an operator session. A service calling admin routes needs an operator account of its own. A browser front end must be served from, or be same-site with, the engine and send credentials; the engine answers cross-origin calls only for `ADMIN_PANEL_ORIGIN`.
 
 ### Who may sign in
 

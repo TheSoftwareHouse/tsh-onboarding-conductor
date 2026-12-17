@@ -4,11 +4,13 @@ import type { INestApplication } from '@nestjs/common';
 import { DocumentBuilder, SwaggerModule, type OpenAPIObject } from '@nestjs/swagger';
 import type { SchemaObject } from '@nestjs/swagger/dist/interfaces/open-api-spec.interface';
 import { getCompiledWorkflowJsonSchema, getWorkflowJsonSchema } from '@tsh/ddl-schema';
+import { CONSUMER_API_KEY_HEADER } from '../auth/consumer-api-key-verifier.port';
 import { API_ENUMS } from './api-enums';
 import { embedJsonSchemaDocument } from './json-schema-components';
 import { toOpenApi31Dialect } from './openapi-dialect';
 import {
   ADMIN_SESSION_AUTH,
+  CONSUMER_API_KEY_AUTH,
   API_ERROR_SCHEMA,
   API_TAGS,
   JSON_VALUE_SCHEMA,
@@ -31,14 +33,19 @@ onboardings against them and drives connectors, provider callbacks and client we
 
 ## Audiences
 
-- **Onboarding flow.** The end customer's own onboarding. Unauthenticated: the onboarding id is
-  the only handle, so treat it as a capability.
+- **Onboarding flow.** The end customer's own onboarding, driven by the consumer's backend or BFF
+  with the organization's API key. Never call it from a browser.
 - **Admin.** The operator surface the admin panel is built on. Every operation requires an admin
   session cookie (see *Authentication*).
 - **Provider callbacks.** Where a connector's provider posts an asynchronous result, authenticated
   by the HMAC recipe the connector adapter declares.
 
 ## Authentication
+
+Onboarding flow operations carry the \`${CONSUMER_API_KEY_AUTH}\` security requirement: the organization's
+API key in the \`${CONSUMER_API_KEY_HEADER}\` header. A missing, unknown, revoked or disabled key is answered
+with \`401\` \`API_KEY_REQUIRED\`, and another organization's onboarding with the same \`404\` as an unknown
+id. With \`ADMIN_AUTH_ENABLED=false\` the key is not checked outside production.
 
 Admin operations carry the \`${ADMIN_SESSION_AUTH}\` security requirement: the httpOnly session
 cookie better-auth sets when an operator signs in under \`/v1/auth\`. A missing or expired session is
@@ -189,6 +196,18 @@ export function buildOpenApiDocument(app: INestApplication): OpenAPIObject {
           'production, the guard is skipped and no session is needed.',
       },
       ADMIN_SESSION_AUTH,
+    )
+    .addApiKey(
+      {
+        type: 'apiKey',
+        in: 'header',
+        name: CONSUMER_API_KEY_HEADER,
+        description:
+          "An organization API key from Admin → API keys. It is for the consumer's backend or " +
+          'BFF, never a browser. With `ADMIN_AUTH_ENABLED=false`, a local-only setting the ' +
+          'engine refuses in production, the key is not checked.',
+      },
+      CONSUMER_API_KEY_AUTH,
     );
 
   for (const tag of Object.values(API_TAGS)) {

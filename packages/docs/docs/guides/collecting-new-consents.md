@@ -49,6 +49,7 @@ Start the workflow with the customer's ID:
 
 ```bash
 $ curl -X POST localhost:3000/v1/onboardings \
+    -H 'x-api-key: <organisation API key>' \
     -H 'Content-Type: application/json' \
     -d '{"workflowId":"reconsent-terms","customerId":"<customer id>"}'
 ```

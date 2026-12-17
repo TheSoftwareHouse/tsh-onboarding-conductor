@@ -26,6 +26,7 @@ import {
 import { AgreementNotPublishedException } from '../agreements/errors/agreement-not-published.exception';
 import { ApiFailureAuditFilter } from '../audit/api-failure-audit.filter';
 import { AdminRoute } from '../auth/admin-route.decorator';
+import { ConsumerOrganization, ConsumerRoute } from '../auth/consumer-route.decorator';
 import { resolveOperatorId, type AdminAuthenticatedRequest } from '../auth/admin-session.guard';
 import { PendingConnectorReconcileUnsupportedException } from '../connectors/errors/pending-connector-reconcile-unsupported.exception';
 import { ConnectorNotConfiguredException } from '../connectors/errors/connector-not-configured.exception';
@@ -145,6 +146,7 @@ export class OnboardingsController {
   ) {}
 
   @Post()
+  @ConsumerRoute()
   @ApiTags(API_TAGS.onboardingFlow.name)
   @ApiOperation({
     operationId: 'startOnboarding',
@@ -172,11 +174,15 @@ export class OnboardingsController {
     BusinessExternalIdNotAcceptedException,
     BusinessExternalIdTakenException,
   )
-  start(@Body() dto: CreateOnboardingDto): Promise<CreateOnboardingResponseDto> {
-    return this.onboardingsService.start(dto);
+  start(
+    @Body() dto: CreateOnboardingDto,
+    @ConsumerOrganization() organizationId: string | null,
+  ): Promise<CreateOnboardingResponseDto> {
+    return this.onboardingsService.start(dto, organizationId);
   }
 
   @Post(':id/submit')
+  @ConsumerRoute()
   @ApiTags(API_TAGS.onboardingFlow.name)
   @ApiOperation({
     operationId: 'submitOnboardingStep',
@@ -221,11 +227,13 @@ export class OnboardingsController {
   submit(
     @Param('id') id: string,
     @Body(new DynamicSubmitBodyPipe()) body: SubmitOnboardingDto,
+    @ConsumerOrganization() organizationId: string | null,
   ): Promise<SubmitOnboardingResponseDto> {
-    return this.onboardingsService.submit(id, body);
+    return this.onboardingsService.submit(id, body, undefined, organizationId);
   }
 
   @Post(':id/documents')
+  @ConsumerRoute()
   @ApiTags(API_TAGS.onboardingFlow.name)
   @ApiOperation({
     operationId: 'reserveDocumentUpload',
@@ -250,11 +258,13 @@ export class OnboardingsController {
   reserveDocumentUpload(
     @Param('id') id: string,
     @Body() dto: ReserveDocumentUploadDto,
+    @ConsumerOrganization() organizationId: string | null,
   ): Promise<ReserveDocumentUploadResponseDto> {
-    return this.documentUploadService.reserveDocumentUpload(id, dto);
+    return this.documentUploadService.reserveDocumentUpload(id, dto, organizationId);
   }
 
   @Post(':id/documents/:documentId/complete')
+  @ConsumerRoute()
   @ApiTags(API_TAGS.onboardingFlow.name)
   @ApiOperation({
     operationId: 'completeDocumentUpload',
@@ -289,9 +299,10 @@ export class OnboardingsController {
     @Param('id') id: string,
     @Param('documentId') documentId: string,
     @Body(new EmptyJsonBodyPipe()) body: Record<string, never>,
+    @ConsumerOrganization() organizationId: string | null,
   ): Promise<CompleteDocumentUploadResponseDto> {
     void body;
-    return this.documentUploadService.completeDocumentUpload(id, documentId);
+    return this.documentUploadService.completeDocumentUpload(id, documentId, organizationId);
   }
 
   // An operator's decision on someone else's onboarding, so it sits behind the same guard as the
@@ -338,6 +349,7 @@ export class OnboardingsController {
   }
 
   @Get(':id/state')
+  @ConsumerRoute()
   @ApiTags(API_TAGS.onboardingFlow.name)
   @ApiOperation({
     operationId: 'getOnboardingState',
@@ -353,13 +365,16 @@ export class OnboardingsController {
     description: 'The current state and, unless terminal, the step to render.',
   })
   @ApiErrorResponses(OnboardingNotFoundException, ...WORKFLOW_RESOLUTION_ERRORS)
-  getState(@Param('id') id: string): Promise<OnboardingStateResponseDto> {
-    return this.onboardingStateService.getState(id);
+  getState(
+    @Param('id') id: string,
+    @ConsumerOrganization() organizationId: string | null,
+  ): Promise<OnboardingStateResponseDto> {
+    return this.onboardingStateService.getState(id, organizationId);
   }
 
-  // Admin read surface. The end user's own POST handlers above and `:id/state` stay public: they
-  // serve the onboarding flow, which has no operator identity. `review` and everything below are
-  // guarded, so the guard is stated per route rather than on the controller.
+  // Admin read surface. The onboarding flow's handlers above (`@ConsumerRoute()`) take the
+  // organization's API key and have no operator identity. `review` and everything below are
+  // guarded by an operator session, so each guard is stated per route rather than on the controller.
   @Get('/')
   @AdminRoute({ resource: 'onboarding', action: 'read' })
   @ApiTags(API_TAGS.adminOnboardings.name)

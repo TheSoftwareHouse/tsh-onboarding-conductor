@@ -12,6 +12,12 @@ import { FIXTURE_WORKFLOWS_DIR } from '../src/workflows/workflow-roots';
 import { exceptionFactory } from '../src/validation/validation-exception.factory';
 import { startE2eServer } from './e2e-server';
 import { createOperator, deleteOperators, type Operator } from './admin-session.support';
+import {
+  CONSUMER_API_KEY_HEADER,
+  createDefaultOrganizationApiKey,
+  deleteConsumerApiKeys,
+  type ConsumerApiKey,
+} from './consumer-api-key.support';
 
 const FAMILY_PREFIX = 'publishing-e2e-';
 const FLOW_ID = `${FAMILY_PREFIX}flow`;
@@ -109,6 +115,8 @@ describe('Admin workflow publishing (e2e)', () => {
     app = undefined;
   };
 
+  let consumerKey: ConsumerApiKey;
+
   const http = () => request(app!.getHttpServer());
   const authed = (req: request.Test): request.Test => req.set('Cookie', operator.cookie);
   const createDraft = (body: unknown) =>
@@ -198,12 +206,14 @@ describe('Admin workflow publishing (e2e)', () => {
     await startApp();
 
     operator = await createOperator(app!, { platformRole: 'superadmin', twoFactor: true });
+    consumerKey = await createDefaultOrganizationApiKey(app!);
   });
 
   afterAll(async () => {
     if (dataSource?.isInitialized) {
       await purgeFamilies();
       await dataSource.query('DELETE FROM agreements WHERE key = $1', [AGREEMENT_KEY]);
+      await deleteConsumerApiKeys(app!);
       await deleteOperators(app!);
     }
 
@@ -273,6 +283,7 @@ describe('Admin workflow publishing (e2e)', () => {
     it('starts an unpinned onboarding on the published version', async () => {
       const response = await http()
         .post('/v1/onboardings')
+        .set(CONSUMER_API_KEY_HEADER, consumerKey.key)
         .send({ workflowId: FLOW_ID })
         .expect(201);
 

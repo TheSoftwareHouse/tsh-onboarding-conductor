@@ -7,6 +7,7 @@ import request from 'supertest';
 import { DataSource, In, MoreThanOrEqual } from 'typeorm';
 import { startE2eServer } from './e2e-server';
 import { createOperator, deleteOperators, type Operator } from './admin-session.support';
+import { CONSUMER_API_KEY_HEADER } from './consumer-api-key.support';
 
 process.env.NODE_ENV = 'test';
 process.env.MODE = 'api-only';
@@ -204,7 +205,7 @@ describe('Organisation API keys (e2e)', () => {
     expect(rows[0].rateLimitEnabled).toBe(false);
 
     // Key sessions are off: a key is not an operator and must not reach the admin API.
-    await http().get('/v1/admin/session').set('x-api-key', created.key).expect(401);
+    await http().get('/v1/admin/session').set(CONSUMER_API_KEY_HEADER, created.key).expect(401);
   });
 
   it('revokes one key immediately and leaves the others verifying', async () => {

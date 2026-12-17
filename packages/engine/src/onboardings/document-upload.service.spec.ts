@@ -158,11 +158,15 @@ describe('DocumentUploadService', () => {
     const onboarding = createOnboarding();
     const harness = createHarness(onboarding, {}, {}, null);
 
-    const result = await harness.service.reserveDocumentUpload(onboarding.id, {
-      field: 'identityDocument',
-      contentType: 'image/png',
-      sizeBytes: 256,
-    });
+    const result = await harness.service.reserveDocumentUpload(
+      onboarding.id,
+      {
+        field: 'identityDocument',
+        contentType: 'image/png',
+        sizeBytes: 256,
+      },
+      null,
+    );
 
     expect(result.documentId).toEqual(expect.any(String));
     expect(result.upload).toEqual({
@@ -215,11 +219,15 @@ describe('DocumentUploadService', () => {
       null,
     );
 
-    await harness.service.reserveDocumentUpload(onboarding.id, {
-      field: 'identityDocument',
-      contentType: 'image/png',
-      sizeBytes: 16 * 1024 * 1024,
-    });
+    await harness.service.reserveDocumentUpload(
+      onboarding.id,
+      {
+        field: 'identityDocument',
+        contentType: 'image/png',
+        sizeBytes: 16 * 1024 * 1024,
+      },
+      null,
+    );
 
     expect(harness.objectStoragePort.issueUploadTicket).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -257,11 +265,15 @@ describe('DocumentUploadService', () => {
     );
 
     await expect(
-      harness.service.reserveDocumentUpload(onboarding.id, {
-        field: 'identityDocument',
-        contentType: 'image/png',
-        sizeBytes: 2048,
-      }),
+      harness.service.reserveDocumentUpload(
+        onboarding.id,
+        {
+          field: 'identityDocument',
+          contentType: 'image/png',
+          sizeBytes: 2048,
+        },
+        null,
+      ),
     ).rejects.toMatchObject({
       response: {
         code: 'INVALID_DOCUMENT_UPLOAD',
@@ -282,11 +294,15 @@ describe('DocumentUploadService', () => {
     const harness = createHarness(onboarding, {}, workflowRegistryService, null);
 
     await expect(
-      harness.service.reserveDocumentUpload(onboarding.id, {
-        field: 'identityDocument',
-        contentType: 'image/png',
-        sizeBytes: 0,
-      }),
+      harness.service.reserveDocumentUpload(
+        onboarding.id,
+        {
+          field: 'identityDocument',
+          contentType: 'image/png',
+          sizeBytes: 0,
+        },
+        null,
+      ),
     ).rejects.toMatchObject({
       response: {
         code: 'INVALID_DOCUMENT_UPLOAD',
@@ -322,11 +338,15 @@ describe('DocumentUploadService', () => {
       null,
     );
 
-    await harness.service.reserveDocumentUpload(onboarding.id, {
-      field: 'identityDocument',
-      contentType: 'image/png',
-      sizeBytes: Number.MAX_SAFE_INTEGER,
-    });
+    await harness.service.reserveDocumentUpload(
+      onboarding.id,
+      {
+        field: 'identityDocument',
+        contentType: 'image/png',
+        sizeBytes: Number.MAX_SAFE_INTEGER,
+      },
+      null,
+    );
 
     expect(harness.objectStoragePort.issueUploadTicket).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -343,11 +363,15 @@ describe('DocumentUploadService', () => {
     const harness = createHarness(onboarding, {}, workflowRegistryService, null);
 
     await expect(
-      harness.service.reserveDocumentUpload(onboarding.id, {
-        field: 'identityDocument',
-        contentType: 'image/png',
-        sizeBytes: Number.MAX_SAFE_INTEGER + 1,
-      }),
+      harness.service.reserveDocumentUpload(
+        onboarding.id,
+        {
+          field: 'identityDocument',
+          contentType: 'image/png',
+          sizeBytes: Number.MAX_SAFE_INTEGER + 1,
+        },
+        null,
+      ),
     ).rejects.toMatchObject({
       response: {
         code: 'INVALID_DOCUMENT_UPLOAD',
@@ -394,11 +418,15 @@ describe('DocumentUploadService', () => {
       },
     });
 
-    const result = await harness.service.reserveDocumentUpload(onboarding.id, {
-      field: 'identityDocument',
-      contentType: 'application/zip',
-      sizeBytes: 256,
-    });
+    const result = await harness.service.reserveDocumentUpload(
+      onboarding.id,
+      {
+        field: 'identityDocument',
+        contentType: 'application/zip',
+        sizeBytes: 256,
+      },
+      null,
+    );
 
     expect(result.upload.fields['Content-Type']).toBe('application/zip');
     expect(harness.onboardingDocumentsRepository.createPendingReservation).toHaveBeenCalledWith(
@@ -446,11 +474,15 @@ describe('DocumentUploadService', () => {
     });
 
     await expect(
-      harness.service.reserveDocumentUpload(onboarding.id, {
-        field: 'identityDocument',
-        contentType: 'application/zip',
-        sizeBytes: 256,
-      }),
+      harness.service.reserveDocumentUpload(
+        onboarding.id,
+        {
+          field: 'identityDocument',
+          contentType: 'application/zip',
+          sizeBytes: 256,
+        },
+        null,
+      ),
     ).rejects.toMatchObject({
       response: {
         code: 'INVALID_DOCUMENT_UPLOAD',
@@ -472,11 +504,15 @@ describe('DocumentUploadService', () => {
     ).mockRejectedValueOnce(error);
 
     await expect(
-      harness.service.reserveDocumentUpload(onboarding.id, {
-        field: 'identityDocument',
-        contentType: 'image/png',
-        sizeBytes: 256,
-      }),
+      harness.service.reserveDocumentUpload(
+        onboarding.id,
+        {
+          field: 'identityDocument',
+          contentType: 'image/png',
+          sizeBytes: 256,
+        },
+        null,
+      ),
     ).rejects.toBe(error);
 
     expect(harness.objectStoragePort.issueUploadTicket).toHaveBeenCalled();
@@ -491,11 +527,15 @@ describe('DocumentUploadService', () => {
     const harness = createHarness(onboarding, {}, {}, pending);
 
     await expect(
-      harness.service.reserveDocumentUpload(onboarding.id, {
-        field: 'identityDocument',
-        contentType: 'image/png',
-        sizeBytes: 256,
-      }),
+      harness.service.reserveDocumentUpload(
+        onboarding.id,
+        {
+          field: 'identityDocument',
+          contentType: 'image/png',
+          sizeBytes: 256,
+        },
+        null,
+      ),
     ).rejects.toMatchObject({
       response: {
         code: 'DOCUMENT_UPLOAD_CONFLICT',
@@ -516,11 +556,15 @@ describe('DocumentUploadService', () => {
     });
     const harness = createHarness(onboarding, {}, {}, pending);
 
-    await harness.service.reserveDocumentUpload(onboarding.id, {
-      field: 'identityDocument',
-      contentType: 'image/png',
-      sizeBytes: 256,
-    });
+    await harness.service.reserveDocumentUpload(
+      onboarding.id,
+      {
+        field: 'identityDocument',
+        contentType: 'image/png',
+        sizeBytes: 256,
+      },
+      null,
+    );
 
     expect(harness.objectStoragePort.deleteStagedObject).toHaveBeenCalledWith({
       objectKey: 'onboardings/stale/staged',
@@ -530,6 +574,36 @@ describe('DocumentUploadService', () => {
       pending,
     );
     expect(harness.onboardingDocumentsRepository.createPendingReservation).toHaveBeenCalledTimes(1);
+  });
+
+  it('answers another organization onboarding as an unknown id on reserve', async () => {
+    const harness = createHarness(createOnboarding({ organizationId: 'org_a' }), {}, {}, null);
+
+    await expect(
+      harness.service.reserveDocumentUpload(
+        '01912345-6789-7abc-8def-0123456789ab',
+        { field: 'identityDocument', contentType: 'image/png', sizeBytes: 256 },
+        'org_b',
+      ),
+    ).rejects.toMatchObject({ response: { code: 'DOCUMENT_UPLOAD_NOT_FOUND' }, status: 404 });
+
+    expect(harness.objectStoragePort.issueUploadTicket).not.toHaveBeenCalled();
+    expect((harness.service['dataSource'] as DataSource).transaction).not.toHaveBeenCalled();
+  });
+
+  it('answers another organization onboarding as an unknown id on complete, before inspecting storage', async () => {
+    const onboarding = createOnboarding({ organizationId: 'org_a' });
+    const reservation = createPendingDocumentReservation({
+      expiresAt: new Date(Date.now() + 60_000),
+    });
+    const harness = createHarness(onboarding, {}, {}, reservation);
+
+    await expect(
+      harness.service.completeDocumentUpload(onboarding.id, reservation.id, 'org_b'),
+    ).rejects.toMatchObject({ response: { code: 'DOCUMENT_UPLOAD_NOT_FOUND' }, status: 404 });
+
+    expect(harness.objectStoragePort.inspectStagedObject).not.toHaveBeenCalled();
+    expect(harness.onboardingDocumentsRepository.markCompleted).not.toHaveBeenCalled();
   });
 
   it('rejects foreign reservation completion before inspecting storage or mutating document state', async () => {
@@ -543,7 +617,7 @@ describe('DocumentUploadService', () => {
     const harness = createHarness(onboarding, {}, {}, foreignReservation);
 
     await expect(
-      harness.service.completeDocumentUpload(onboarding.id, foreignReservation.id),
+      harness.service.completeDocumentUpload(onboarding.id, foreignReservation.id, null),
     ).rejects.toMatchObject({
       response: {
         code: 'DOCUMENT_UPLOAD_NOT_FOUND',
@@ -573,7 +647,11 @@ describe('DocumentUploadService', () => {
     });
     const harness = createHarness(onboarding, {}, {}, reservation);
 
-    const result = await harness.service.completeDocumentUpload(onboarding.id, reservation.id);
+    const result = await harness.service.completeDocumentUpload(
+      onboarding.id,
+      reservation.id,
+      null,
+    );
 
     expect(result).toEqual({ documentId: reservation.id });
     expect(harness.objectStoragePort.inspectStagedObject).toHaveBeenCalledWith({
@@ -629,7 +707,7 @@ describe('DocumentUploadService', () => {
     });
 
     await expect(
-      harness.service.completeDocumentUpload(onboarding.id, reservation.id),
+      harness.service.completeDocumentUpload(onboarding.id, reservation.id, null),
     ).rejects.toMatchObject({
       response: {
         code: 'INVALID_DOCUMENT_UPLOAD',
@@ -646,11 +724,15 @@ describe('DocumentUploadService', () => {
     const harness = createHarness(undefined, {}, {}, null);
 
     await expect(
-      harness.service.reserveDocumentUpload('01912345-6789-7abc-8def-0123456789ab', {
-        field: 'identityDocument',
-        contentType: 'image/png',
-        sizeBytes: 256,
-      }),
+      harness.service.reserveDocumentUpload(
+        '01912345-6789-7abc-8def-0123456789ab',
+        {
+          field: 'identityDocument',
+          contentType: 'image/png',
+          sizeBytes: 256,
+        },
+        null,
+      ),
     ).rejects.toMatchObject({
       response: {
         code: 'DOCUMENT_UPLOAD_NOT_FOUND',
@@ -673,11 +755,15 @@ describe('DocumentUploadService', () => {
     );
 
     await expect(
-      harness.service.reserveDocumentUpload(onboarding.id, {
-        field: 'identityDocument',
-        contentType: 'image/png',
-        sizeBytes: 256,
-      }),
+      harness.service.reserveDocumentUpload(
+        onboarding.id,
+        {
+          field: 'identityDocument',
+          contentType: 'image/png',
+          sizeBytes: 256,
+        },
+        null,
+      ),
     ).rejects.toMatchObject({
       response: {
         code: 'DOCUMENT_UPLOAD_NOT_FOUND',
@@ -707,7 +793,7 @@ describe('DocumentUploadService', () => {
     );
 
     await expect(
-      harness.service.completeDocumentUpload(onboarding.id, reservation.id),
+      harness.service.completeDocumentUpload(onboarding.id, reservation.id, null),
     ).rejects.toMatchObject({
       response: {
         code: 'DOCUMENT_UPLOAD_NOT_FOUND',
@@ -756,7 +842,11 @@ describe('DocumentUploadService', () => {
       detectedMimeType: 'application/zip',
     });
 
-    const result = await harness.service.completeDocumentUpload(onboarding.id, reservation.id);
+    const result = await harness.service.completeDocumentUpload(
+      onboarding.id,
+      reservation.id,
+      null,
+    );
 
     expect(result).toEqual({ documentId: reservation.id });
     expect(harness.objectStoragePort.promoteInspectedObject).toHaveBeenCalledWith(
@@ -797,7 +887,7 @@ describe('DocumentUploadService', () => {
     });
 
     await expect(
-      harness.service.completeDocumentUpload(onboarding.id, reservation.id),
+      harness.service.completeDocumentUpload(onboarding.id, reservation.id, null),
     ).rejects.toMatchObject({
       response: {
         code: 'INVALID_DOCUMENT_UPLOAD',
@@ -848,7 +938,7 @@ describe('DocumentUploadService', () => {
     });
 
     await expect(
-      harness.service.completeDocumentUpload(onboarding.id, reservation.id),
+      harness.service.completeDocumentUpload(onboarding.id, reservation.id, null),
     ).resolves.toEqual({ documentId: reservation.id });
 
     expect(harness.objectStoragePort.promoteInspectedObject).toHaveBeenCalled();
@@ -898,7 +988,7 @@ describe('DocumentUploadService', () => {
     });
 
     await expect(
-      harness.service.completeDocumentUpload(onboarding.id, reservation.id),
+      harness.service.completeDocumentUpload(onboarding.id, reservation.id, null),
     ).rejects.toMatchObject({
       response: {
         code: 'INVALID_DOCUMENT_UPLOAD',
@@ -949,7 +1039,7 @@ describe('DocumentUploadService', () => {
     });
 
     await expect(
-      harness.service.completeDocumentUpload(onboarding.id, reservation.id),
+      harness.service.completeDocumentUpload(onboarding.id, reservation.id, null),
     ).rejects.toMatchObject({
       response: {
         code: 'INVALID_DOCUMENT_UPLOAD',
@@ -1000,7 +1090,7 @@ describe('DocumentUploadService', () => {
     });
 
     await expect(
-      harness.service.completeDocumentUpload(onboarding.id, reservation.id),
+      harness.service.completeDocumentUpload(onboarding.id, reservation.id, null),
     ).rejects.toMatchObject({
       response: {
         code: 'INVALID_DOCUMENT_UPLOAD',
@@ -1032,7 +1122,7 @@ describe('DocumentUploadService', () => {
     });
 
     await expect(
-      harness.service.completeDocumentUpload(onboarding.id, reservation.id),
+      harness.service.completeDocumentUpload(onboarding.id, reservation.id, null),
     ).rejects.toMatchObject({
       response: {
         code: 'INVALID_DOCUMENT_UPLOAD',
@@ -1064,7 +1154,7 @@ describe('DocumentUploadService', () => {
     });
 
     await expect(
-      harness.service.completeDocumentUpload(onboarding.id, reservation.id),
+      harness.service.completeDocumentUpload(onboarding.id, reservation.id, null),
     ).rejects.toMatchObject({
       response: {
         code: 'INVALID_DOCUMENT_UPLOAD',
@@ -1100,7 +1190,7 @@ describe('DocumentUploadService', () => {
     );
 
     await expect(
-      harness.service.completeDocumentUpload(onboarding.id, reservation.id),
+      harness.service.completeDocumentUpload(onboarding.id, reservation.id, null),
     ).rejects.toThrow('db write failed');
 
     expect(harness.objectStoragePort.deleteStagedObject).toHaveBeenCalledWith({
@@ -1127,7 +1217,7 @@ describe('DocumentUploadService', () => {
     });
 
     await expect(
-      harness.service.completeDocumentUpload(onboarding.id, reservation.id),
+      harness.service.completeDocumentUpload(onboarding.id, reservation.id, null),
     ).rejects.toMatchObject({
       response: {
         code: 'INVALID_DOCUMENT_UPLOAD',
@@ -1154,7 +1244,7 @@ describe('DocumentUploadService', () => {
     );
 
     await expect(
-      harness.service.completeDocumentUpload(onboarding.id, reservation.id),
+      harness.service.completeDocumentUpload(onboarding.id, reservation.id, null),
     ).rejects.toMatchObject({
       response: {
         code: 'INVALID_DOCUMENT_UPLOAD',
@@ -1181,7 +1271,7 @@ describe('DocumentUploadService', () => {
     );
 
     await expect(
-      harness.service.completeDocumentUpload(onboarding.id, reservation.id),
+      harness.service.completeDocumentUpload(onboarding.id, reservation.id, null),
     ).rejects.toMatchObject({
       response: {
         code: 'INVALID_DOCUMENT_UPLOAD',
@@ -1206,7 +1296,7 @@ describe('DocumentUploadService', () => {
     (harness.objectStoragePort.inspectStagedObject as jest.Mock).mockRejectedValueOnce(unexpected);
 
     await expect(
-      harness.service.completeDocumentUpload(onboarding.id, reservation.id),
+      harness.service.completeDocumentUpload(onboarding.id, reservation.id, null),
     ).rejects.toBe(unexpected);
 
     expect(harness.objectStoragePort.promoteInspectedObject).not.toHaveBeenCalled();

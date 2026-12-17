@@ -14,6 +14,7 @@ import type { AuthMailer } from '../auth-mailer';
 import { findPlatformRoleChange } from '../domain/superadmin-membership';
 import type { SuperadminMembershipService } from '../superadmin-membership.service';
 import { findActiveOrganizationId } from './active-organization.hook';
+import { ORGANIZATION_KEY_CONFIG_ID } from './better-auth.tokens';
 import {
   auditAuthChange,
   auditPasswordReset,
@@ -544,7 +545,7 @@ export async function createBetterAuth(
       }),
       apiKey.apiKey([
         {
-          configId: 'organization',
+          configId: ORGANIZATION_KEY_CONFIG_ID,
           // Owned by the organisation, not a user: the plugin then checks the caller's member role
           // against `apiKey:*` (held by admins only) on create, list, update and delete.
           references: 'organization',

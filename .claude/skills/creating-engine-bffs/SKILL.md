@@ -6,13 +6,13 @@ description: "Builds and extends the backend-for-frontend that fronts the engine
 # Building a BFF against the engine API
 
 The engine exposes the onboarding flow over HTTP, but not to a browser: CORS allows exactly one
-origin and does not allow `POST` at all, and the customer-facing routes carry no authentication.
-A BFF is the service that closes both gaps — it calls the engine server-side and is the only place
-authorization exists. `packages/demo-bff` is that service and is an **empty placeholder today**:
+origin and no `x-api-key` header, and the customer-facing routes require the organisation's API key
+in that header. A BFF is the service that closes both gaps — it calls the engine server-side, holds
+the key as a server secret, and is the only place end-user authorization exists. `packages/demo-bff` is that service and is an **empty placeholder today**:
 name and version, no source, and no earlier skeleton in git history to recover.
 
 The expensive mistake is writing the engine client from memory of what an onboarding API "should"
-look like: a service-secret header the engine never reads, a `/history` route that does not exist,
+look like: an `x-engine-service-secret` header (the engine checks `x-api-key`), a `/history` route that does not exist,
 and admin reads that sit behind a better-auth admin session everywhere except a developer machine. Take the scaffold
 from `packages/engine`, the one NestJS service in the repository, and the contract from the live
 controller and the OpenAPI document.
@@ -36,14 +36,21 @@ panel, or the browser client that calls the BFF. Connector credentials are never
 Each of these is verified against a running engine, and every one of them is a mistake the engine
 lets you make quietly.
 
-- **A browser cannot call the engine, even from the allowed origin.** The preflight answers
-  `Access-Control-Allow-Methods: GET,PUT,PATCH,DELETE,OPTIONS` — no `POST` — and the origin
-  allowlist is `ADMIN_PANEL_ORIGIN` alone. Requests with no `Origin` header are allowed, which is
-  what makes a server-side BFF work. Do not "fix" this by widening engine CORS.
-- **The customer-facing routes have no authentication whatsoever.** Nothing in the engine reads a
-  service secret or an `x-engine-service-secret` header, and the spec's API-key scheme was never
-  built — do not invent one. Anyone who can reach the engine can drive any onboarding by id, so
-  the engine must not be publicly routable and the BFF owns every authorization decision.
+- **A browser cannot call the engine, even from the allowed origin.** The origin allowlist is
+  `ADMIN_PANEL_ORIGIN` alone and `Access-Control-Allow-Headers` is `Content-Type` only, so a browser
+  can never send `x-api-key`. Requests with no `Origin` header are allowed, which is what makes a
+  server-side BFF work. Do not "fix" this by widening engine CORS.
+- **The customer-facing routes require the organisation's API key in `x-api-key`.** It covers start,
+  `/state`, submit, document reservation and document completion. An organisation admin creates the
+  key in the admin panel (Admin → API keys) and it is shown once. A missing, blank, unknown, revoked
+  or disabled key answers `401 API_KEY_REQUIRED`, and so does a key-store outage today (it is
+  indistinguishable from a bad key). `503 AUTH_UNAVAILABLE` appears only if the key check itself fails
+  unexpectedly. The key is a server secret: it lives in the BFF's validated `AppConfig`
+  and is never forwarded to the browser. Another organisation's onboarding answers `404` like an
+  unknown id (`ONBOARDING_NOT_FOUND`, or `DOCUMENT_UPLOAD_NOT_FOUND` on the document routes). With
+  `ADMIN_AUTH_ENABLED=false` (refused in production) the key is not checked, so a local `200` without
+  the header proves nothing. The key authenticates the BFF to the engine; the BFF still owns every
+  end-user authorization decision.
 - **Only `/state` is a customer-facing read, and locally the engine will not stop you proving
   otherwise.** `GET /v1/onboardings/:id`, `/:id/transitions` and `/:id/agreements` sit behind
   `AdminSessionGuard` (a better-auth session cookie, never a bearer token), but `.env.dist` ships `ADMIN_AUTH_ENABLED=false`, so they answer `200` on a
@@ -111,6 +118,7 @@ lets you make quietly.
 | MUST     | Scaffold from `packages/engine`'s own package files — its `package.json` scripts, `tsconfig.json`, `nest-cli.json`, `jest.config.cjs` and `Dockerfile` — and take the contract from the live controller and the OpenAPI document, never from memory of another onboarding API. |
 | MUST     | Declare configuration as fields on one `AppConfig` class validated at startup, as `packages/engine/CLAUDE.md` requires. No hand-rolled config loader, no silent defaults.                                                                                                      |
 | NEVER    | Read `process.env` in feature code, or fall back silently when a required variable is missing.                                                                                                                                                                                 |
+| NEVER    | Send the organisation API key to a browser, log it, or commit it. It is read from `AppConfig` and sent as `x-api-key` on every engine call a customer journey makes.                                                                                                           |
 | MUST     | Handle both engine error shapes: `{code, message}` and the `ValidationPipe`'s `{message: string[], error, statusCode}`. A response with no `code` is the BFF's own bad request, never a customer-facing message.                                                               |
 | MUST     | Give the BFF its own two-tier errors — `*.exception.ts` for client-facing, `*.error.ts` for internal — each owning a fixed `{code, message}`. Never re-throw an engine payload unchanged.                                                                                      |
 | NEVER    | Forward an engine 5xx or a transport failure to the caller as-is. An engine that is down is the BFF's `502`, not the customer's `500`.                                                                                                                                         |
@@ -125,7 +133,7 @@ lets you make quietly.
 
 | Reference                                                     | Load when                                                                        | Covers                                                                                                                                                                                                                                                               |
 | ------------------------------------------------------------- | -------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| [Public API contract](references/public-api-contract.md)      | Before writing or changing any call into the engine, every time                  | Every route with its auth, request and response shape; the `/state` descriptor field by field; the error-code table; the webhook payload                                                                                                                             |
+| [Public API contract](references/public-api-contract.md)      | Before writing or changing any call into the engine, every time                  | Every route with its auth, request and response shape; the API-key refusals; the `/state` descriptor field by field; the error-code table; the webhook payload                                                                                                       |
 | [Journey walkthrough](references/journey-walkthrough.md)      | Proving a BFF against a running engine, or reproducing a failure by hand         | A verified `curl` transcript of a full journey, the document upload, and the CORS preflight, with real responses                                                                                                                                                     |
 | `packages/shared/openapi/engine.openapi.json`                 | Typing a request or response, or confirming a route's auth and error codes       | The generated HTTP contract: every operation with its security requirement, request and response schemas, and the error codes it documents                                                                                                                           |
 | `docs/IMPLEMENTATION.md` → §11, §3, §6, §7                    | The reasoning behind a contract is needed, or this skill and the engine disagree | HTTP surface, error contract, admin session auth, `/state`, the outbox, documents and object storage                                                                                                                                                                 |
@@ -176,7 +184,7 @@ and say which engine routes the BFF now depends on.
 ## Self-check before handoff
 
 ```text
-- [ ] Every engine route the client calls is public, and no admin route is proxied
+- [ ] Every engine route the client calls is a customer-facing one and carries `x-api-key`, the key comes from `AppConfig` and never reaches the browser, and no admin route is proxied
 - [ ] The client's timeout is derived from the slowest workflow's connector chain, and is configured, not defaulted
 - [ ] `/state` is re-fetched after every submit, completion and webhook
 - [ ] `INVALID_STEP_DATA` and `INVALID_DOCUMENT_UPLOAD` re-render; the two upload 409s re-reserve; `ONBOARDING_AWAITING_CONNECTOR` waits and polls `/state`; every other 4xx ends the attempt

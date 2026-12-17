@@ -718,11 +718,14 @@ describe('Admin endpoint authentication (e2e)', () => {
     });
   });
 
-  it('leaves the public onboarding start endpoint and health unauthenticated', async () => {
+  it('leaves health unauthenticated and asks the onboarding start endpoint for an API key', async () => {
     await request(app.getHttpServer()).get('/v1/health/live').expect(200);
-    // Not 401/403: the public flow answers whatever it does with no cookie (here, a validation reply).
-    const response = await request(app.getHttpServer()).post('/v1/onboardings').send({});
-    expect([401, 403]).not.toContain(response.status);
+    // A consumer route wants an organization API key, not a session cookie.
+    const response = await request(app.getHttpServer())
+      .post('/v1/onboardings')
+      .send({})
+      .expect(401);
+    expect(response.body.code).toBe('API_KEY_REQUIRED');
   });
 
   describe('superadmin seed', () => {
