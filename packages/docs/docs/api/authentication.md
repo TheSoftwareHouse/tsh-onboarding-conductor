@@ -29,7 +29,7 @@ Accounts are by invitation only: `POST /v1/auth/sign-up/email` for an address wi
 { "message": "Sign-up is by invitation only." }
 ```
 
-The first account, a superadmin, is created from `AUTH_SUPERADMIN_EMAIL` and `AUTH_SUPERADMIN_PASSWORD` on a fresh deployment. The deployment has one organization, and every superadmin is an `admin` member of it, so the superadmin invites operators into it; the invitation mail carries a link to `/accept-invitation/{invitationId}` on the engine's own origin, where the invitee signs up with a name and a password, or signs in, and accepts. Microsoft sign-in, when the deployment enables it, follows the same invitation rule.
+The first account, a superadmin, is created from `AUTH_SUPERADMIN_EMAIL` and `AUTH_SUPERADMIN_PASSWORD` on a fresh deployment; with sign-in on, the engine refuses to start while no active superadmin exists and the pair is unset, or names an existing account that is not an active superadmin. That account must replace the configured password at its first sign-in: until `POST /v1/auth/change-password` succeeds, `GET /v1/admin/session` answers `"passwordChangeRequired": true`, every other admin route answers `403` `ADMIN_PASSWORD_CHANGE_REQUIRED`, and every sign-in endpoint except reading the session, changing the password and signing out answers `403` `PASSWORD_CHANGE_REQUIRED`. The new password must differ from the configured one: the same password answers `403` `PASSWORD_UNCHANGED`. A password reset through the mailed link satisfies it too. The deployment has one organization, and every superadmin is an `admin` member of it, so the superadmin invites operators into it; the invitation mail carries a link to `/accept-invitation/{invitationId}` on the engine's own origin, where the invitee signs up with a name and a password, or signs in, and accepts. Microsoft sign-in, when the deployment enables it, follows the same invitation rule.
 
 A password is not enough on its own: an account that is no super admin, belongs to no organization and holds no pending invitation cannot sign in, which is how removing the last membership deactivates a person. `POST /v1/auth/sign-in/email` with the right password answers `403` and creates no session; an admin who invites the address again lets it sign in.
 
@@ -114,11 +114,12 @@ Authorization is by organization. An operator belongs to organizations as an `ad
 
 A refused request carries a `code` and a `message`:
 
-| Status                    | `code`                     | When                                                                                                                          |
-| ------------------------- | -------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
-| `401 Unauthorized`        | `ADMIN_SESSION_REQUIRED`   | No session cookie, or it is expired or revoked. Sign in again.                                                                |
-| `403 Forbidden`           | `ADMIN_PERMISSION_MISSING` | The role holds no such permission, or the session has no active organization. Signing in again cannot fix this; ask an admin. |
-| `503 Service Unavailable` | `AUTH_UNAVAILABLE`         | The engine could not reach its authentication store, so the session was never judged. Retry.                                  |
+| Status                    | `code`                           | When                                                                                                                           |
+| ------------------------- | -------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
+| `401 Unauthorized`        | `ADMIN_SESSION_REQUIRED`         | No session cookie, or it is expired or revoked. Sign in again.                                                                 |
+| `403 Forbidden`           | `ADMIN_PERMISSION_MISSING`       | The role holds no such permission, or the session has no active organization. Signing in again cannot fix this; ask an admin.  |
+| `403 Forbidden`           | `ADMIN_PASSWORD_CHANGE_REQUIRED` | The operator signed in with the password from the deployment's configuration and has not replaced it yet. Change the password. |
+| `503 Service Unavailable` | `AUTH_UNAVAILABLE`               | The engine could not reach its authentication store, so the session was never judged. Retry.                                   |
 
 ```json
 { "code": "ADMIN_SESSION_REQUIRED", "message": "Sign in to continue." }

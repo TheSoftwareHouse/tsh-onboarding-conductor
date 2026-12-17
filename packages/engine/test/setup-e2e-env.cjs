@@ -18,3 +18,7 @@ process.env.BETTER_AUTH_SECRET = 'e2e-better-auth-secret-0123456789abcdef';
 process.env.BETTER_AUTH_URL = 'http://localhost:3000';
 process.env.AUTH_SMTP_URL = 'smtp://localhost:1025';
 process.env.AUTH_MAIL_FROM = 'no-reply@example.test';
+// With admin auth on, the engine refuses to start while no active superadmin exists and these are
+// unset (ADR 0076), so a suite that boots on an empty auth schema seeds this one.
+process.env.AUTH_SUPERADMIN_EMAIL = 'e2e-seed-superadmin@example.test';
+process.env.AUTH_SUPERADMIN_PASSWORD = 'e2e-Seed-superadmin-pass-123';

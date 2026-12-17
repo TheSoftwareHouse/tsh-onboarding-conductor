@@ -43,7 +43,7 @@
             }
           },
           "403": {
-            "description": "`ADMIN_ORIGIN_REFUSED`: A write sent from a page on another origin. The session cookie travels with any same-site request, so the origin is what tells the panel's own write from a forged one.\n\n`ADMIN_PERMISSION_MISSING`: The session is valid but neither the platform role nor the active organization grants the permission this route needs; signing in again cannot fix this.",
+            "description": "`ADMIN_ORIGIN_REFUSED`: A write sent from a page on another origin. The session cookie travels with any same-site request, so the origin is what tells the panel's own write from a forged one.\n\n`ADMIN_PERMISSION_MISSING`: The session is valid but neither the platform role nor the active organization grants the permission this route needs; signing in again cannot fix this.\n\n`ADMIN_PASSWORD_CHANGE_REQUIRED`: The operator signed in with a password they did not choose and must replace it before anything else.",
             "content": {
               "application/json": {
                 "schema": {
@@ -58,7 +58,8 @@
                           "type": "string",
                           "enum": [
                             "ADMIN_ORIGIN_REFUSED",
-                            "ADMIN_PERMISSION_MISSING"
+                            "ADMIN_PERMISSION_MISSING",
+                            "ADMIN_PASSWORD_CHANGE_REQUIRED"
                           ]
                         }
                       }
@@ -167,7 +168,7 @@
             }
           },
           "403": {
-            "description": "`ADMIN_ORIGIN_REFUSED`: A write sent from a page on another origin. The session cookie travels with any same-site request, so the origin is what tells the panel's own write from a forged one.\n\n`ADMIN_PERMISSION_MISSING`: The session is valid but neither the platform role nor the active organization grants the permission this route needs; signing in again cannot fix this.",
+            "description": "`ADMIN_ORIGIN_REFUSED`: A write sent from a page on another origin. The session cookie travels with any same-site request, so the origin is what tells the panel's own write from a forged one.\n\n`ADMIN_PERMISSION_MISSING`: The session is valid but neither the platform role nor the active organization grants the permission this route needs; signing in again cannot fix this.\n\n`ADMIN_PASSWORD_CHANGE_REQUIRED`: The operator signed in with a password they did not choose and must replace it before anything else.",
             "content": {
               "application/json": {
                 "schema": {
@@ -182,7 +183,8 @@
                           "type": "string",
                           "enum": [
                             "ADMIN_ORIGIN_REFUSED",
-                            "ADMIN_PERMISSION_MISSING"
+                            "ADMIN_PERMISSION_MISSING",
+                            "ADMIN_PASSWORD_CHANGE_REQUIRED"
                           ]
                         }
                       }
@@ -271,7 +273,7 @@
             }
           },
           "403": {
-            "description": "`ADMIN_ORIGIN_REFUSED`: A write sent from a page on another origin. The session cookie travels with any same-site request, so the origin is what tells the panel's own write from a forged one.\n\n`ADMIN_PERMISSION_MISSING`: The session is valid but neither the platform role nor the active organization grants the permission this route needs; signing in again cannot fix this.",
+            "description": "`ADMIN_ORIGIN_REFUSED`: A write sent from a page on another origin. The session cookie travels with any same-site request, so the origin is what tells the panel's own write from a forged one.\n\n`ADMIN_PERMISSION_MISSING`: The session is valid but neither the platform role nor the active organization grants the permission this route needs; signing in again cannot fix this.\n\n`ADMIN_PASSWORD_CHANGE_REQUIRED`: The operator signed in with a password they did not choose and must replace it before anything else.",
             "content": {
               "application/json": {
                 "schema": {
@@ -286,7 +288,8 @@
                           "type": "string",
                           "enum": [
                             "ADMIN_ORIGIN_REFUSED",
-                            "ADMIN_PERMISSION_MISSING"
+                            "ADMIN_PERMISSION_MISSING",
+                            "ADMIN_PASSWORD_CHANGE_REQUIRED"
                           ]
                         }
                       }
@@ -400,7 +403,7 @@
             }
           },
           "403": {
-            "description": "`ADMIN_ORIGIN_REFUSED`: A write sent from a page on another origin. The session cookie travels with any same-site request, so the origin is what tells the panel's own write from a forged one.\n\n`ADMIN_PERMISSION_MISSING`: The session is valid but neither the platform role nor the active organization grants the permission this route needs; signing in again cannot fix this.",
+            "description": "`ADMIN_ORIGIN_REFUSED`: A write sent from a page on another origin. The session cookie travels with any same-site request, so the origin is what tells the panel's own write from a forged one.\n\n`ADMIN_PERMISSION_MISSING`: The session is valid but neither the platform role nor the active organization grants the permission this route needs; signing in again cannot fix this.\n\n`ADMIN_PASSWORD_CHANGE_REQUIRED`: The operator signed in with a password they did not choose and must replace it before anything else.",
             "content": {
               "application/json": {
                 "schema": {
@@ -415,7 +418,8 @@
                           "type": "string",
                           "enum": [
                             "ADMIN_ORIGIN_REFUSED",
-                            "ADMIN_PERMISSION_MISSING"
+                            "ADMIN_PERMISSION_MISSING",
+                            "ADMIN_PASSWORD_CHANGE_REQUIRED"
                           ]
                         }
                       }
@@ -608,7 +612,7 @@
             }
           },
           "403": {
-            "description": "`ADMIN_ORIGIN_REFUSED`: A write sent from a page on another origin. The session cookie travels with any same-site request, so the origin is what tells the panel's own write from a forged one.\n\n`ADMIN_PERMISSION_MISSING`: The session is valid but neither the platform role nor the active organization grants the permission this route needs; signing in again cannot fix this.",
+            "description": "`ADMIN_ORIGIN_REFUSED`: A write sent from a page on another origin. The session cookie travels with any same-site request, so the origin is what tells the panel's own write from a forged one.\n\n`ADMIN_PERMISSION_MISSING`: The session is valid but neither the platform role nor the active organization grants the permission this route needs; signing in again cannot fix this.\n\n`ADMIN_PASSWORD_CHANGE_REQUIRED`: The operator signed in with a password they did not choose and must replace it before anything else.",
             "content": {
               "application/json": {
                 "schema": {
@@ -623,7 +627,8 @@
                           "type": "string",
                           "enum": [
                             "ADMIN_ORIGIN_REFUSED",
-                            "ADMIN_PERMISSION_MISSING"
+                            "ADMIN_PERMISSION_MISSING",
+                            "ADMIN_PASSWORD_CHANGE_REQUIRED"
                           ]
                         }
                       }
@@ -880,7 +885,7 @@
             }
           },
           "403": {
-            "description": "`ADMIN_ORIGIN_REFUSED`: A write sent from a page on another origin. The session cookie travels with any same-site request, so the origin is what tells the panel's own write from a forged one.\n\n`ADMIN_PERMISSION_MISSING`: The session is valid but neither the platform role nor the active organization grants the permission this route needs; signing in again cannot fix this.",
+            "description": "`ADMIN_ORIGIN_REFUSED`: A write sent from a page on another origin. The session cookie travels with any same-site request, so the origin is what tells the panel's own write from a forged one.\n\n`ADMIN_PERMISSION_MISSING`: The session is valid but neither the platform role nor the active organization grants the permission this route needs; signing in again cannot fix this.\n\n`ADMIN_PASSWORD_CHANGE_REQUIRED`: The operator signed in with a password they did not choose and must replace it before anything else.",
             "content": {
               "application/json": {
                 "schema": {
@@ -895,7 +900,8 @@
                           "type": "string",
                           "enum": [
                             "ADMIN_ORIGIN_REFUSED",
-                            "ADMIN_PERMISSION_MISSING"
+                            "ADMIN_PERMISSION_MISSING",
+                            "ADMIN_PASSWORD_CHANGE_REQUIRED"
                           ]
                         }
                       }
@@ -1061,7 +1067,7 @@
             }
           },
           "403": {
-            "description": "`ADMIN_ORIGIN_REFUSED`: A write sent from a page on another origin. The session cookie travels with any same-site request, so the origin is what tells the panel's own write from a forged one.\n\n`ADMIN_PERMISSION_MISSING`: The session is valid but neither the platform role nor the active organization grants the permission this route needs; signing in again cannot fix this.",
+            "description": "`ADMIN_ORIGIN_REFUSED`: A write sent from a page on another origin. The session cookie travels with any same-site request, so the origin is what tells the panel's own write from a forged one.\n\n`ADMIN_PERMISSION_MISSING`: The session is valid but neither the platform role nor the active organization grants the permission this route needs; signing in again cannot fix this.\n\n`ADMIN_PASSWORD_CHANGE_REQUIRED`: The operator signed in with a password they did not choose and must replace it before anything else.",
             "content": {
               "application/json": {
                 "schema": {
@@ -1076,7 +1082,8 @@
                           "type": "string",
                           "enum": [
                             "ADMIN_ORIGIN_REFUSED",
-                            "ADMIN_PERMISSION_MISSING"
+                            "ADMIN_PERMISSION_MISSING",
+                            "ADMIN_PASSWORD_CHANGE_REQUIRED"
                           ]
                         }
                       }
@@ -1211,7 +1218,7 @@
             }
           },
           "403": {
-            "description": "`ADMIN_ORIGIN_REFUSED`: A write sent from a page on another origin. The session cookie travels with any same-site request, so the origin is what tells the panel's own write from a forged one.\n\n`ADMIN_PERMISSION_MISSING`: The session is valid but neither the platform role nor the active organization grants the permission this route needs; signing in again cannot fix this.",
+            "description": "`ADMIN_ORIGIN_REFUSED`: A write sent from a page on another origin. The session cookie travels with any same-site request, so the origin is what tells the panel's own write from a forged one.\n\n`ADMIN_PERMISSION_MISSING`: The session is valid but neither the platform role nor the active organization grants the permission this route needs; signing in again cannot fix this.\n\n`ADMIN_PASSWORD_CHANGE_REQUIRED`: The operator signed in with a password they did not choose and must replace it before anything else.",
             "content": {
               "application/json": {
                 "schema": {
@@ -1226,7 +1233,8 @@
                           "type": "string",
                           "enum": [
                             "ADMIN_ORIGIN_REFUSED",
-                            "ADMIN_PERMISSION_MISSING"
+                            "ADMIN_PERMISSION_MISSING",
+                            "ADMIN_PASSWORD_CHANGE_REQUIRED"
                           ]
                         }
                       }
@@ -1386,7 +1394,7 @@
             }
           },
           "403": {
-            "description": "`ADMIN_ORIGIN_REFUSED`: A write sent from a page on another origin. The session cookie travels with any same-site request, so the origin is what tells the panel's own write from a forged one.\n\n`ADMIN_PERMISSION_MISSING`: The session is valid but neither the platform role nor the active organization grants the permission this route needs; signing in again cannot fix this.",
+            "description": "`ADMIN_ORIGIN_REFUSED`: A write sent from a page on another origin. The session cookie travels with any same-site request, so the origin is what tells the panel's own write from a forged one.\n\n`ADMIN_PERMISSION_MISSING`: The session is valid but neither the platform role nor the active organization grants the permission this route needs; signing in again cannot fix this.\n\n`ADMIN_PASSWORD_CHANGE_REQUIRED`: The operator signed in with a password they did not choose and must replace it before anything else.",
             "content": {
               "application/json": {
                 "schema": {
@@ -1401,7 +1409,8 @@
                           "type": "string",
                           "enum": [
                             "ADMIN_ORIGIN_REFUSED",
-                            "ADMIN_PERMISSION_MISSING"
+                            "ADMIN_PERMISSION_MISSING",
+                            "ADMIN_PASSWORD_CHANGE_REQUIRED"
                           ]
                         }
                       }
@@ -1552,7 +1561,7 @@
             }
           },
           "403": {
-            "description": "`ADMIN_ORIGIN_REFUSED`: A write sent from a page on another origin. The session cookie travels with any same-site request, so the origin is what tells the panel's own write from a forged one.\n\n`ADMIN_PERMISSION_MISSING`: The session is valid but neither the platform role nor the active organization grants the permission this route needs; signing in again cannot fix this.",
+            "description": "`ADMIN_ORIGIN_REFUSED`: A write sent from a page on another origin. The session cookie travels with any same-site request, so the origin is what tells the panel's own write from a forged one.\n\n`ADMIN_PERMISSION_MISSING`: The session is valid but neither the platform role nor the active organization grants the permission this route needs; signing in again cannot fix this.\n\n`ADMIN_PASSWORD_CHANGE_REQUIRED`: The operator signed in with a password they did not choose and must replace it before anything else.",
             "content": {
               "application/json": {
                 "schema": {
@@ -1567,7 +1576,8 @@
                           "type": "string",
                           "enum": [
                             "ADMIN_ORIGIN_REFUSED",
-                            "ADMIN_PERMISSION_MISSING"
+                            "ADMIN_PERMISSION_MISSING",
+                            "ADMIN_PASSWORD_CHANGE_REQUIRED"
                           ]
                         }
                       }
@@ -1717,7 +1727,7 @@
             }
           },
           "403": {
-            "description": "`ADMIN_ORIGIN_REFUSED`: A write sent from a page on another origin. The session cookie travels with any same-site request, so the origin is what tells the panel's own write from a forged one.\n\n`ADMIN_PERMISSION_MISSING`: The session is valid but neither the platform role nor the active organization grants the permission this route needs; signing in again cannot fix this.",
+            "description": "`ADMIN_ORIGIN_REFUSED`: A write sent from a page on another origin. The session cookie travels with any same-site request, so the origin is what tells the panel's own write from a forged one.\n\n`ADMIN_PERMISSION_MISSING`: The session is valid but neither the platform role nor the active organization grants the permission this route needs; signing in again cannot fix this.\n\n`ADMIN_PASSWORD_CHANGE_REQUIRED`: The operator signed in with a password they did not choose and must replace it before anything else.",
             "content": {
               "application/json": {
                 "schema": {
@@ -1732,7 +1742,8 @@
                           "type": "string",
                           "enum": [
                             "ADMIN_ORIGIN_REFUSED",
-                            "ADMIN_PERMISSION_MISSING"
+                            "ADMIN_PERMISSION_MISSING",
+                            "ADMIN_PASSWORD_CHANGE_REQUIRED"
                           ]
                         }
                       }
@@ -1908,7 +1919,7 @@
             }
           },
           "403": {
-            "description": "`ADMIN_ORIGIN_REFUSED`: A write sent from a page on another origin. The session cookie travels with any same-site request, so the origin is what tells the panel's own write from a forged one.\n\n`ADMIN_PERMISSION_MISSING`: The session is valid but neither the platform role nor the active organization grants the permission this route needs; signing in again cannot fix this.",
+            "description": "`ADMIN_ORIGIN_REFUSED`: A write sent from a page on another origin. The session cookie travels with any same-site request, so the origin is what tells the panel's own write from a forged one.\n\n`ADMIN_PERMISSION_MISSING`: The session is valid but neither the platform role nor the active organization grants the permission this route needs; signing in again cannot fix this.\n\n`ADMIN_PASSWORD_CHANGE_REQUIRED`: The operator signed in with a password they did not choose and must replace it before anything else.",
             "content": {
               "application/json": {
                 "schema": {
@@ -1923,7 +1934,8 @@
                           "type": "string",
                           "enum": [
                             "ADMIN_ORIGIN_REFUSED",
-                            "ADMIN_PERMISSION_MISSING"
+                            "ADMIN_PERMISSION_MISSING",
+                            "ADMIN_PASSWORD_CHANGE_REQUIRED"
                           ]
                         }
                       }
@@ -2023,7 +2035,7 @@
             }
           },
           "403": {
-            "description": "`ADMIN_ORIGIN_REFUSED`: A write sent from a page on another origin. The session cookie travels with any same-site request, so the origin is what tells the panel's own write from a forged one.\n\n`ADMIN_PERMISSION_MISSING`: The session is valid but neither the platform role nor the active organization grants the permission this route needs; signing in again cannot fix this.",
+            "description": "`ADMIN_ORIGIN_REFUSED`: A write sent from a page on another origin. The session cookie travels with any same-site request, so the origin is what tells the panel's own write from a forged one.\n\n`ADMIN_PERMISSION_MISSING`: The session is valid but neither the platform role nor the active organization grants the permission this route needs; signing in again cannot fix this.\n\n`ADMIN_PASSWORD_CHANGE_REQUIRED`: The operator signed in with a password they did not choose and must replace it before anything else.",
             "content": {
               "application/json": {
                 "schema": {
@@ -2038,7 +2050,8 @@
                           "type": "string",
                           "enum": [
                             "ADMIN_ORIGIN_REFUSED",
-                            "ADMIN_PERMISSION_MISSING"
+                            "ADMIN_PERMISSION_MISSING",
+                            "ADMIN_PASSWORD_CHANGE_REQUIRED"
                           ]
                         }
                       }
@@ -2163,7 +2176,7 @@
             }
           },
           "403": {
-            "description": "`ADMIN_ORIGIN_REFUSED`: A write sent from a page on another origin. The session cookie travels with any same-site request, so the origin is what tells the panel's own write from a forged one.\n\n`ADMIN_PERMISSION_MISSING`: The session is valid but neither the platform role nor the active organization grants the permission this route needs; signing in again cannot fix this.",
+            "description": "`ADMIN_ORIGIN_REFUSED`: A write sent from a page on another origin. The session cookie travels with any same-site request, so the origin is what tells the panel's own write from a forged one.\n\n`ADMIN_PERMISSION_MISSING`: The session is valid but neither the platform role nor the active organization grants the permission this route needs; signing in again cannot fix this.\n\n`ADMIN_PASSWORD_CHANGE_REQUIRED`: The operator signed in with a password they did not choose and must replace it before anything else.",
             "content": {
               "application/json": {
                 "schema": {
@@ -2178,7 +2191,8 @@
                           "type": "string",
                           "enum": [
                             "ADMIN_ORIGIN_REFUSED",
-                            "ADMIN_PERMISSION_MISSING"
+                            "ADMIN_PERMISSION_MISSING",
+                            "ADMIN_PASSWORD_CHANGE_REQUIRED"
                           ]
                         }
                       }
@@ -2348,7 +2362,7 @@
             }
           },
           "403": {
-            "description": "`ADMIN_ORIGIN_REFUSED`: A write sent from a page on another origin. The session cookie travels with any same-site request, so the origin is what tells the panel's own write from a forged one.\n\n`ADMIN_PERMISSION_MISSING`: The session is valid but neither the platform role nor the active organization grants the permission this route needs; signing in again cannot fix this.",
+            "description": "`ADMIN_ORIGIN_REFUSED`: A write sent from a page on another origin. The session cookie travels with any same-site request, so the origin is what tells the panel's own write from a forged one.\n\n`ADMIN_PERMISSION_MISSING`: The session is valid but neither the platform role nor the active organization grants the permission this route needs; signing in again cannot fix this.\n\n`ADMIN_PASSWORD_CHANGE_REQUIRED`: The operator signed in with a password they did not choose and must replace it before anything else.",
             "content": {
               "application/json": {
                 "schema": {
@@ -2363,7 +2377,8 @@
                           "type": "string",
                           "enum": [
                             "ADMIN_ORIGIN_REFUSED",
-                            "ADMIN_PERMISSION_MISSING"
+                            "ADMIN_PERMISSION_MISSING",
+                            "ADMIN_PASSWORD_CHANGE_REQUIRED"
                           ]
                         }
                       }
@@ -2541,7 +2556,7 @@
             }
           },
           "403": {
-            "description": "`ADMIN_ORIGIN_REFUSED`: A write sent from a page on another origin. The session cookie travels with any same-site request, so the origin is what tells the panel's own write from a forged one.\n\n`ADMIN_PERMISSION_MISSING`: The session is valid but neither the platform role nor the active organization grants the permission this route needs; signing in again cannot fix this.",
+            "description": "`ADMIN_ORIGIN_REFUSED`: A write sent from a page on another origin. The session cookie travels with any same-site request, so the origin is what tells the panel's own write from a forged one.\n\n`ADMIN_PERMISSION_MISSING`: The session is valid but neither the platform role nor the active organization grants the permission this route needs; signing in again cannot fix this.\n\n`ADMIN_PASSWORD_CHANGE_REQUIRED`: The operator signed in with a password they did not choose and must replace it before anything else.",
             "content": {
               "application/json": {
                 "schema": {
@@ -2556,7 +2571,8 @@
                           "type": "string",
                           "enum": [
                             "ADMIN_ORIGIN_REFUSED",
-                            "ADMIN_PERMISSION_MISSING"
+                            "ADMIN_PERMISSION_MISSING",
+                            "ADMIN_PASSWORD_CHANGE_REQUIRED"
                           ]
                         }
                       }
@@ -2723,7 +2739,7 @@
             }
           },
           "403": {
-            "description": "`ADMIN_ORIGIN_REFUSED`: A write sent from a page on another origin. The session cookie travels with any same-site request, so the origin is what tells the panel's own write from a forged one.\n\n`ADMIN_PERMISSION_MISSING`: The session is valid but neither the platform role nor the active organization grants the permission this route needs; signing in again cannot fix this.",
+            "description": "`ADMIN_ORIGIN_REFUSED`: A write sent from a page on another origin. The session cookie travels with any same-site request, so the origin is what tells the panel's own write from a forged one.\n\n`ADMIN_PERMISSION_MISSING`: The session is valid but neither the platform role nor the active organization grants the permission this route needs; signing in again cannot fix this.\n\n`ADMIN_PASSWORD_CHANGE_REQUIRED`: The operator signed in with a password they did not choose and must replace it before anything else.",
             "content": {
               "application/json": {
                 "schema": {
@@ -2738,7 +2754,8 @@
                           "type": "string",
                           "enum": [
                             "ADMIN_ORIGIN_REFUSED",
-                            "ADMIN_PERMISSION_MISSING"
+                            "ADMIN_PERMISSION_MISSING",
+                            "ADMIN_PASSWORD_CHANGE_REQUIRED"
                           ]
                         }
                       }
@@ -2911,7 +2928,7 @@
             }
           },
           "403": {
-            "description": "`ADMIN_ORIGIN_REFUSED`: A write sent from a page on another origin. The session cookie travels with any same-site request, so the origin is what tells the panel's own write from a forged one.\n\n`ADMIN_PERMISSION_MISSING`: The session is valid but neither the platform role nor the active organization grants the permission this route needs; signing in again cannot fix this.",
+            "description": "`ADMIN_ORIGIN_REFUSED`: A write sent from a page on another origin. The session cookie travels with any same-site request, so the origin is what tells the panel's own write from a forged one.\n\n`ADMIN_PERMISSION_MISSING`: The session is valid but neither the platform role nor the active organization grants the permission this route needs; signing in again cannot fix this.\n\n`ADMIN_PASSWORD_CHANGE_REQUIRED`: The operator signed in with a password they did not choose and must replace it before anything else.",
             "content": {
               "application/json": {
                 "schema": {
@@ -2926,7 +2943,8 @@
                           "type": "string",
                           "enum": [
                             "ADMIN_ORIGIN_REFUSED",
-                            "ADMIN_PERMISSION_MISSING"
+                            "ADMIN_PERMISSION_MISSING",
+                            "ADMIN_PASSWORD_CHANGE_REQUIRED"
                           ]
                         }
                       }
@@ -3096,7 +3114,7 @@
             }
           },
           "403": {
-            "description": "`ADMIN_ORIGIN_REFUSED`: A write sent from a page on another origin. The session cookie travels with any same-site request, so the origin is what tells the panel's own write from a forged one.\n\n`ADMIN_PERMISSION_MISSING`: The session is valid but neither the platform role nor the active organization grants the permission this route needs; signing in again cannot fix this.",
+            "description": "`ADMIN_ORIGIN_REFUSED`: A write sent from a page on another origin. The session cookie travels with any same-site request, so the origin is what tells the panel's own write from a forged one.\n\n`ADMIN_PERMISSION_MISSING`: The session is valid but neither the platform role nor the active organization grants the permission this route needs; signing in again cannot fix this.\n\n`ADMIN_PASSWORD_CHANGE_REQUIRED`: The operator signed in with a password they did not choose and must replace it before anything else.",
             "content": {
               "application/json": {
                 "schema": {
@@ -3111,7 +3129,8 @@
                           "type": "string",
                           "enum": [
                             "ADMIN_ORIGIN_REFUSED",
-                            "ADMIN_PERMISSION_MISSING"
+                            "ADMIN_PERMISSION_MISSING",
+                            "ADMIN_PASSWORD_CHANGE_REQUIRED"
                           ]
                         }
                       }
@@ -3317,7 +3336,7 @@
             }
           },
           "403": {
-            "description": "`ADMIN_ORIGIN_REFUSED`: A write sent from a page on another origin. The session cookie travels with any same-site request, so the origin is what tells the panel's own write from a forged one.\n\n`ADMIN_PERMISSION_MISSING`: The session is valid but neither the platform role nor the active organization grants the permission this route needs; signing in again cannot fix this.",
+            "description": "`ADMIN_ORIGIN_REFUSED`: A write sent from a page on another origin. The session cookie travels with any same-site request, so the origin is what tells the panel's own write from a forged one.\n\n`ADMIN_PERMISSION_MISSING`: The session is valid but neither the platform role nor the active organization grants the permission this route needs; signing in again cannot fix this.\n\n`ADMIN_PASSWORD_CHANGE_REQUIRED`: The operator signed in with a password they did not choose and must replace it before anything else.",
             "content": {
               "application/json": {
                 "schema": {
@@ -3332,7 +3351,8 @@
                           "type": "string",
                           "enum": [
                             "ADMIN_ORIGIN_REFUSED",
-                            "ADMIN_PERMISSION_MISSING"
+                            "ADMIN_PERMISSION_MISSING",
+                            "ADMIN_PASSWORD_CHANGE_REQUIRED"
                           ]
                         }
                       }
@@ -3545,7 +3565,7 @@
             }
           },
           "403": {
-            "description": "`ADMIN_ORIGIN_REFUSED`: A write sent from a page on another origin. The session cookie travels with any same-site request, so the origin is what tells the panel's own write from a forged one.\n\n`ADMIN_PERMISSION_MISSING`: The session is valid but neither the platform role nor the active organization grants the permission this route needs; signing in again cannot fix this.",
+            "description": "`ADMIN_ORIGIN_REFUSED`: A write sent from a page on another origin. The session cookie travels with any same-site request, so the origin is what tells the panel's own write from a forged one.\n\n`ADMIN_PERMISSION_MISSING`: The session is valid but neither the platform role nor the active organization grants the permission this route needs; signing in again cannot fix this.\n\n`ADMIN_PASSWORD_CHANGE_REQUIRED`: The operator signed in with a password they did not choose and must replace it before anything else.",
             "content": {
               "application/json": {
                 "schema": {
@@ -3560,7 +3580,8 @@
                           "type": "string",
                           "enum": [
                             "ADMIN_ORIGIN_REFUSED",
-                            "ADMIN_PERMISSION_MISSING"
+                            "ADMIN_PERMISSION_MISSING",
+                            "ADMIN_PASSWORD_CHANGE_REQUIRED"
                           ]
                         }
                       }
@@ -3725,7 +3746,7 @@
             }
           },
           "403": {
-            "description": "`ADMIN_ORIGIN_REFUSED`: A write sent from a page on another origin. The session cookie travels with any same-site request, so the origin is what tells the panel's own write from a forged one.\n\n`ADMIN_PERMISSION_MISSING`: The session is valid but neither the platform role nor the active organization grants the permission this route needs; signing in again cannot fix this.",
+            "description": "`ADMIN_ORIGIN_REFUSED`: A write sent from a page on another origin. The session cookie travels with any same-site request, so the origin is what tells the panel's own write from a forged one.\n\n`ADMIN_PERMISSION_MISSING`: The session is valid but neither the platform role nor the active organization grants the permission this route needs; signing in again cannot fix this.\n\n`ADMIN_PASSWORD_CHANGE_REQUIRED`: The operator signed in with a password they did not choose and must replace it before anything else.",
             "content": {
               "application/json": {
                 "schema": {
@@ -3740,7 +3761,8 @@
                           "type": "string",
                           "enum": [
                             "ADMIN_ORIGIN_REFUSED",
-                            "ADMIN_PERMISSION_MISSING"
+                            "ADMIN_PERMISSION_MISSING",
+                            "ADMIN_PASSWORD_CHANGE_REQUIRED"
                           ]
                         }
                       }
@@ -3830,7 +3852,7 @@
             }
           },
           "403": {
-            "description": "`ADMIN_ORIGIN_REFUSED`: A write sent from a page on another origin. The session cookie travels with any same-site request, so the origin is what tells the panel's own write from a forged one.\n\n`ADMIN_PERMISSION_MISSING`: The session is valid but neither the platform role nor the active organization grants the permission this route needs; signing in again cannot fix this.",
+            "description": "`ADMIN_ORIGIN_REFUSED`: A write sent from a page on another origin. The session cookie travels with any same-site request, so the origin is what tells the panel's own write from a forged one.\n\n`ADMIN_PERMISSION_MISSING`: The session is valid but neither the platform role nor the active organization grants the permission this route needs; signing in again cannot fix this.\n\n`ADMIN_PASSWORD_CHANGE_REQUIRED`: The operator signed in with a password they did not choose and must replace it before anything else.",
             "content": {
               "application/json": {
                 "schema": {
@@ -3845,7 +3867,8 @@
                           "type": "string",
                           "enum": [
                             "ADMIN_ORIGIN_REFUSED",
-                            "ADMIN_PERMISSION_MISSING"
+                            "ADMIN_PERMISSION_MISSING",
+                            "ADMIN_PASSWORD_CHANGE_REQUIRED"
                           ]
                         }
                       }
@@ -3934,7 +3957,7 @@
             }
           },
           "403": {
-            "description": "`ADMIN_ORIGIN_REFUSED`: A write sent from a page on another origin. The session cookie travels with any same-site request, so the origin is what tells the panel's own write from a forged one.\n\n`ADMIN_PERMISSION_MISSING`: The session is valid but neither the platform role nor the active organization grants the permission this route needs; signing in again cannot fix this.",
+            "description": "`ADMIN_ORIGIN_REFUSED`: A write sent from a page on another origin. The session cookie travels with any same-site request, so the origin is what tells the panel's own write from a forged one.\n\n`ADMIN_PERMISSION_MISSING`: The session is valid but neither the platform role nor the active organization grants the permission this route needs; signing in again cannot fix this.\n\n`ADMIN_PASSWORD_CHANGE_REQUIRED`: The operator signed in with a password they did not choose and must replace it before anything else.",
             "content": {
               "application/json": {
                 "schema": {
@@ -3949,7 +3972,8 @@
                           "type": "string",
                           "enum": [
                             "ADMIN_ORIGIN_REFUSED",
-                            "ADMIN_PERMISSION_MISSING"
+                            "ADMIN_PERMISSION_MISSING",
+                            "ADMIN_PASSWORD_CHANGE_REQUIRED"
                           ]
                         }
                       }
@@ -4038,7 +4062,7 @@
             }
           },
           "403": {
-            "description": "`ADMIN_ORIGIN_REFUSED`: A write sent from a page on another origin. The session cookie travels with any same-site request, so the origin is what tells the panel's own write from a forged one.\n\n`ADMIN_PERMISSION_MISSING`: The session is valid but neither the platform role nor the active organization grants the permission this route needs; signing in again cannot fix this.",
+            "description": "`ADMIN_ORIGIN_REFUSED`: A write sent from a page on another origin. The session cookie travels with any same-site request, so the origin is what tells the panel's own write from a forged one.\n\n`ADMIN_PERMISSION_MISSING`: The session is valid but neither the platform role nor the active organization grants the permission this route needs; signing in again cannot fix this.\n\n`ADMIN_PASSWORD_CHANGE_REQUIRED`: The operator signed in with a password they did not choose and must replace it before anything else.",
             "content": {
               "application/json": {
                 "schema": {
@@ -4053,7 +4077,8 @@
                           "type": "string",
                           "enum": [
                             "ADMIN_ORIGIN_REFUSED",
-                            "ADMIN_PERMISSION_MISSING"
+                            "ADMIN_PERMISSION_MISSING",
+                            "ADMIN_PASSWORD_CHANGE_REQUIRED"
                           ]
                         }
                       }
@@ -4152,7 +4177,7 @@
             }
           },
           "403": {
-            "description": "`ADMIN_ORIGIN_REFUSED`: A write sent from a page on another origin. The session cookie travels with any same-site request, so the origin is what tells the panel's own write from a forged one.\n\n`ADMIN_PERMISSION_MISSING`: The session is valid but neither the platform role nor the active organization grants the permission this route needs; signing in again cannot fix this.",
+            "description": "`ADMIN_ORIGIN_REFUSED`: A write sent from a page on another origin. The session cookie travels with any same-site request, so the origin is what tells the panel's own write from a forged one.\n\n`ADMIN_PERMISSION_MISSING`: The session is valid but neither the platform role nor the active organization grants the permission this route needs; signing in again cannot fix this.\n\n`ADMIN_PASSWORD_CHANGE_REQUIRED`: The operator signed in with a password they did not choose and must replace it before anything else.",
             "content": {
               "application/json": {
                 "schema": {
@@ -4167,7 +4192,8 @@
                           "type": "string",
                           "enum": [
                             "ADMIN_ORIGIN_REFUSED",
-                            "ADMIN_PERMISSION_MISSING"
+                            "ADMIN_PERMISSION_MISSING",
+                            "ADMIN_PASSWORD_CHANGE_REQUIRED"
                           ]
                         }
                       }
@@ -4345,7 +4371,7 @@
             }
           },
           "403": {
-            "description": "`ADMIN_ORIGIN_REFUSED`: A write sent from a page on another origin. The session cookie travels with any same-site request, so the origin is what tells the panel's own write from a forged one.\n\n`ADMIN_PERMISSION_MISSING`: The session is valid but neither the platform role nor the active organization grants the permission this route needs; signing in again cannot fix this.",
+            "description": "`ADMIN_ORIGIN_REFUSED`: A write sent from a page on another origin. The session cookie travels with any same-site request, so the origin is what tells the panel's own write from a forged one.\n\n`ADMIN_PERMISSION_MISSING`: The session is valid but neither the platform role nor the active organization grants the permission this route needs; signing in again cannot fix this.\n\n`ADMIN_PASSWORD_CHANGE_REQUIRED`: The operator signed in with a password they did not choose and must replace it before anything else.",
             "content": {
               "application/json": {
                 "schema": {
@@ -4360,7 +4386,8 @@
                           "type": "string",
                           "enum": [
                             "ADMIN_ORIGIN_REFUSED",
-                            "ADMIN_PERMISSION_MISSING"
+                            "ADMIN_PERMISSION_MISSING",
+                            "ADMIN_PASSWORD_CHANGE_REQUIRED"
                           ]
                         }
                       }
@@ -4525,7 +4552,7 @@
             }
           },
           "403": {
-            "description": "`ADMIN_ORIGIN_REFUSED`: A write sent from a page on another origin. The session cookie travels with any same-site request, so the origin is what tells the panel's own write from a forged one.\n\n`ADMIN_PERMISSION_MISSING`: The session is valid but neither the platform role nor the active organization grants the permission this route needs; signing in again cannot fix this.",
+            "description": "`ADMIN_ORIGIN_REFUSED`: A write sent from a page on another origin. The session cookie travels with any same-site request, so the origin is what tells the panel's own write from a forged one.\n\n`ADMIN_PERMISSION_MISSING`: The session is valid but neither the platform role nor the active organization grants the permission this route needs; signing in again cannot fix this.\n\n`ADMIN_PASSWORD_CHANGE_REQUIRED`: The operator signed in with a password they did not choose and must replace it before anything else.",
             "content": {
               "application/json": {
                 "schema": {
@@ -4540,7 +4567,8 @@
                           "type": "string",
                           "enum": [
                             "ADMIN_ORIGIN_REFUSED",
-                            "ADMIN_PERMISSION_MISSING"
+                            "ADMIN_PERMISSION_MISSING",
+                            "ADMIN_PASSWORD_CHANGE_REQUIRED"
                           ]
                         }
                       }
@@ -4656,7 +4684,7 @@
             }
           },
           "403": {
-            "description": "`ADMIN_ORIGIN_REFUSED`: A write sent from a page on another origin. The session cookie travels with any same-site request, so the origin is what tells the panel's own write from a forged one.\n\n`ADMIN_PERMISSION_MISSING`: The session is valid but neither the platform role nor the active organization grants the permission this route needs; signing in again cannot fix this.",
+            "description": "`ADMIN_ORIGIN_REFUSED`: A write sent from a page on another origin. The session cookie travels with any same-site request, so the origin is what tells the panel's own write from a forged one.\n\n`ADMIN_PERMISSION_MISSING`: The session is valid but neither the platform role nor the active organization grants the permission this route needs; signing in again cannot fix this.\n\n`ADMIN_PASSWORD_CHANGE_REQUIRED`: The operator signed in with a password they did not choose and must replace it before anything else.",
             "content": {
               "application/json": {
                 "schema": {
@@ -4671,7 +4699,8 @@
                           "type": "string",
                           "enum": [
                             "ADMIN_ORIGIN_REFUSED",
-                            "ADMIN_PERMISSION_MISSING"
+                            "ADMIN_PERMISSION_MISSING",
+                            "ADMIN_PASSWORD_CHANGE_REQUIRED"
                           ]
                         }
                       }
@@ -5060,7 +5089,7 @@
             }
           },
           "403": {
-            "description": "`ADMIN_ORIGIN_REFUSED`: A write sent from a page on another origin. The session cookie travels with any same-site request, so the origin is what tells the panel's own write from a forged one.\n\n`ADMIN_PERMISSION_MISSING`: The session is valid but neither the platform role nor the active organization grants the permission this route needs; signing in again cannot fix this.",
+            "description": "`ADMIN_ORIGIN_REFUSED`: A write sent from a page on another origin. The session cookie travels with any same-site request, so the origin is what tells the panel's own write from a forged one.\n\n`ADMIN_PERMISSION_MISSING`: The session is valid but neither the platform role nor the active organization grants the permission this route needs; signing in again cannot fix this.\n\n`ADMIN_PASSWORD_CHANGE_REQUIRED`: The operator signed in with a password they did not choose and must replace it before anything else.",
             "content": {
               "application/json": {
                 "schema": {
@@ -5075,7 +5104,8 @@
                           "type": "string",
                           "enum": [
                             "ADMIN_ORIGIN_REFUSED",
-                            "ADMIN_PERMISSION_MISSING"
+                            "ADMIN_PERMISSION_MISSING",
+                            "ADMIN_PASSWORD_CHANGE_REQUIRED"
                           ]
                         }
                       }
@@ -5746,7 +5776,7 @@
             }
           },
           "403": {
-            "description": "`ADMIN_ORIGIN_REFUSED`: A write sent from a page on another origin. The session cookie travels with any same-site request, so the origin is what tells the panel's own write from a forged one.\n\n`ADMIN_PERMISSION_MISSING`: The session is valid but neither the platform role nor the active organization grants the permission this route needs; signing in again cannot fix this.",
+            "description": "`ADMIN_ORIGIN_REFUSED`: A write sent from a page on another origin. The session cookie travels with any same-site request, so the origin is what tells the panel's own write from a forged one.\n\n`ADMIN_PERMISSION_MISSING`: The session is valid but neither the platform role nor the active organization grants the permission this route needs; signing in again cannot fix this.\n\n`ADMIN_PASSWORD_CHANGE_REQUIRED`: The operator signed in with a password they did not choose and must replace it before anything else.",
             "content": {
               "application/json": {
                 "schema": {
@@ -5761,7 +5791,8 @@
                           "type": "string",
                           "enum": [
                             "ADMIN_ORIGIN_REFUSED",
-                            "ADMIN_PERMISSION_MISSING"
+                            "ADMIN_PERMISSION_MISSING",
+                            "ADMIN_PASSWORD_CHANGE_REQUIRED"
                           ]
                         }
                       }
@@ -6148,7 +6179,7 @@
             }
           },
           "403": {
-            "description": "`ADMIN_ORIGIN_REFUSED`: A write sent from a page on another origin. The session cookie travels with any same-site request, so the origin is what tells the panel's own write from a forged one.\n\n`ADMIN_PERMISSION_MISSING`: The session is valid but neither the platform role nor the active organization grants the permission this route needs; signing in again cannot fix this.",
+            "description": "`ADMIN_ORIGIN_REFUSED`: A write sent from a page on another origin. The session cookie travels with any same-site request, so the origin is what tells the panel's own write from a forged one.\n\n`ADMIN_PERMISSION_MISSING`: The session is valid but neither the platform role nor the active organization grants the permission this route needs; signing in again cannot fix this.\n\n`ADMIN_PASSWORD_CHANGE_REQUIRED`: The operator signed in with a password they did not choose and must replace it before anything else.",
             "content": {
               "text/csv": {
                 "schema": {
@@ -6163,7 +6194,8 @@
                           "type": "string",
                           "enum": [
                             "ADMIN_ORIGIN_REFUSED",
-                            "ADMIN_PERMISSION_MISSING"
+                            "ADMIN_PERMISSION_MISSING",
+                            "ADMIN_PASSWORD_CHANGE_REQUIRED"
                           ]
                         }
                       }
@@ -6263,7 +6295,7 @@
             }
           },
           "403": {
-            "description": "`ADMIN_ORIGIN_REFUSED`: A write sent from a page on another origin. The session cookie travels with any same-site request, so the origin is what tells the panel's own write from a forged one.\n\n`ADMIN_PERMISSION_MISSING`: The session is valid but neither the platform role nor the active organization grants the permission this route needs; signing in again cannot fix this.",
+            "description": "`ADMIN_ORIGIN_REFUSED`: A write sent from a page on another origin. The session cookie travels with any same-site request, so the origin is what tells the panel's own write from a forged one.\n\n`ADMIN_PERMISSION_MISSING`: The session is valid but neither the platform role nor the active organization grants the permission this route needs; signing in again cannot fix this.\n\n`ADMIN_PASSWORD_CHANGE_REQUIRED`: The operator signed in with a password they did not choose and must replace it before anything else.",
             "content": {
               "application/json": {
                 "schema": {
@@ -6278,7 +6310,8 @@
                           "type": "string",
                           "enum": [
                             "ADMIN_ORIGIN_REFUSED",
-                            "ADMIN_PERMISSION_MISSING"
+                            "ADMIN_PERMISSION_MISSING",
+                            "ADMIN_PASSWORD_CHANGE_REQUIRED"
                           ]
                         }
                       }
@@ -6403,7 +6436,7 @@
             }
           },
           "403": {
-            "description": "`ADMIN_ORIGIN_REFUSED`: A write sent from a page on another origin. The session cookie travels with any same-site request, so the origin is what tells the panel's own write from a forged one.\n\n`ADMIN_PERMISSION_MISSING`: The session is valid but neither the platform role nor the active organization grants the permission this route needs; signing in again cannot fix this.",
+            "description": "`ADMIN_ORIGIN_REFUSED`: A write sent from a page on another origin. The session cookie travels with any same-site request, so the origin is what tells the panel's own write from a forged one.\n\n`ADMIN_PERMISSION_MISSING`: The session is valid but neither the platform role nor the active organization grants the permission this route needs; signing in again cannot fix this.\n\n`ADMIN_PASSWORD_CHANGE_REQUIRED`: The operator signed in with a password they did not choose and must replace it before anything else.",
             "content": {
               "application/json": {
                 "schema": {
@@ -6418,7 +6451,8 @@
                           "type": "string",
                           "enum": [
                             "ADMIN_ORIGIN_REFUSED",
-                            "ADMIN_PERMISSION_MISSING"
+                            "ADMIN_PERMISSION_MISSING",
+                            "ADMIN_PASSWORD_CHANGE_REQUIRED"
                           ]
                         }
                       }
@@ -6568,7 +6602,7 @@
             }
           },
           "403": {
-            "description": "`ADMIN_ORIGIN_REFUSED`: A write sent from a page on another origin. The session cookie travels with any same-site request, so the origin is what tells the panel's own write from a forged one.\n\n`ADMIN_PERMISSION_MISSING`: The session is valid but neither the platform role nor the active organization grants the permission this route needs; signing in again cannot fix this.",
+            "description": "`ADMIN_ORIGIN_REFUSED`: A write sent from a page on another origin. The session cookie travels with any same-site request, so the origin is what tells the panel's own write from a forged one.\n\n`ADMIN_PERMISSION_MISSING`: The session is valid but neither the platform role nor the active organization grants the permission this route needs; signing in again cannot fix this.\n\n`ADMIN_PASSWORD_CHANGE_REQUIRED`: The operator signed in with a password they did not choose and must replace it before anything else.",
             "content": {
               "application/json": {
                 "schema": {
@@ -6583,7 +6617,8 @@
                           "type": "string",
                           "enum": [
                             "ADMIN_ORIGIN_REFUSED",
-                            "ADMIN_PERMISSION_MISSING"
+                            "ADMIN_PERMISSION_MISSING",
+                            "ADMIN_PASSWORD_CHANGE_REQUIRED"
                           ]
                         }
                       }
@@ -6798,7 +6833,7 @@
             }
           },
           "403": {
-            "description": "`ADMIN_ORIGIN_REFUSED`: A write sent from a page on another origin. The session cookie travels with any same-site request, so the origin is what tells the panel's own write from a forged one.\n\n`ADMIN_PERMISSION_MISSING`: The session is valid but neither the platform role nor the active organization grants the permission this route needs; signing in again cannot fix this.",
+            "description": "`ADMIN_ORIGIN_REFUSED`: A write sent from a page on another origin. The session cookie travels with any same-site request, so the origin is what tells the panel's own write from a forged one.\n\n`ADMIN_PERMISSION_MISSING`: The session is valid but neither the platform role nor the active organization grants the permission this route needs; signing in again cannot fix this.\n\n`ADMIN_PASSWORD_CHANGE_REQUIRED`: The operator signed in with a password they did not choose and must replace it before anything else.",
             "content": {
               "application/json": {
                 "schema": {
@@ -6813,7 +6848,8 @@
                           "type": "string",
                           "enum": [
                             "ADMIN_ORIGIN_REFUSED",
-                            "ADMIN_PERMISSION_MISSING"
+                            "ADMIN_PERMISSION_MISSING",
+                            "ADMIN_PASSWORD_CHANGE_REQUIRED"
                           ]
                         }
                       }
@@ -6973,7 +7009,7 @@
             }
           },
           "403": {
-            "description": "`ADMIN_ORIGIN_REFUSED`: A write sent from a page on another origin. The session cookie travels with any same-site request, so the origin is what tells the panel's own write from a forged one.\n\n`ADMIN_PERMISSION_MISSING`: The session is valid but neither the platform role nor the active organization grants the permission this route needs; signing in again cannot fix this.",
+            "description": "`ADMIN_ORIGIN_REFUSED`: A write sent from a page on another origin. The session cookie travels with any same-site request, so the origin is what tells the panel's own write from a forged one.\n\n`ADMIN_PERMISSION_MISSING`: The session is valid but neither the platform role nor the active organization grants the permission this route needs; signing in again cannot fix this.\n\n`ADMIN_PASSWORD_CHANGE_REQUIRED`: The operator signed in with a password they did not choose and must replace it before anything else.",
             "content": {
               "application/json": {
                 "schema": {
@@ -6988,7 +7024,8 @@
                           "type": "string",
                           "enum": [
                             "ADMIN_ORIGIN_REFUSED",
-                            "ADMIN_PERMISSION_MISSING"
+                            "ADMIN_PERMISSION_MISSING",
+                            "ADMIN_PASSWORD_CHANGE_REQUIRED"
                           ]
                         }
                       }
@@ -7098,7 +7135,7 @@
             }
           },
           "403": {
-            "description": "`ADMIN_ORIGIN_REFUSED`: A write sent from a page on another origin. The session cookie travels with any same-site request, so the origin is what tells the panel's own write from a forged one.\n\n`ADMIN_PERMISSION_MISSING`: The session is valid but neither the platform role nor the active organization grants the permission this route needs; signing in again cannot fix this.",
+            "description": "`ADMIN_ORIGIN_REFUSED`: A write sent from a page on another origin. The session cookie travels with any same-site request, so the origin is what tells the panel's own write from a forged one.\n\n`ADMIN_PERMISSION_MISSING`: The session is valid but neither the platform role nor the active organization grants the permission this route needs; signing in again cannot fix this.\n\n`ADMIN_PASSWORD_CHANGE_REQUIRED`: The operator signed in with a password they did not choose and must replace it before anything else.",
             "content": {
               "application/json": {
                 "schema": {
@@ -7113,7 +7150,8 @@
                           "type": "string",
                           "enum": [
                             "ADMIN_ORIGIN_REFUSED",
-                            "ADMIN_PERMISSION_MISSING"
+                            "ADMIN_PERMISSION_MISSING",
+                            "ADMIN_PASSWORD_CHANGE_REQUIRED"
                           ]
                         }
                       }
@@ -7248,7 +7286,7 @@
             }
           },
           "403": {
-            "description": "`ADMIN_ORIGIN_REFUSED`: A write sent from a page on another origin. The session cookie travels with any same-site request, so the origin is what tells the panel's own write from a forged one.\n\n`ADMIN_PERMISSION_MISSING`: The session is valid but neither the platform role nor the active organization grants the permission this route needs; signing in again cannot fix this.",
+            "description": "`ADMIN_ORIGIN_REFUSED`: A write sent from a page on another origin. The session cookie travels with any same-site request, so the origin is what tells the panel's own write from a forged one.\n\n`ADMIN_PERMISSION_MISSING`: The session is valid but neither the platform role nor the active organization grants the permission this route needs; signing in again cannot fix this.\n\n`ADMIN_PASSWORD_CHANGE_REQUIRED`: The operator signed in with a password they did not choose and must replace it before anything else.",
             "content": {
               "application/json": {
                 "schema": {
@@ -7263,7 +7301,8 @@
                           "type": "string",
                           "enum": [
                             "ADMIN_ORIGIN_REFUSED",
-                            "ADMIN_PERMISSION_MISSING"
+                            "ADMIN_PERMISSION_MISSING",
+                            "ADMIN_PASSWORD_CHANGE_REQUIRED"
                           ]
                         }
                       }
@@ -7435,7 +7474,7 @@
             }
           },
           "403": {
-            "description": "`ADMIN_ORIGIN_REFUSED`: A write sent from a page on another origin. The session cookie travels with any same-site request, so the origin is what tells the panel's own write from a forged one.\n\n`ADMIN_PERMISSION_MISSING`: The session is valid but neither the platform role nor the active organization grants the permission this route needs; signing in again cannot fix this.",
+            "description": "`ADMIN_ORIGIN_REFUSED`: A write sent from a page on another origin. The session cookie travels with any same-site request, so the origin is what tells the panel's own write from a forged one.\n\n`ADMIN_PERMISSION_MISSING`: The session is valid but neither the platform role nor the active organization grants the permission this route needs; signing in again cannot fix this.\n\n`ADMIN_PASSWORD_CHANGE_REQUIRED`: The operator signed in with a password they did not choose and must replace it before anything else.",
             "content": {
               "application/json": {
                 "schema": {
@@ -7450,7 +7489,8 @@
                           "type": "string",
                           "enum": [
                             "ADMIN_ORIGIN_REFUSED",
-                            "ADMIN_PERMISSION_MISSING"
+                            "ADMIN_PERMISSION_MISSING",
+                            "ADMIN_PASSWORD_CHANGE_REQUIRED"
                           ]
                         }
                       }
@@ -7560,7 +7600,7 @@
             }
           },
           "403": {
-            "description": "`ADMIN_ORIGIN_REFUSED`: A write sent from a page on another origin. The session cookie travels with any same-site request, so the origin is what tells the panel's own write from a forged one.\n\n`ADMIN_PERMISSION_MISSING`: The session is valid but neither the platform role nor the active organization grants the permission this route needs; signing in again cannot fix this.",
+            "description": "`ADMIN_ORIGIN_REFUSED`: A write sent from a page on another origin. The session cookie travels with any same-site request, so the origin is what tells the panel's own write from a forged one.\n\n`ADMIN_PERMISSION_MISSING`: The session is valid but neither the platform role nor the active organization grants the permission this route needs; signing in again cannot fix this.\n\n`ADMIN_PASSWORD_CHANGE_REQUIRED`: The operator signed in with a password they did not choose and must replace it before anything else.",
             "content": {
               "application/json": {
                 "schema": {
@@ -7575,7 +7615,8 @@
                           "type": "string",
                           "enum": [
                             "ADMIN_ORIGIN_REFUSED",
-                            "ADMIN_PERMISSION_MISSING"
+                            "ADMIN_PERMISSION_MISSING",
+                            "ADMIN_PASSWORD_CHANGE_REQUIRED"
                           ]
                         }
                       }
@@ -7718,7 +7759,7 @@
             }
           },
           "403": {
-            "description": "`ADMIN_ORIGIN_REFUSED`: A write sent from a page on another origin. The session cookie travels with any same-site request, so the origin is what tells the panel's own write from a forged one.\n\n`ADMIN_PERMISSION_MISSING`: The session is valid but neither the platform role nor the active organization grants the permission this route needs; signing in again cannot fix this.",
+            "description": "`ADMIN_ORIGIN_REFUSED`: A write sent from a page on another origin. The session cookie travels with any same-site request, so the origin is what tells the panel's own write from a forged one.\n\n`ADMIN_PERMISSION_MISSING`: The session is valid but neither the platform role nor the active organization grants the permission this route needs; signing in again cannot fix this.\n\n`ADMIN_PASSWORD_CHANGE_REQUIRED`: The operator signed in with a password they did not choose and must replace it before anything else.",
             "content": {
               "application/json": {
                 "schema": {
@@ -7733,7 +7774,8 @@
                           "type": "string",
                           "enum": [
                             "ADMIN_ORIGIN_REFUSED",
-                            "ADMIN_PERMISSION_MISSING"
+                            "ADMIN_PERMISSION_MISSING",
+                            "ADMIN_PASSWORD_CHANGE_REQUIRED"
                           ]
                         }
                       }
@@ -7893,7 +7935,7 @@
             }
           },
           "403": {
-            "description": "`ADMIN_ORIGIN_REFUSED`: A write sent from a page on another origin. The session cookie travels with any same-site request, so the origin is what tells the panel's own write from a forged one.\n\n`ADMIN_PERMISSION_MISSING`: The session is valid but neither the platform role nor the active organization grants the permission this route needs; signing in again cannot fix this.",
+            "description": "`ADMIN_ORIGIN_REFUSED`: A write sent from a page on another origin. The session cookie travels with any same-site request, so the origin is what tells the panel's own write from a forged one.\n\n`ADMIN_PERMISSION_MISSING`: The session is valid but neither the platform role nor the active organization grants the permission this route needs; signing in again cannot fix this.\n\n`ADMIN_PASSWORD_CHANGE_REQUIRED`: The operator signed in with a password they did not choose and must replace it before anything else.",
             "content": {
               "application/json": {
                 "schema": {
@@ -7908,7 +7950,8 @@
                           "type": "string",
                           "enum": [
                             "ADMIN_ORIGIN_REFUSED",
-                            "ADMIN_PERMISSION_MISSING"
+                            "ADMIN_PERMISSION_MISSING",
+                            "ADMIN_PASSWORD_CHANGE_REQUIRED"
                           ]
                         }
                       }
@@ -8043,7 +8086,7 @@
             }
           },
           "403": {
-            "description": "`ADMIN_ORIGIN_REFUSED`: A write sent from a page on another origin. The session cookie travels with any same-site request, so the origin is what tells the panel's own write from a forged one.\n\n`ADMIN_PERMISSION_MISSING`: The session is valid but neither the platform role nor the active organization grants the permission this route needs; signing in again cannot fix this.",
+            "description": "`ADMIN_ORIGIN_REFUSED`: A write sent from a page on another origin. The session cookie travels with any same-site request, so the origin is what tells the panel's own write from a forged one.\n\n`ADMIN_PERMISSION_MISSING`: The session is valid but neither the platform role nor the active organization grants the permission this route needs; signing in again cannot fix this.\n\n`ADMIN_PASSWORD_CHANGE_REQUIRED`: The operator signed in with a password they did not choose and must replace it before anything else.",
             "content": {
               "application/json": {
                 "schema": {
@@ -8058,7 +8101,8 @@
                           "type": "string",
                           "enum": [
                             "ADMIN_ORIGIN_REFUSED",
-                            "ADMIN_PERMISSION_MISSING"
+                            "ADMIN_PERMISSION_MISSING",
+                            "ADMIN_PASSWORD_CHANGE_REQUIRED"
                           ]
                         }
                       }
@@ -8193,7 +8237,7 @@
             }
           },
           "403": {
-            "description": "`ADMIN_ORIGIN_REFUSED`: A write sent from a page on another origin. The session cookie travels with any same-site request, so the origin is what tells the panel's own write from a forged one.\n\n`ADMIN_PERMISSION_MISSING`: The session is valid but neither the platform role nor the active organization grants the permission this route needs; signing in again cannot fix this.",
+            "description": "`ADMIN_ORIGIN_REFUSED`: A write sent from a page on another origin. The session cookie travels with any same-site request, so the origin is what tells the panel's own write from a forged one.\n\n`ADMIN_PERMISSION_MISSING`: The session is valid but neither the platform role nor the active organization grants the permission this route needs; signing in again cannot fix this.\n\n`ADMIN_PASSWORD_CHANGE_REQUIRED`: The operator signed in with a password they did not choose and must replace it before anything else.",
             "content": {
               "application/json": {
                 "schema": {
@@ -8208,7 +8252,8 @@
                           "type": "string",
                           "enum": [
                             "ADMIN_ORIGIN_REFUSED",
-                            "ADMIN_PERMISSION_MISSING"
+                            "ADMIN_PERMISSION_MISSING",
+                            "ADMIN_PASSWORD_CHANGE_REQUIRED"
                           ]
                         }
                       }
@@ -8332,7 +8377,7 @@
             }
           },
           "403": {
-            "description": "`ADMIN_ORIGIN_REFUSED`: A write sent from a page on another origin. The session cookie travels with any same-site request, so the origin is what tells the panel's own write from a forged one.\n\n`ADMIN_PERMISSION_MISSING`: The session is valid but neither the platform role nor the active organization grants the permission this route needs; signing in again cannot fix this.",
+            "description": "`ADMIN_ORIGIN_REFUSED`: A write sent from a page on another origin. The session cookie travels with any same-site request, so the origin is what tells the panel's own write from a forged one.\n\n`ADMIN_PERMISSION_MISSING`: The session is valid but neither the platform role nor the active organization grants the permission this route needs; signing in again cannot fix this.\n\n`ADMIN_PASSWORD_CHANGE_REQUIRED`: The operator signed in with a password they did not choose and must replace it before anything else.",
             "content": {
               "application/json": {
                 "schema": {
@@ -8347,7 +8392,8 @@
                           "type": "string",
                           "enum": [
                             "ADMIN_ORIGIN_REFUSED",
-                            "ADMIN_PERMISSION_MISSING"
+                            "ADMIN_PERMISSION_MISSING",
+                            "ADMIN_PASSWORD_CHANGE_REQUIRED"
                           ]
                         }
                       }
@@ -8454,7 +8500,7 @@
             }
           },
           "403": {
-            "description": "`ADMIN_ORIGIN_REFUSED`: A write sent from a page on another origin. The session cookie travels with any same-site request, so the origin is what tells the panel's own write from a forged one.\n\n`ADMIN_PERMISSION_MISSING`: The session is valid but neither the platform role nor the active organization grants the permission this route needs; signing in again cannot fix this.",
+            "description": "`ADMIN_ORIGIN_REFUSED`: A write sent from a page on another origin. The session cookie travels with any same-site request, so the origin is what tells the panel's own write from a forged one.\n\n`ADMIN_PERMISSION_MISSING`: The session is valid but neither the platform role nor the active organization grants the permission this route needs; signing in again cannot fix this.\n\n`ADMIN_PASSWORD_CHANGE_REQUIRED`: The operator signed in with a password they did not choose and must replace it before anything else.",
             "content": {
               "application/json": {
                 "schema": {
@@ -8469,7 +8515,8 @@
                           "type": "string",
                           "enum": [
                             "ADMIN_ORIGIN_REFUSED",
-                            "ADMIN_PERMISSION_MISSING"
+                            "ADMIN_PERMISSION_MISSING",
+                            "ADMIN_PASSWORD_CHANGE_REQUIRED"
                           ]
                         }
                       }
@@ -9171,6 +9218,10 @@
             "items": {
               "type": "string"
             }
+          },
+          "passwordChangeRequired": {
+            "type": "boolean",
+            "description": "Whether the operator must replace a password they did not choose before anything else: every other admin route answers 403 `ADMIN_PASSWORD_CHANGE_REQUIRED` until they do. `false` when `ADMIN_AUTH_ENABLED=false`."
           }
         },
         "required": [
@@ -9179,7 +9230,8 @@
           "platformRole",
           "organizationId",
           "organizationRole",
-          "permissions"
+          "permissions",
+          "passwordChangeRequired"
         ]
       },
       "HealthResponseDto": {

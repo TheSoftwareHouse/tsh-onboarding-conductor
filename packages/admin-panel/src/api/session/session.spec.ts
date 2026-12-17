@@ -15,6 +15,7 @@ const MEMBER_SESSION = {
   organizationId: 'org-1',
   organizationRole: 'manager',
   permissions: ['workflow:read', 'workflow:publish'],
+  passwordChangeRequired: false,
 };
 
 beforeEach(() => {

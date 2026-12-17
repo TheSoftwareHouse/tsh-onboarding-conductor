@@ -9,6 +9,7 @@ import { authClient } from '@/services/auth/auth-client';
 import { isAuthEnabled } from '@/services/auth/auth-config';
 import { AccessProvider } from '../AccessProvider/AccessProvider';
 import { AuthShell } from './AuthShell/AuthShell';
+import { ChangePasswordRequired } from './ChangePasswordRequired/ChangePasswordRequired';
 import { RESET_PASSWORD_PATH, ResetPassword } from './ResetPassword/ResetPassword';
 import { SignInPage } from './SignInPage/SignInPage';
 import { TwoFactorChallenge } from './TwoFactorChallenge/TwoFactorChallenge';
@@ -38,6 +39,11 @@ function AccessGate({ children }: AuthGateProps): ReactElement {
         )}
       </AuthShell>
     );
+  }
+
+  // The engine refuses every other admin call until the change is made, so nothing mounts before it.
+  if (access.passwordChangeRequired) {
+    return <ChangePasswordRequired />;
   }
 
   return <AccessProvider access={access}>{children}</AccessProvider>;

@@ -29,6 +29,10 @@ import {
   type AdminPermission,
 } from './domain/admin-permissions';
 import { AdminOriginRefusedException } from './errors/admin-origin-refused.exception';
+import {
+  ADMIN_PASSWORD_CHANGE_REQUIRED_CODE,
+  AdminPasswordChangeRequiredException,
+} from './errors/admin-password-change-required.exception';
 import { AdminPermissionMissingException } from './errors/admin-permission-missing.exception';
 import { AdminSessionRequiredException } from './errors/admin-session-required.exception';
 import { AuthUnavailableException } from './errors/auth-unavailable.exception';
@@ -36,7 +40,7 @@ import { AuthUnavailableException } from './errors/auth-unavailable.exception';
 /** Metadata key `AdminRoute(...permissions)` writes on a handler and this guard reads. */
 export const ADMIN_PERMISSION_METADATA = 'admin:permission';
 
-/** Metadata key `AnyRoleAdminRoute()` writes: any valid session is granted, whatever its role. */
+/** Metadata key `AnyRoleAdminRoute()` writes: any valid session is granted, whatever its role, even one that must still change its password. */
 export const ADMIN_ANY_ROLE_METADATA = 'admin:any-role';
 
 /** Methods that change nothing, so a forged one can do no harm. */
@@ -108,10 +112,12 @@ function toOperator(session: AdminSession): AdminOperatorIdentity {
  *    a page on another subdomain of the same site could otherwise post a form that carries it.
  *    A request without `Origin` comes from no browser and passes on to the session check.
  * 3. No valid session: 401 `ADMIN_SESSION_REQUIRED`.
- * 4. A route marked `AnyRoleAdminRoute()` grants any valid session. Otherwise a `superadmin` platform role is granted; otherwise the member's role in the active
+ * 4. A session that must still change its password (ADR 0076) is refused everywhere but on a route
+ *    marked `AnyRoleAdminRoute()`: 403 `ADMIN_PASSWORD_CHANGE_REQUIRED`.
+ * 5. A route marked `AnyRoleAdminRoute()` grants any valid session. Otherwise a `superadmin` platform role is granted; otherwise the member's role in the active
  *    organization must hold every permission the route declares, else 403 `ADMIN_PERMISSION_MISSING`
  *    (also when there is no active organization, or the route declares no permission).
- * 5. The auth store unreachable at any step: 503 `AUTH_UNAVAILABLE`.
+ * 6. The auth store unreachable at any step: 503 `AUTH_UNAVAILABLE`.
  *
  * Every decision — including the successful ones — is written to the audit log. Where a decision
  * is logged as well as audited, the log event is the upper-snake form of the audit action —
@@ -225,6 +231,18 @@ export class AdminSessionGuard implements CanActivate, OnModuleDestroy {
     request.adminSession = session;
 
     const operator = toOperator(session);
+
+    if (session.passwordChangeRequired && !anyRole) {
+      this.logger.warn(`AUTH_PASSWORD_CHANGE_REQUIRED userId=${quoteForLog(session.userId)}`);
+      this.recordAccess({
+        outcome: 'permission_missing',
+        endpoint,
+        operator,
+        requiredPermission: ADMIN_PASSWORD_CHANGE_REQUIRED_CODE,
+      });
+
+      throw new AdminPasswordChangeRequiredException();
+    }
 
     const permitted =
       anyRole ||

@@ -31,7 +31,13 @@ describe('SuperadminSeedService', () => {
 
     expect(createUser).toHaveBeenCalledTimes(1);
     expect(createUser).toHaveBeenCalledWith({
-      body: { email: EMAIL, password: PASSWORD, name: 'Superadmin', role: 'superadmin' },
+      body: {
+        email: EMAIL,
+        password: PASSWORD,
+        name: 'Superadmin',
+        role: 'superadmin',
+        data: { mustChangePassword: true },
+      },
     });
   });
 
@@ -44,12 +50,27 @@ describe('SuperadminSeedService', () => {
   });
 
   it.each([{}, { AUTH_SUPERADMIN_EMAIL: EMAIL }])(
-    'skips when the pair is unset: %j',
+    'starts without the pair while a superadmin exists: %j',
     async (cfg) => {
-      await seed(cfg);
+      query.mockResolvedValue({ rowCount: 1 });
 
-      expect(query).not.toHaveBeenCalled();
+      await expect(seed(cfg)).resolves.toBeUndefined();
+
       expect(createUser).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each([{}, { AUTH_SUPERADMIN_EMAIL: EMAIL }])(
+    'refuses to start without the pair when no superadmin exists: %j',
+    async (cfg) => {
+      query.mockResolvedValue({ rowCount: 0 });
+
+      await expect(seed(cfg)).rejects.toThrow(
+        'AUTH_SUPERADMIN_EMAIL and AUTH_SUPERADMIN_PASSWORD are required while no active superadmin exists',
+      );
+
+      expect(createUser).not.toHaveBeenCalled();
+      expect(reconcile).not.toHaveBeenCalled();
     },
   );
 
@@ -67,12 +88,12 @@ describe('SuperadminSeedService', () => {
     expect(query.mock.calls[0][0]).toContain('"banned" IS NOT TRUE');
   });
 
-  it('skips without promoting when the seed email already exists', async () => {
+  it('refuses to start without promoting when the seed email belongs to no active superadmin', async () => {
     query.mockResolvedValueOnce({ rowCount: 0 }).mockResolvedValueOnce({ rowCount: 1 });
 
     await expect(
       seed({ AUTH_SUPERADMIN_EMAIL: EMAIL, AUTH_SUPERADMIN_PASSWORD: PASSWORD }),
-    ).resolves.toBeUndefined();
+    ).rejects.toThrow(`${EMAIL} already exists and is not an active superadmin`);
 
     expect(createUser).not.toHaveBeenCalled();
   });
@@ -126,6 +147,7 @@ describe('SuperadminSeedService', () => {
     });
 
     await seed({ AUTH_SUPERADMIN_EMAIL: EMAIL, AUTH_SUPERADMIN_PASSWORD: PASSWORD });
+    query.mockResolvedValue({ rowCount: 1 });
     await seed({});
 
     expect(reconcile).toHaveBeenCalledTimes(2);

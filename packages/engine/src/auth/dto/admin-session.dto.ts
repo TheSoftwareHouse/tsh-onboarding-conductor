@@ -44,4 +44,13 @@ export class AdminSessionDto {
       '`ADMIN_AUTH_ENABLED=false` every engine statement is listed.',
   })
   permissions!: string[];
+
+  @ApiProperty({
+    type: Boolean,
+    description:
+      'Whether the operator must replace a password they did not choose before anything else: ' +
+      'every other admin route answers 403 `ADMIN_PASSWORD_CHANGE_REQUIRED` until they do. ' +
+      '`false` when `ADMIN_AUTH_ENABLED=false`.',
+  })
+  passwordChangeRequired!: boolean;
 }

@@ -128,6 +128,9 @@ function createStoreLookups(pool: Pool) {
 
       return (rows[0]?.userId as string | undefined) ?? null;
     },
+    async clearMustChangePassword(userId: string) {
+      await pool.query('UPDATE "user" SET "mustChangePassword" = FALSE WHERE "id" = $1', [userId]);
+    },
     async deleteSessionsOf(userId: string) {
       await pool.query('DELETE FROM "session" WHERE "userId" = $1', [userId]);
     },
@@ -160,7 +163,13 @@ const ENDPOINT_GUARD_MESSAGES: Record<EndpointGuardRefusal, string> = {
   [EndpointGuardRefusal.LAST_SUPERADMIN]: 'At least one active superadmin must remain.',
   [EndpointGuardRefusal.SUPERADMIN_MEMBERSHIP]:
     "A super admin's membership follows their platform role.",
+  [EndpointGuardRefusal.PASSWORD_CHANGE_REQUIRED]:
+    'Change your password before doing anything else.',
+  [EndpointGuardRefusal.PASSWORD_UNCHANGED]: 'The new password must differ from the current one.',
 };
+
+/** The route that clears the first-sign-in flag once it succeeds (ADR 0076). */
+const CHANGE_PASSWORD_PATH = '/change-password';
 
 export async function createBetterAuth(
   configService: ConfigService,
@@ -252,6 +261,8 @@ export async function createBetterAuth(
       revokeSessionsOnPasswordReset: true,
       // Not awaited: `auditPasswordReset` never rejects and must not delay the reset.
       onPasswordReset: async ({ user }, request) => {
+        // A reset sets a password only its owner knows, which is all the first-sign-in change asks.
+        await store.clearMustChangePassword(user.id);
         void inFlight.track(
           auditPasswordReset(user, request, (event) => authChangeAudit.record(event)),
         );
@@ -266,6 +277,17 @@ export async function createBetterAuth(
             )}`,
           );
         });
+      },
+    },
+    user: {
+      additionalFields: {
+        // Set by the seed for the password it read from configuration (ADR 0076); never input.
+        mustChangePassword: {
+          type: 'boolean',
+          required: false,
+          defaultValue: false,
+          input: false,
+        },
       },
     },
     databaseHooks: {
@@ -333,6 +355,12 @@ export async function createBetterAuth(
         const refusal = await findEndpointGuardRefusal(ctx.path, ctx.body, {
           ...store,
           findCaller: async () => {
+            // A server-side `auth.api.*` call (the seed, admin `createUser`) carries no headers and
+            // has no caller; `getSession` would throw on it.
+            if (!ctx.headers) {
+              return null;
+            }
+
             const session = await readSession(ctx.headers);
 
             return session
@@ -341,6 +369,9 @@ export async function createBetterAuth(
                   activeOrganizationId:
                     (session.session as { activeOrganizationId?: string | null })
                       .activeOrganizationId ?? null,
+                  mustChangePassword:
+                    (session.user as { mustChangePassword?: boolean | null }).mustChangePassword ===
+                    true,
                 }
               : null;
           },
@@ -380,6 +411,18 @@ export async function createBetterAuth(
             : findPlatformRoleChange(ctx.path, ctx.body, ctx.context.returned);
 
         const beforeCall = beforeCalls.take(ctx.request);
+
+        if (ctx.path === CHANGE_PASSWORD_PATH && !(ctx.context.returned instanceof Error)) {
+          // Awaited: the panel reads the session again as soon as this answers. The endpoint returns
+          // the user it changed; the caller's session is the fallback.
+          const userId =
+            (ctx.context.returned as { user?: { id?: string } } | null)?.user?.id ??
+            (await readSession(ctx.headers).catch(() => null))?.user.id;
+
+          if (userId) {
+            await store.clearMustChangePassword(userId);
+          }
+        }
 
         if (roleChange) {
           await inFlight.track(

@@ -4050,10 +4050,35 @@ deletes every `auth."session"` row of the removed user, awaited, and writes `aut
 with the remover as actor; a user in other organizations signs in again.
 
 **Seed.** `SuperadminSeedService` (`src/auth/superadmin-seed.service.ts`) runs on application
-bootstrap. With `AUTH_SUPERADMIN_EMAIL` and `AUTH_SUPERADMIN_PASSWORD` set and no user holding the
-`superadmin` role, it creates one through the admin plugin's `createUser` and logs the email, never
-the password. A later boot creates no second superadmin. After the seed it runs the membership reconcile above, which makes every super admin, the seeded one included, a granted `admin` of the default organization. The seeded user is an ordinary
+bootstrap. With no non-banned user holding the `superadmin` role, it creates one from
+`AUTH_SUPERADMIN_EMAIL` and `AUTH_SUPERADMIN_PASSWORD` through the admin plugin's `createUser`, with
+`mustChangePassword: true`, and logs the email, never the password; with the pair unset, or with
+the email already held by a user who is not an active superadmin (never promoted), it throws and the
+engine does not start, since sign-up is invite-only and nobody could ever sign in
+([ADR 0076](decisions/0076-seeded-superadmin-changes-its-password-first.md)). Worker-only processes
+skip both. A later boot creates no second superadmin. After the seed it runs the membership reconcile above, which makes every super admin, the seeded one included, a granted `admin` of the default organization. The seeded user is an ordinary
 credential user, with two-factor off until it turns it on.
+
+**First-sign-in password change** ([ADR 0076](decisions/0076-seeded-superadmin-changes-its-password-first.md)).
+`auth."user"."mustChangePassword"` (migration `0020`, `NOT NULL DEFAULT FALSE`) is a better-auth
+`additionalFields` entry with `input: false`, so no client can set it; only the seed does. While it is
+true:
+
+- `AdminSessionGuard` answers `403 ADMIN_PASSWORD_CHANGE_REQUIRED` on every admin route except an
+  `AnyRoleAdminRoute()` one (`GET /v1/admin/session`, whose `passwordChangeRequired` tells the panel),
+  audited as `auth.permission_missing` with that code as `requiredPermission`, superadmin or not.
+- `findEndpointGuardRefusal` answers `403 PASSWORD_CHANGE_REQUIRED` on every better-auth endpoint the
+  caller reaches with that session except `/get-session`, `/change-password` and `/sign-out`; calls
+  with no session are never refused by it.
+- `findEndpointGuardRefusal` answers `403 PASSWORD_UNCHANGED` on a `/change-password` whose
+  `newPassword` equals `currentPassword`, flagged or not; better-auth itself checks only the current
+  password and the length.
+- A successful `/change-password` clears it in `hooks.after`, awaited, and `onPasswordReset` clears it
+  too, since a reset sets a password only its owner knows.
+- The panel's `AuthGate` renders `ChangePasswordRequired` instead of the app until the re-read
+  session says otherwise.
+
+Users that existed before migration `0020`, a superadmin seeded earlier included, start unflagged.
 
 **One organization.** Nobody creates or deletes an organization ([ADR 0055](decisions/0055-one-organization-in-the-mvp.md)).
 The organization plugin runs with `allowUserToCreateOrganization: false`, so
@@ -4080,8 +4105,8 @@ Configuration (`.env.dist` documents each inline): `ADMIN_AUTH_ENABLED` (default
 a local-only escape hatch the engine refuses at startup once `NODE_ENV=production`). With it on,
 startup fails by name unless `BETTER_AUTH_SECRET` (at least 32 characters), `BETTER_AUTH_URL` (the
 engine's absolute http(s) URL, the base for cookies and redirects), `AUTH_SMTP_URL` and
-`AUTH_MAIL_FROM` are set. `AUTH_SUPERADMIN_EMAIL` / `AUTH_SUPERADMIN_PASSWORD` are optional, both or
-neither. `AUTH_MICROSOFT_CLIENT_ID`, `AUTH_MICROSOFT_CLIENT_SECRET` and `AUTH_MICROSOFT_TENANT_ID`
+`AUTH_MAIL_FROM` are set. `AUTH_SUPERADMIN_EMAIL` / `AUTH_SUPERADMIN_PASSWORD` are both or
+neither, and required at startup while no active superadmin exists. `AUTH_MICROSOFT_CLIENT_ID`, `AUTH_MICROSOFT_CLIENT_SECRET` and `AUTH_MICROSOFT_TENANT_ID`
 are optional, all or none, and the tenant must be a GUID; the redirect URI to register is
 `<BETTER_AUTH_URL>/v1/auth/callback/microsoft`. The pair and the triple are validated even while
 auth is off. The secrets never reach the panel: `/config.js` carries only
@@ -4177,7 +4202,7 @@ own platform role sees the sidebar change without reloading.
 Out of scope, so not built: data tenancy, impersonation, passkeys, per-request session caching, shared-storage rate
 limiting across replicas (better-auth's default is per process), `/v1/auth/*` in the OpenAPI
 document, machine-to-machine access to admin routes (a BFF that used Entra client credentials has no
-replacement yet), and a forced password change for the seeded superadmin.
+replacement yet).
 
 ### The OpenAPI document
 

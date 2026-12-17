@@ -36,6 +36,7 @@ function buildSession(overrides: Partial<AdminSession>): AdminSession {
     organizationId: 'org-1',
     organizationRole: 'manager',
     permissions: MEMBER_PERMISSIONS,
+    passwordChangeRequired: false,
     ...overrides,
   };
 }

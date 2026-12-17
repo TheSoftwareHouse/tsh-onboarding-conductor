@@ -8,6 +8,7 @@ import request from 'supertest';
 import { DataSource } from 'typeorm';
 import { startE2eServer } from './e2e-server';
 import {
+  changePassword,
   createOperator,
   OPERATOR_EMAIL_DOMAIN,
   OPERATOR_PASSWORD,
@@ -94,10 +95,15 @@ describe('Super admin membership (e2e)', () => {
     await runAdminStatement(`DROP DATABASE IF EXISTS ${ISOLATED_DATABASE} WITH (FORCE)`);
     await runAdminStatement(`CREATE DATABASE ${ISOLATED_DATABASE}`);
 
-    // An organisation that exists before any super admin does, as in an upgraded deployment.
-    const before = await bootApp({ AUTH_SUPERADMIN_EMAIL: '', AUTH_SUPERADMIN_PASSWORD: '' });
+    // An organisation that exists before this suite's super admin does, as in an upgraded
+    // deployment. The engine no longer boots with no super admin at all (ADR 0076), so the first
+    // boot seeds the shared e2e one, which is removed again before the suite's own is seeded.
+    const before = await bootApp();
     const creator = await createOperator(before, { organizationRole: 'admin' });
     firstOrganizationId = creator.organizationId!;
+    await before
+      .get<Pool>(BETTER_AUTH_POOL)
+      .query('DELETE FROM auth."user" WHERE "email" = $1', [process.env.AUTH_SUPERADMIN_EMAIL]);
     await before.close();
 
     app = await bootApp(seedConfig);
@@ -109,6 +115,7 @@ describe('Super admin membership (e2e)', () => {
     ]);
     superadminId = rows[0].id;
     superadminCookie = await signIn(app, seedEmail, OPERATOR_PASSWORD);
+    await changePassword(app, superadminCookie, OPERATOR_PASSWORD, `${OPERATOR_PASSWORD}-changed`);
   }, 120000);
 
   afterAll(async () => {

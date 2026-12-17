@@ -38,6 +38,7 @@ const SESSION: AdminSession = {
   email: 'anna@tsh.io',
   platformRole: null,
   activeOrganizationId: 'org-1',
+  passwordChangeRequired: false,
 };
 
 function createSut({
@@ -106,7 +107,14 @@ describe('AdminSessionController', () => {
         'settings:read',
         'business:read',
       ],
+      passwordChangeRequired: false,
     });
+  });
+
+  it('says when the operator must still change their password', async () => {
+    const { sut, request } = createSut({ session: { ...SESSION, passwordChangeRequired: true } });
+
+    await expect(sut.get(request)).resolves.toMatchObject({ passwordChangeRequired: true });
   });
 
   it('applies no superadmin rule: a superadmin with no organization holds nothing', async () => {
@@ -150,6 +158,7 @@ describe('AdminSessionController', () => {
       organizationId: null,
       organizationRole: null,
       permissions: listPermissions(ADMIN_PERMISSION_STATEMENTS),
+      passwordChangeRequired: false,
     });
   });
 });
