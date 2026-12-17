@@ -148,7 +148,7 @@ describe('OnboardingResultService', () => {
 
   describe('getResult', () => {
     it('answers status, steps, submitted data, documents and verdict, auditing first', async () => {
-      const { service, auditService, transitions } = createService();
+      const { service, auditService, transitions, workflowRegistryService } = createService();
 
       const result = await service.getResult('onboarding-1', key);
 
@@ -186,7 +186,7 @@ describe('OnboardingResultService', () => {
             completedAt: '2026-01-01T10:30:00.000Z',
           },
         ],
-        verdict: { outcome: 'verified', reasonCodes: ['ID_OK'], customerMessage: 'All good' },
+        verdict: { outcome: 'verified', reasonCodes: [], customerMessage: null },
       });
       expect(auditService.logOnboardingRead).toHaveBeenCalledWith(manager, {
         key,
@@ -197,6 +197,45 @@ describe('OnboardingResultService', () => {
         expect.objectContaining({ id: 'onboarding-1' }),
       );
       expect(callOrder.indexOf('audit')).toBeLessThan(callOrder.indexOf('describeTransitions'));
+      // On the transaction's manager: a second pool connection would deadlock concurrent reads.
+      expect(workflowRegistryService.getDefinitionForAdmin).toHaveBeenCalledWith('kyc', 3, manager);
+    });
+
+    it('answers a verified verdict without the reasons an earlier retry left in the context', async () => {
+      const { service } = createService({
+        onboarding: createOnboarding({
+          context: {
+            kycOutcome: 'verified',
+            kycRetryStep: 'documents',
+            kycReasonCodes: ['BLURRY_DOCUMENT'],
+            kycCustomerMessage: 'Please send a sharper photo.',
+          },
+        }),
+      });
+
+      expect((await service.getResult('onboarding-1', key)).verdict).toEqual({
+        outcome: 'verified',
+        reasonCodes: [],
+        customerMessage: null,
+      });
+    });
+
+    it('answers a retry verdict with its reason codes and message', async () => {
+      const { service } = createService({
+        onboarding: createOnboarding({
+          context: {
+            kycOutcome: 'retry',
+            kycReasonCodes: ['BLURRY_DOCUMENT'],
+            kycCustomerMessage: 'Please send a sharper photo.',
+          },
+        }),
+      });
+
+      expect((await service.getResult('onboarding-1', key)).verdict).toEqual({
+        outcome: 'retry',
+        reasonCodes: ['BLURRY_DOCUMENT'],
+        customerMessage: 'Please send a sharper photo.',
+      });
     });
 
     it('answers a refused verdict with its reason codes and message', async () => {

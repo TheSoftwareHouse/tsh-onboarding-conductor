@@ -11876,7 +11876,7 @@
             "description": "The provider-neutral outcome of the check."
           },
           "reasonCodes": {
-            "description": "Machine-readable reason codes the provider gave. Empty when it gave none, as for a `human_review` outcome.",
+            "description": "Machine-readable reason codes the provider gave. Only `refused` and `retry` carry them; empty for any other outcome, or when the provider gave none.",
             "type": "array",
             "items": {
               "type": "string"
@@ -11887,7 +11887,7 @@
               "string",
               "null"
             ],
-            "description": "The provider's message meant for the customer, when it gave one."
+            "description": "The provider's message meant for the customer, when it gave one. Only `refused` and `retry` carry it."
           }
         },
         "required": [

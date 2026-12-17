@@ -86,15 +86,17 @@ export class OnboardingResultVerdictResponseDto {
   @ApiProperty({
     type: [String],
     description:
-      'Machine-readable reason codes the provider gave. Empty when it gave none, as for a ' +
-      '`human_review` outcome.',
+      'Machine-readable reason codes the provider gave. Only `refused` and `retry` carry them; ' +
+      'empty for any other outcome, or when the provider gave none.',
   })
   reasonCodes!: string[];
 
   @ApiProperty({
     type: String,
     nullable: true,
-    description: "The provider's message meant for the customer, when it gave one.",
+    description:
+      "The provider's message meant for the customer, when it gave one. Only `refused` and " +
+      '`retry` carry it.',
   })
   customerMessage!: string | null;
 }

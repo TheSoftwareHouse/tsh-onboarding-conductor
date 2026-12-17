@@ -59,7 +59,7 @@ export class OnboardingTransitionsService {
       onboarding.id,
       TRANSITIONS_LIMIT,
     );
-    const workflow = await this.findWorkflowForNaming(onboarding);
+    const workflow = await this.findWorkflowForNaming(manager, onboarding);
 
     return {
       items: trail.entries.map((entry, index) =>
@@ -98,10 +98,18 @@ export class OnboardingTransitionsService {
    * can no longer be resolved — retired, or dropped from the store — costs those names rather than
    * the whole answer. Refusing the trail would be the worse trade: the audit log recorded the
    * journey in full, and it is the part of this response a reader cannot reconstruct elsewhere.
+   * It reads on the caller's manager, so a caller inside a transaction never asks the pool for a
+   * second connection while holding one.
    */
-  private async findWorkflowForNaming(onboarding: OnboardingEntity): Promise<Workflow | null> {
+  private async findWorkflowForNaming(
+    manager: EntityManager,
+    onboarding: OnboardingEntity,
+  ): Promise<Workflow | null> {
     try {
-      return await this.workflowRegistryService.getByVersionId(onboarding.workflowVersionId);
+      return await this.workflowRegistryService.getByVersionId(
+        onboarding.workflowVersionId,
+        manager,
+      );
     } catch (cause) {
       this.logger.warn(
         `Cannot name terminal steps for onboarding ${onboarding.id}: workflow ${onboarding.getWorkflowKey()} v${onboarding.getWorkflowVersionNumber()} did not resolve (${cause instanceof Error ? cause.message : String(cause)})`,

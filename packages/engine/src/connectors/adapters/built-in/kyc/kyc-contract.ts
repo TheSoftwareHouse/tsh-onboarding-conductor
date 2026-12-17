@@ -12,6 +12,15 @@ export type KycOutcome = (typeof KYC_OUTCOMES)[number];
 
 export type KycRetryTarget = (typeof KYC_RETRY_TARGETS)[number];
 
+/**
+ * The outcomes a callback writes reason codes and a customer message with. Any other outcome writes
+ * none, and the context merge keeps an earlier attempt's, so a reader ignores them there.
+ */
+export const KYC_OUTCOMES_WITH_REASONS = [
+  'refused',
+  'retry',
+] as const satisfies readonly KycOutcome[];
+
 /** The step fields a KYC connector writes on the callback path (`submittedData`). */
 export const KYC_OUTCOME_FIELD = 'kycOutcome';
 export const KYC_RETRY_STEP_FIELD = 'kycRetryStep';

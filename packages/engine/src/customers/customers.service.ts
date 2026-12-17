@@ -97,7 +97,7 @@ export class CustomersService {
         projected.push(
           this.projectOnboardingData(
             onboarding,
-            await this.resolveDefinition(onboarding, definitions),
+            await this.resolveDefinition(manager, onboarding, definitions),
           ),
         );
       }
@@ -137,8 +137,12 @@ export class CustomersService {
     };
   }
 
-  /** `null` when the definition is outside the active scopes, as the CSV export treats it. */
+  /**
+   * `null` when the definition is outside the active scopes, as the CSV export treats it. Read on
+   * the transaction's manager: a second pool connection here deadlocks the pool under load.
+   */
   private async resolveDefinition(
+    manager: EntityManager,
     onboarding: OnboardingEntity,
     cache: Map<string, NormalizedWorkflowDefinition | null>,
   ): Promise<NormalizedWorkflowDefinition | null> {
@@ -154,6 +158,7 @@ export class CustomersService {
       const definition = await this.workflowRegistryService.getDefinitionForAdmin(
         workflowKey,
         version,
+        manager,
       );
 
       cache.set(cacheKey, definition);

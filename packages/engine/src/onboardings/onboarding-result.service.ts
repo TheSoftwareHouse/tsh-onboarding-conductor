@@ -6,6 +6,7 @@ import type { ConsumerApiKey } from '../auth/consumer-api-key-verifier.port';
 import {
   KYC_CUSTOMER_MESSAGE_FIELD,
   KYC_OUTCOMES,
+  KYC_OUTCOMES_WITH_REASONS,
   KYC_OUTCOME_FIELD,
   KYC_REASON_CODES_FIELD,
 } from '../connectors/adapters/built-in/kyc/kyc-contract';
@@ -95,7 +96,10 @@ export class OnboardingResultService {
         steps: { items: steps.items, truncated: steps.meta.truncated },
         data: dropped
           ? null
-          : projectCollectedData(onboarding.context, await this.resolveDefinition(onboarding)),
+          : projectCollectedData(
+              onboarding.context,
+              await this.resolveDefinition(manager, onboarding),
+            ),
         documents: dropped ? [] : await this.listDocuments(manager, onboarding),
         verdict: dropped ? null : this.readVerdict(onboarding.context),
       };
@@ -203,12 +207,20 @@ export class OnboardingResultService {
     });
   }
 
-  /** The KYC callback contract's keys of the context; `null` while no check reported an outcome. */
+  /**
+   * The KYC callback contract's keys of the context; `null` while no check reported an outcome.
+   * Reasons are read only for an outcome that writes them: a `verified` or `human_review` callback
+   * writes the outcome alone, and the context merge keeps an earlier `retry`'s reasons beside it.
+   */
   private readVerdict(context: Record<string, unknown>): OnboardingResultVerdictResponseDto | null {
     const outcome = KYC_OUTCOMES.find((candidate) => candidate === context[KYC_OUTCOME_FIELD]);
 
     if (outcome === undefined) {
       return null;
+    }
+
+    if (!KYC_OUTCOMES_WITH_REASONS.some((candidate) => candidate === outcome)) {
+      return { outcome, reasonCodes: [], customerMessage: null };
     }
 
     const reasonCodes = context[KYC_REASON_CODES_FIELD];
@@ -223,14 +235,20 @@ export class OnboardingResultService {
     };
   }
 
-  /** `null` when the definition is outside the active scopes, as the customer data read treats it. */
+  /**
+   * `null` when the definition is outside the active scopes, as the customer data read treats it.
+   * Read on the transaction's manager: a second pool connection taken while this read holds one
+   * deadlocks the pool once enough reads run at the same time.
+   */
   private async resolveDefinition(
+    manager: EntityManager,
     onboarding: OnboardingEntity,
   ): Promise<NormalizedWorkflowDefinition | null> {
     try {
       return await this.workflowRegistryService.getDefinitionForAdmin(
         onboarding.getWorkflowKey(),
         onboarding.getWorkflowVersionNumber(),
+        manager,
       );
     } catch (error: unknown) {
       if (!isWorkflowDefinitionUnavailable(error)) {

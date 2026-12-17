@@ -25,6 +25,8 @@ const DOCUMENT_FIELD = 'passportDocument';
 const FULL_NAME = 'Ada Lovelace';
 const KYC_MESSAGE = 'Please send a sharper photo of your passport.';
 const KYC_REASON_CODES = ['BLURRY_DOCUMENT', 'LOW_LIGHT'];
+/** More than `pg`'s default pool of 10, which has no acquire timeout. */
+const SIMULTANEOUS_READS = 15;
 const PNG_BYTES = Buffer.from(
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGNgYGD4DwABBAEAwS2OUAAAAABJRU5ErkJggg==',
   'base64',
@@ -518,5 +520,19 @@ describe('Consumer onboarding result and documents behind an organization API ke
     }
 
     expect(documentRows[0].metadata).toMatchObject({ documentId });
+  });
+
+  // Last, so its read rows cannot skew the counts above. A read that took a second pool connection
+  // while holding its transaction's would leave every request here waiting forever.
+  it('answers more simultaneous reads than the database pool holds', async () => {
+    const responses = await Promise.all(
+      Array.from({ length: SIMULTANEOUS_READS }, () =>
+        readResult(completed.onboardingId)(keyA.key),
+      ),
+    );
+
+    expect(responses.map((response) => response.status)).toEqual(
+      Array.from({ length: SIMULTANEOUS_READS }, () => 200),
+    );
   });
 });

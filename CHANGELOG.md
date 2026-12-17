@@ -209,6 +209,7 @@ One product version covers the whole monorepo. Every pull request adds its line 
 
 ### Fixed
 
+- Admin API — `GET /v1/admin/customers/:id/data` reads the workflow definitions on its own transaction's connection instead of taking a second one from the pool, so enough simultaneous reads can no longer hang the engine.
 - Workflow validation — A field two steps both store (for example a consent collected in two `consents` steps) is reported at the authored step that stores it the second time (`path: "steps[i]"`) instead of with no location. The admin panel shows each validation reason in words — "A field another step already stores at step …" — and points an `agreements[i].acceptedWhen` failure at the step that agreement names, while any other agreement failure keeps its raw path; `pnpm workflow:validate` prints the location after the reason. A `consents` step or section added from the panel starts with a consent key no other consent in the workflow uses and whose field no step already stores (`terms`, then `terms2`, …), so adding a second one no longer fails as a duplicate field (Story 7.1).
 - **Security:** Admin authentication — An email sign-up must send the id of the invitation mailed
   to its address (`invitationId`); knowing an invitee's address is no longer enough to register it

@@ -95,17 +95,17 @@ Content-Type: application/json; charset=utf-8
 
 The example comes from the committed end-to-end test `consumer-onboarding-result.e2e-spec.ts`, run against the real engine. The ids and timestamps differ on every run, and `steps.items` and `data.fields` are shortened here: a real answer lists every step and every submitted field.
 
-| Field                      | Meaning                                                                                                                                   |
-| -------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
-| `status`, `currentStep`    | Where the onboarding stands. `currentStep` is `null` once it is terminal.                                                                 |
-| `customerId`, `businessId` | The customer or business the onboarding created, or `null`.                                                                               |
-| `rejectionReason`          | Why the onboarding was rejected, or `null`.                                                                                               |
-| `steps.items`              | The steps it went through, oldest first. `current` marks the one it stands on. `truncated` is `true` when the chain starts in the middle. |
-| `data.fields`              | Each submitted field the workflow declares, in step order, with its key, a readable `label` and its `value` as stored.                    |
-| `data.otherData`           | Submitted keys the workflow does not declare, or `null`.                                                                                  |
-| `documents`                | The documents you can fetch, oldest first. A field that holds a document carries its `documentId` as the value.                           |
-| `verdict`                  | The provider's `outcome`, its `reasonCodes` and a `customerMessage` meant for the customer. `null` when no check reported one.            |
-| `localRecordDropped`       | `true` when the engine dropped its local record after sending the data on. See below.                                                     |
+| Field                      | Meaning                                                                                                                                                           |
+| -------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `status`, `currentStep`    | Where the onboarding stands. `currentStep` is `null` once it is terminal.                                                                                         |
+| `customerId`, `businessId` | The customer or business the onboarding created, or `null`.                                                                                                       |
+| `rejectionReason`          | Why the onboarding was rejected, or `null`.                                                                                                                       |
+| `steps.items`              | The steps it went through, oldest first. `current` marks the one it stands on. `truncated` is `true` when the chain starts in the middle.                         |
+| `data.fields`              | Each submitted field the workflow declares, in step order, with its key, a readable `label` and its `value` as stored.                                            |
+| `data.otherData`           | Submitted keys the workflow does not declare, or `null`.                                                                                                          |
+| `documents`                | The documents you can fetch, oldest first. A field that holds a document carries its `documentId` as the value.                                                   |
+| `verdict`                  | The provider's `outcome`, with its `reasonCodes` and a `customerMessage` meant for the customer on `refused` and `retry` only. `null` when no check reported one. |
+| `localRecordDropped`       | `true` when the engine dropped its local record after sending the data on. See below.                                                                             |
 
 ## After the local record was dropped
 
