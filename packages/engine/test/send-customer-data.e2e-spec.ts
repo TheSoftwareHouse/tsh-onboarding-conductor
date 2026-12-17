@@ -341,6 +341,7 @@ describe('send-customer-data (e2e)', () => {
   ): Promise<string> => {
     const response = await http()
       .post('/v1/onboardings')
+      .set(CONSUMER_API_KEY_HEADER, consumerKey.key)
       .send({ workflowId, customerId })
       .expect(201);
     const onboardingId = response.body.onboardingId as string;
