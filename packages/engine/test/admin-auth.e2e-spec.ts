@@ -278,6 +278,7 @@ describe('Admin endpoint authentication (e2e)', () => {
         ],
         passwordChangeRequired: false,
       });
+      expect(response.body.permissions.filter((p: string) => p.startsWith('apiKey:'))).toEqual([]);
 
       const connectors = await request(app.getHttpServer())
         .get('/v1/admin/connectors')
@@ -323,6 +324,10 @@ describe('Admin endpoint authentication (e2e)', () => {
           'member:update',
           'invitation:create',
           'organization:update',
+          'apiKey:create',
+          'apiKey:read',
+          'apiKey:update',
+          'apiKey:delete',
         ]),
       );
       expect(response.body.permissions).not.toContain('organization:delete');
