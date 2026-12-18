@@ -1,6 +1,8 @@
 import { Logger } from '@nestjs/common';
 import { ConnectorCallbackAlreadyAppliedError } from '../../../errors/connector-callback-already-applied.error';
 import { ConnectorPayloadFieldNotFoundError } from '../../../errors/connector-payload-field-not-found.error';
+import { ConnectorNotConfiguredException } from '../../../errors/connector-not-configured.exception';
+import { VerificationDetailUnsupportedError } from '../../../errors/verification-detail-unsupported.error';
 import { PendingConnectorReconcileUnsupportedException } from '../../../errors/pending-connector-reconcile-unsupported.exception';
 import type {
   ConnectorCallbackMappingInput,
@@ -489,6 +491,86 @@ describe('KycConnector', () => {
       await createConnector(deps).execute(createInput());
 
       expect(Object.keys(deps.objectStoragePort)).toEqual(['readObject']);
+    });
+  });
+
+  describe('verification detail', () => {
+    const DETAIL = {
+      identity: {
+        firstName: 'Jan',
+        middleName: null,
+        lastName: 'Kowalski',
+        dateOfBirth: '1990-01-01',
+        placeOfBirth: null,
+        country: 'PL',
+        nationality: 'PL',
+        gender: null,
+      },
+      documents: [],
+      images: [],
+      screeningHits: [],
+    };
+    const IMAGE = { content: Buffer.from([1, 2, 3]), mimeType: 'image/png' };
+
+    it('reads the detail through the provider with the resolved settings', async () => {
+      const deps = createDeps();
+      deps.provider.readVerificationDetail = jest.fn().mockResolvedValue(DETAIL);
+
+      await expect(createConnector(deps).readVerificationDetail('reference-1')).resolves.toBe(
+        DETAIL,
+      );
+
+      expect(deps.connectorSettingsService.resolve).toHaveBeenCalledWith(expect.any(KycConnector));
+      expect(deps.provider.readVerificationDetail).toHaveBeenCalledWith(
+        deps.settings,
+        'reference-1',
+      );
+    });
+
+    it('reads one image through the provider with the resolved settings', async () => {
+      const deps = createDeps();
+      deps.provider.readVerificationImage = jest.fn().mockResolvedValue(IMAGE);
+
+      await expect(
+        createConnector(deps).readVerificationImage('reference-1', 'image-1'),
+      ).resolves.toBe(IMAGE);
+
+      expect(deps.provider.readVerificationImage).toHaveBeenCalledWith(
+        deps.settings,
+        'reference-1',
+        'image-1',
+      );
+    });
+
+    it('lets a missing credential surface as ConnectorNotConfiguredException', async () => {
+      const deps = createDeps();
+      deps.provider.readVerificationDetail = jest.fn();
+      deps.provider.readVerificationImage = jest.fn();
+      deps.connectorSettingsService.resolve.mockRejectedValue(
+        new ConnectorNotConfiguredException(CONNECTOR_ID, 'apiKey'),
+      );
+      const connector = createConnector(deps);
+
+      await expect(connector.readVerificationDetail('reference-1')).rejects.toBeInstanceOf(
+        ConnectorNotConfiguredException,
+      );
+      await expect(
+        connector.readVerificationImage('reference-1', 'image-1'),
+      ).rejects.toBeInstanceOf(ConnectorNotConfiguredException);
+      expect(deps.provider.readVerificationDetail).not.toHaveBeenCalled();
+    });
+
+    it('throws VerificationDetailUnsupportedError when the provider lacks the methods', async () => {
+      const deps = createDeps();
+      const connector = createConnector(deps);
+
+      await expect(connector.readVerificationDetail('reference-1')).rejects.toBeInstanceOf(
+        VerificationDetailUnsupportedError,
+      );
+      await expect(
+        connector.readVerificationImage('reference-1', 'image-1'),
+      ).rejects.toBeInstanceOf(VerificationDetailUnsupportedError);
+      expect(deps.connectorSettingsService.resolve).not.toHaveBeenCalled();
     });
   });
 

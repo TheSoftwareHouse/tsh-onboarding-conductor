@@ -20,6 +20,10 @@ import {
   type KycSubmissionReceipt,
   type KycVerdict,
 } from '../kyc/kyc-provider.port';
+import type {
+  VerificationDetail,
+  VerificationImageContent,
+} from '../../../ports/verification-detail';
 import { buildFixedInfo } from './sumsub-applicant';
 import {
   SumsubClient,
@@ -51,6 +55,7 @@ import {
   type SumsubScreeningHit,
 } from './sumsub-outcome';
 import { buildSumsubQuestionnaireBody } from './sumsub-questionnaire';
+import { mapSumsubVerificationDetail } from './sumsub-verification-detail';
 
 /**
  * The configured Sumsub level does not exist on the tenant. Thrown before any side-effecting
@@ -320,6 +325,44 @@ export class SumsubKycProvider implements KycProvider<SumsubCallbackEvent> {
       event.providerReference,
       target,
     );
+  }
+
+  async readVerificationDetail(
+    settings: ResolvedConnectorSettings,
+    providerReference: string,
+  ): Promise<VerificationDetail> {
+    const credentials = this.readCredentials(settings);
+    const [info, resources, amlCase] = await Promise.all([
+      this.sumsubClient.findApplicant(credentials, providerReference),
+      this.sumsubClient.findImageResources(credentials, providerReference),
+      this.sumsubClient.findAmlCase(credentials, providerReference),
+    ]);
+
+    return mapSumsubVerificationDetail({ info, resources, amlCase });
+  }
+
+  /**
+   * Sumsub does not document that an image id is scoped to the applicant in the URL, and the
+   * credentials are shared by every organization. So the image is read only when it is one the
+   * applicant's own resource list names and has not deactivated — the set the detail's `images`
+   * lists.
+   */
+  async readVerificationImage(
+    settings: ResolvedConnectorSettings,
+    providerReference: string,
+    imageId: string,
+  ): Promise<VerificationImageContent | undefined> {
+    const credentials = this.readCredentials(settings);
+    const resources = await this.sumsubClient.findImageResources(credentials, providerReference);
+    const owned = resources.some(
+      (resource) => resource.id === imageId && resource.deactivated !== true,
+    );
+
+    if (!owned) {
+      return undefined;
+    }
+
+    return this.sumsubClient.readImage(credentials, providerReference, imageId);
   }
 
   private readCredentials(settings: ResolvedConnectorSettings): SumsubCredentials {

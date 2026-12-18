@@ -807,16 +807,17 @@ export class AuditService {
   }
 
   /**
-   * Records an integrator reading an onboarding's result or one of its documents with its API
-   * key, on the caller's manager so the read returns nothing when the row cannot be written.
-   * Metadata is the key's label, its organisation and the document id - never a field value.
+   * Records an integrator reading an onboarding's result, one of its documents or the provider's
+   * verification detail or image with its API key, on the caller's manager so the read returns nothing when the row cannot be written.
+   * Metadata is the key's label, its organisation and the document or image id - never a field value.
    */
   async logOnboardingRead(
     manager: EntityManager,
     input: OnboardingReadAuditInput,
   ): Promise<unknown> {
     const action: OnboardingReadAuditAction =
-      input.documentId === undefined ? 'onboarding.result_read' : 'onboarding.document_read';
+      input.action ??
+      (input.documentId === undefined ? 'onboarding.result_read' : 'onboarding.document_read');
     const metadata: OnboardingReadAuditMetadata = {
       apiKeyName: input.key?.name ?? null,
       organizationId: input.key?.organizationId ?? null,
@@ -824,6 +825,10 @@ export class AuditService {
 
     if (input.documentId !== undefined) {
       metadata.documentId = input.documentId;
+    }
+
+    if (input.imageId !== undefined) {
+      metadata.imageId = input.imageId;
     }
 
     return this.repository.insert(manager, {
@@ -1353,7 +1358,7 @@ export class AuditService {
     return { onboardingId: metadata.onboardingId };
   }
 
-  /** Allowlists a read's metadata to the key's label, its organisation and the document id. */
+  /** Allowlists a read's metadata to the key's label, its organisation and the document or image id. */
   private filterOnboardingReadMetadata(
     metadata: OnboardingReadAuditMetadata,
   ): OnboardingReadAuditMetadata {
@@ -1364,6 +1369,10 @@ export class AuditService {
 
     if (metadata.documentId !== undefined) {
       safeMetadata.documentId = metadata.documentId;
+    }
+
+    if (metadata.imageId !== undefined) {
+      safeMetadata.imageId = metadata.imageId;
     }
 
     return safeMetadata;

@@ -222,13 +222,18 @@ export const CUSTOMER_AUDIT_ACTIONS = [
 
 export type CustomerAuditAction = (typeof CUSTOMER_AUDIT_ACTIONS)[number];
 
+export const ONBOARDING_VERIFICATION_DETAIL_READ_ACTION = 'onboarding.verification_detail_read';
+export const ONBOARDING_VERIFICATION_IMAGE_READ_ACTION = 'onboarding.verification_image_read';
+
 /**
- * An integrator's back end reading one onboarding's result or one of its documents with the
- * organisation API key. Filed against the onboarding, fail-closed like the operator's data read.
+ * An integrator's back end reading one onboarding's result, one of its documents or the provider's
+ * verification detail or image with the organisation API key. Filed against the onboarding, fail-closed like the operator's data read.
  */
 export const ONBOARDING_READ_AUDIT_ACTIONS = [
   'onboarding.result_read',
   'onboarding.document_read',
+  ONBOARDING_VERIFICATION_DETAIL_READ_ACTION,
+  ONBOARDING_VERIFICATION_IMAGE_READ_ACTION,
 ] as const;
 
 export type OnboardingReadAuditAction = (typeof ONBOARDING_READ_AUDIT_ACTIONS)[number];
@@ -453,6 +458,8 @@ export const AUDIT_ACTION_ENTRY_TYPES: Record<AuditAction, AuditEntryType> = {
   // An integrator read an onboarding's result or a document with its API key: reads that went through.
   'onboarding.result_read': 'success',
   'onboarding.document_read': 'success',
+  'onboarding.verification_detail_read': 'success',
+  'onboarding.verification_image_read': 'success',
 
   // Workflow drafts: each write went through.
   'workflow_draft.created': 'success',
@@ -986,6 +993,7 @@ export type OnboardingReadAuditMetadata = {
   apiKeyName: string | null;
   organizationId: string | null;
   documentId?: string;
+  imageId?: string;
 };
 
 export type OnboardingReadAuditInput = {
@@ -997,6 +1005,15 @@ export type OnboardingReadAuditInput = {
   onboardingId: string;
   /** Set for a document read; absent for a result read. */
   documentId?: string;
+  /** Set for a verification image read. */
+  imageId?: string;
+  /**
+   * The verification reads name their action; without it a document id picks the document read
+   * and its absence the result read.
+   */
+  action?:
+    | typeof ONBOARDING_VERIFICATION_DETAIL_READ_ACTION
+    | typeof ONBOARDING_VERIFICATION_IMAGE_READ_ACTION;
 };
 
 export type CustomerDataReadAuditInput = {

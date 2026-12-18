@@ -33,7 +33,7 @@ it before changing any of those areas; this file only orients within the package
   and writes its contract into the OpenAPI document, so the three cannot disagree. A new admin route
   names a permission from `ADMIN_PERMISSION_STATEMENTS` (`src/auth/domain/admin-permissions.ts`); a
   new resource or action is added there, which is also the organization plugin's access control.
-  There is no global auth guard: the seven onboarding-flow routes — the five that run an onboarding and the two reads of its result and documents — are marked `@ConsumerRoute()` (organization API key in `x-api-key`; `@ConsumerOrganization()` yields the key's organization, `@ConsumerKey()` the whole key), while webhooks and health stay open.
+  There is no global auth guard: the nine onboarding-flow routes — the five that run an onboarding and the four reads of its result, its documents and the provider's verification detail and images — are marked `@ConsumerRoute()` (organization API key in `x-api-key`; `@ConsumerOrganization()` yields the key's organization, `@ConsumerKey()` the whole key), while webhooks and health stay open.
 - **ESM loader rule.** `better-auth` is ESM-only and this package emits CommonJS, so only
   `src/auth/better-auth/load-better-auth.ts` names the `better-auth` specifier, through a dynamic
   `import()` hidden from the TypeScript emitter. Take runtime exports from `loadBetterAuth()` and

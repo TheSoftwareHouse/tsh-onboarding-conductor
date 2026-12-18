@@ -59,6 +59,16 @@ const computeSignature = (
   return createHmac('sha256', secretKey).update(bytes).digest('hex');
 };
 
+const createBinaryResponse = (status: number, bytes: Buffer, contentType?: string) => ({
+  ...createResponse({
+    status,
+    headers: contentType ? { 'Content-Type': contentType } : {},
+  }),
+  arrayBuffer: jest
+    .fn()
+    .mockResolvedValue(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.length)),
+});
+
 type FetchCallArgs = [string, RequestInit & { headers: Record<string, string> }];
 
 describe('SumsubClient', () => {
@@ -463,5 +473,108 @@ describe('SumsubClient', () => {
     }
 
     debugSpy.mockRestore();
+  });
+
+  describe('findImageResources', () => {
+    it('signs GET .../metadata/resources and returns the items that carry an id', async () => {
+      const client = new SumsubClient(createConfigService());
+      fetchMock.mockResolvedValueOnce(
+        createResponse({
+          status: 200,
+          bodyText: JSON.stringify({
+            items: [{ id: 'image-1', deactivated: false }, { noId: true }, 'junk'],
+            totalItems: 3,
+          }),
+        }),
+      );
+
+      await expect(client.findImageResources(credentials(), 'applicant-1')).resolves.toEqual([
+        { id: 'image-1', deactivated: false },
+      ]);
+
+      const [url, init] = fetchMock.mock.calls[0] as FetchCallArgs;
+      const path = '/resources/applicants/applicant-1/metadata/resources';
+      expect(url).toBe(`${BASE_URL}${path}`);
+      expect(init.method).toBe('GET');
+      expect(init.headers['X-App-Access-Sig']).toBe(
+        computeSignature('secret-key-1', init.headers['X-App-Access-Ts'], 'GET', path),
+      );
+    });
+
+    it('throws SumsubUnavailableException on a non-2xx answer', async () => {
+      const client = new SumsubClient(createConfigService());
+      fetchMock.mockResolvedValueOnce(createResponse({ status: 500 }));
+
+      await expect(client.findImageResources(credentials(), 'applicant-1')).rejects.toBeInstanceOf(
+        SumsubUnavailableException,
+      );
+    });
+
+    it('throws SumsubUnavailableException when the body has no items array', async () => {
+      const client = new SumsubClient(createConfigService());
+      fetchMock.mockResolvedValueOnce(createResponse({ status: 200, bodyText: '{}' }));
+
+      await expect(client.findImageResources(credentials(), 'applicant-1')).rejects.toBeInstanceOf(
+        SumsubUnavailableException,
+      );
+    });
+  });
+
+  describe('readImage', () => {
+    it('signs GET .../resources/{imageId} with the id URL-encoded and returns bytes and mime type', async () => {
+      const client = new SumsubClient(createConfigService());
+      const bytes = Buffer.from([1, 2, 3, 255]);
+      fetchMock.mockResolvedValueOnce(createBinaryResponse(200, bytes, 'image/jpeg; charset=x'));
+
+      const image = await client.readImage(credentials(), 'applicant-1', 'a/b c');
+
+      expect(image?.mimeType).toBe('image/jpeg');
+      expect(image?.content.equals(bytes)).toBe(true);
+
+      const [url, init] = fetchMock.mock.calls[0] as FetchCallArgs;
+      const path = '/resources/applicants/applicant-1/resources/a%2Fb%20c';
+      expect(url).toBe(`${BASE_URL}${path}`);
+      expect(init.headers['X-App-Access-Sig']).toBe(
+        computeSignature('secret-key-1', init.headers['X-App-Access-Ts'], 'GET', path),
+      );
+    });
+
+    it('falls back to application/octet-stream without a Content-Type', async () => {
+      const client = new SumsubClient(createConfigService());
+      fetchMock.mockResolvedValueOnce(createBinaryResponse(200, Buffer.from([1])));
+
+      await expect(
+        client.readImage(credentials(), 'applicant-1', 'image-1'),
+      ).resolves.toMatchObject({
+        mimeType: 'application/octet-stream',
+      });
+    });
+
+    it('answers undefined on a 404', async () => {
+      const client = new SumsubClient(createConfigService());
+      fetchMock.mockResolvedValueOnce(createResponse({ status: 404 }));
+
+      await expect(
+        client.readImage(credentials(), 'applicant-1', 'image-1'),
+      ).resolves.toBeUndefined();
+    });
+
+    it('throws SumsubUnavailableException on a 500', async () => {
+      const client = new SumsubClient(createConfigService());
+      fetchMock.mockResolvedValueOnce(createResponse({ status: 500 }));
+
+      await expect(
+        client.readImage(credentials(), 'applicant-1', 'image-1'),
+      ).rejects.toBeInstanceOf(SumsubUnavailableException);
+    });
+
+    it('throws SumsubUnavailableException on a timeout', async () => {
+      const client = new SumsubClient(createConfigService());
+      fetchMock.mockRejectedValueOnce(new DOMException('timed out', 'TimeoutError'));
+
+      await expect(
+        client.readImage(credentials(), 'applicant-1', 'image-1'),
+      ).rejects.toBeInstanceOf(SumsubUnavailableException);
+    });
   });
 });

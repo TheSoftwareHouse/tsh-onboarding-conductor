@@ -773,7 +773,18 @@ actionable, hint?}`; set `actionable: false` for a webhook that decides nothing.
      customer when the onboarding finishes; workflows read it through the `customer` leaf
      (see [Add a workflow](#add-a-workflow));
    - optionally `onRetry(settings, event, target)`, for a provider that must reset something before
-     the applicant tries again.
+     the applicant tries again;
+   - optionally `readVerificationDetail(settings, providerReference)` and
+     `readVerificationImage(settings, providerReference, imageId)`, so an integrator can read the
+     provider's verification detail with its API key
+     ([decision 0077](decisions/0077-read-the-providers-verification-detail-on-request.md)).
+     Return the neutral `VerificationDetail` of
+     [verification-detail.ts](../packages/engine/src/connectors/ports/verification-detail.ts)
+     (screening hits may stay provider-shaped), and `undefined` from the image read when the
+     provider holds no image by that id. Resolve credentials from `settings` as `submit` does, and
+     fail like the rest of the client (`<NAME>_UNAVAILABLE`). Store nothing: the engine keeps only
+     the `providerReference` your `submit` returned. A provider that leaves them out answers
+     `404 VERIFICATION_DETAIL_NOT_FOUND`; `sumsub_kyc` is the example.
 2. **Subclass `KycConnector`** in `<name>-kyc.connector.ts`: an `@Injectable()` class
    whose constructor takes the provider and the kernel's dependencies and calls `super`, exactly as
    [veriff-kyc.connector.ts](../packages/engine/src/connectors/adapters/built-in/veriff-kyc.connector.ts)

@@ -4,6 +4,10 @@ import type {
   ConnectorCallbackMappingInput,
   ConnectorSettingsSchema,
 } from '../../../ports/connector-adapter.port';
+import type {
+  VerificationDetail,
+  VerificationImageContent,
+} from '../../../ports/verification-detail';
 import type { ResolvedConnectorSettings } from '../../../connector-settings.service';
 import type { KycRetryTarget } from './kyc-contract';
 import type { KycConfig } from './kyc-config';
@@ -216,4 +220,15 @@ export interface KycProvider<TEvent extends KycCallbackEvent = KycCallbackEvent>
     event: TEvent,
     target: KycRetryTarget,
   ): Promise<void>;
+  /** Optional read-back of the applicant's current verification detail; nothing is stored. */
+  readVerificationDetail?(
+    settings: ResolvedConnectorSettings,
+    providerReference: string,
+  ): Promise<VerificationDetail>;
+  /** Optional: one image of the applicant; `undefined` when the provider has none by that id. */
+  readVerificationImage?(
+    settings: ResolvedConnectorSettings,
+    providerReference: string,
+    imageId: string,
+  ): Promise<VerificationImageContent | undefined>;
 }

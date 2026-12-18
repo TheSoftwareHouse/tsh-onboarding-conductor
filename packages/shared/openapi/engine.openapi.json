@@ -6492,6 +6492,296 @@
         ]
       }
     },
+    "/v1/onboardings/{id}/verification-detail": {
+      "get": {
+        "description": "The identity fields, documents, document images and screening hits the identity provider holds for the person, read from the provider on this call. The engine stores none of it, and the answer is never cached. The read is audited under the key's label before the provider is called.",
+        "operationId": "getOnboardingVerificationDetail",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "description": "The onboarding id.",
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The provider's current verification detail.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VerificationDetailResponseDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`API_KEY_REQUIRED`: The call carries no valid organization API key: it is missing, unknown, revoked or disabled.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ApiError"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "API_KEY_REQUIRED"
+                          ]
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`ONBOARDING_NOT_FOUND`: No onboarding has this id.\n\n`VERIFICATION_DETAIL_NOT_FOUND`: The onboarding has no provider verification detail to read: no provider check was ever opened for it, or the connector that opened it cannot read its detail back.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ApiError"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "ONBOARDING_NOT_FOUND",
+                            "VERIFICATION_DETAIL_NOT_FOUND"
+                          ]
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "`SUMSUB_UNAVAILABLE`: Sumsub could not be reached, or answered with an error the adapter does not map to an outcome.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ApiError"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "SUMSUB_UNAVAILABLE"
+                          ]
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`CONNECTOR_NOT_CONFIGURED`: A connector the step calls has a required setting with no value; carries `connectorId` and `key`.\n\n`AUTH_UNAVAILABLE`: The auth store could not be reached, so the session was never judged. Retry.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ApiError"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "AUTH_UNAVAILABLE"
+                          ]
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "consumerApiKey": []
+          }
+        ],
+        "summary": "Read the provider's verification detail of an onboarding",
+        "tags": [
+          "Onboarding flow"
+        ]
+      }
+    },
+    "/v1/onboardings/{id}/verification-detail/images/{imageId}": {
+      "get": {
+        "description": "The bytes of one image the verification detail lists, streamed from the provider on this call with the provider's content type, sent as an attachment named by the image id and never cached. The fetch is audited under the key's label before the provider is called.",
+        "operationId": "getOnboardingVerificationImage",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "description": "The onboarding id.",
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "name": "imageId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_-]{1,64}$"
+            },
+            "description": "The image id, as the verification detail lists it."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The image bytes.",
+            "content": {
+              "application/octet-stream": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`API_KEY_REQUIRED`: The call carries no valid organization API key: it is missing, unknown, revoked or disabled.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ApiError"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "API_KEY_REQUIRED"
+                          ]
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`VERIFICATION_IMAGE_NOT_FOUND`: The onboarding has no readable verification image with this id: the onboarding is unknown or belongs to another organization, no provider check was opened for it, its connector cannot read images back, or the provider holds no such image.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ApiError"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "VERIFICATION_IMAGE_NOT_FOUND"
+                          ]
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "`SUMSUB_UNAVAILABLE`: Sumsub could not be reached, or answered with an error the adapter does not map to an outcome.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ApiError"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "SUMSUB_UNAVAILABLE"
+                          ]
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`CONNECTOR_NOT_CONFIGURED`: A connector the step calls has a required setting with no value; carries `connectorId` and `key`.\n\n`AUTH_UNAVAILABLE`: The auth store could not be reached, so the session was never judged. Retry.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ApiError"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "AUTH_UNAVAILABLE"
+                          ]
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "consumerApiKey": []
+          }
+        ],
+        "summary": "Fetch a verification image from the provider",
+        "tags": [
+          "Onboarding flow"
+        ]
+      }
+    },
     "/v1/onboardings/export": {
       "get": {
         "description": "Every onboarding matching the filters, not one page, streamed as RFC 4180 CSV with a UTF-8 BOM. Columns are the summary fields, then one `<Name> score` per score, then one per field as the matching workflows declare them, then `Other data` for any collected key no declared column covers. Headers are labels derived from the keys (`firstName` becomes `First name`). Rows follow the list order. Collected data is decrypted, so the export is audited as `onboardings.exported`. A failure before the first byte answers a 500; one after it aborts the connection instead of ending the file early. Both are audited as `api.request_failed`.",
@@ -12045,6 +12335,259 @@
           "data",
           "documents",
           "verdict"
+        ]
+      },
+      "VerificationIdentityResponseDto": {
+        "type": "object",
+        "properties": {
+          "firstName": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Given name.",
+            "example": "Jane"
+          },
+          "middleName": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Middle name."
+          },
+          "lastName": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Family name.",
+            "example": "Doe"
+          },
+          "dateOfBirth": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Date of birth as the provider holds it.",
+            "example": "1990-01-31"
+          },
+          "placeOfBirth": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Place of birth."
+          },
+          "country": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Country of residence, ISO 3166-1 alpha-3.",
+            "example": "POL"
+          },
+          "nationality": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Nationality, ISO 3166-1 alpha-3.",
+            "example": "POL"
+          },
+          "gender": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Gender as the provider holds it."
+          }
+        },
+        "required": [
+          "firstName",
+          "middleName",
+          "lastName",
+          "dateOfBirth",
+          "placeOfBirth",
+          "country",
+          "nationality",
+          "gender"
+        ]
+      },
+      "VerificationDocumentResponseDto": {
+        "type": "object",
+        "properties": {
+          "type": {
+            "type": "string",
+            "description": "The provider's document type.",
+            "example": "PASSPORT"
+          },
+          "country": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Issuing country.",
+            "example": "POL"
+          },
+          "number": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Document number."
+          },
+          "firstName": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Given name on the document."
+          },
+          "lastName": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Family name on the document."
+          },
+          "dateOfBirth": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Date of birth on the document."
+          },
+          "issuedDate": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Date the document was issued."
+          },
+          "validUntil": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Date the document is valid until."
+          }
+        },
+        "required": [
+          "type",
+          "country",
+          "number",
+          "firstName",
+          "lastName",
+          "dateOfBirth",
+          "issuedDate",
+          "validUntil"
+        ]
+      },
+      "VerificationImageResponseDto": {
+        "type": "object",
+        "properties": {
+          "imageId": {
+            "type": "string",
+            "description": "The id to fetch the image by.",
+            "example": "1234567890"
+          },
+          "documentType": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The document type it belongs to."
+          },
+          "documentSide": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Which side of the document it shows."
+          },
+          "country": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Issuing country."
+          },
+          "fileName": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The file name it was sent under."
+          },
+          "fileType": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The image's file format as the provider reports it, e.g. `jpeg`."
+          },
+          "addedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "When the provider received it, as the provider reports it."
+          }
+        },
+        "required": [
+          "imageId",
+          "documentType",
+          "documentSide",
+          "country",
+          "fileName",
+          "fileType",
+          "addedAt"
+        ]
+      },
+      "VerificationDetailResponseDto": {
+        "type": "object",
+        "properties": {
+          "connectorId": {
+            "type": "string",
+            "description": "The connector whose provider answered.",
+            "example": "sumsub_kyc"
+          },
+          "readAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When the provider was read."
+          },
+          "identity": {
+            "$ref": "#/components/schemas/VerificationIdentityResponseDto"
+          },
+          "documents": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/VerificationDocumentResponseDto"
+            }
+          },
+          "images": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/VerificationImageResponseDto"
+            }
+          },
+          "screeningHits": {
+            "additionalProperties": true,
+            "description": "The provider's screening hits exactly as it holds them. The shape is the provider's, not the Conductor's.",
+            "type": "array",
+            "items": {
+              "type": "object"
+            }
+          }
+        },
+        "required": [
+          "connectorId",
+          "readAt",
+          "identity",
+          "documents",
+          "images",
+          "screeningHits"
         ]
       },
       "OnboardingAgreementStatus": {
