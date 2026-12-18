@@ -58,8 +58,8 @@
         },
         "connectors": [
           {
-            "name": "twilio_sms_otp",
-            "id": "twilio_sms_otp",
+            "name": "smsapi_sms_otp",
+            "id": "smsapi_sms_otp",
             "type": "otp_verification",
             "canReject": true,
             "order": 1,
@@ -101,8 +101,8 @@
         },
         "connectors": [
           {
-            "name": "twilio_sms_otp",
-            "id": "twilio_sms_otp",
+            "name": "smsapi_sms_otp",
+            "id": "smsapi_sms_otp",
             "type": "otp_verification",
             "canReject": true,
             "order": 1,
@@ -141,8 +141,8 @@
         "data": {},
         "connectors": [
           {
-            "name": "twilio_sms_otp",
-            "id": "twilio_sms_otp",
+            "name": "smsapi_sms_otp",
+            "id": "smsapi_sms_otp",
             "type": "otp_verification",
             "canReject": true,
             "order": 1,

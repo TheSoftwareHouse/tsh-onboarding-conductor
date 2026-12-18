@@ -60,7 +60,7 @@
       "config": {
         "channel": "sms",
         "connector": {
-          "id": "twilio_sms_otp"
+          "id": "smsapi_sms_otp"
         }
       },
       "edges": {

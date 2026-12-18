@@ -27,6 +27,7 @@ import {
 } from './ports/connector-error-handler.port';
 import { SendgridEmailConnector } from './adapters/built-in/sendgrid-email.connector';
 import { SmtpEmailOtpConnector } from './adapters/built-in/smtp-email-otp.connector';
+import { SmsapiSmsOtpConnector } from './adapters/built-in/smsapi-sms-otp.connector';
 import { TwilioSmsOtpConnector } from './adapters/built-in/twilio-sms-otp.connector';
 import { BaseOtpConnector } from './adapters/built-in/otp/base-otp.connector';
 import { OtpChallengeEntity } from './entity/otp-challenge.entity';
@@ -203,6 +204,7 @@ describe('ConnectorsModule', () => {
       adapterCollection?.filter((adapter) => adapter instanceof BaseOtpConnector) ?? [];
 
     expect(otpAdapters.map((adapter) => adapter.id).sort()).toEqual([
+      'smsapi_sms_otp',
       'smtp_email_otp',
       'twilio_sms_otp',
     ]);
@@ -211,6 +213,7 @@ describe('ConnectorsModule', () => {
       expect(adapter).not.toHaveProperty('supportsAsyncCallback');
     }
     expect(moduleRef.get(TwilioSmsOtpConnector).channel).toBe('sms');
+    expect(moduleRef.get(SmsapiSmsOtpConnector).channel).toBe('sms');
     expect(moduleRef.get(SmtpEmailOtpConnector).channel).toBe('email');
   });
 
