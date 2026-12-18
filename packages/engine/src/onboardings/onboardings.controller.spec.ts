@@ -8,6 +8,7 @@ import { OnboardingsController } from './onboardings.controller';
 import { OnboardingsService } from './onboardings.service';
 import { DocumentUploadService } from './document-upload.service';
 import { OnboardingResultService } from './onboarding-result.service';
+import { VerificationDetailService } from './verification-detail.service';
 import { OnboardingStateService } from './onboarding-state.service';
 import { OnboardingTransitionsService } from './onboarding-transitions.service';
 import { PendingConnectorReconcileService } from './pending-connector-reconcile.service';
@@ -31,6 +32,7 @@ describe('OnboardingsController', () => {
       {} as PendingConnectorReconcileService,
       {} as OnboardingsExportService,
       {} as OnboardingResultService,
+      {} as VerificationDetailService,
       {} as ApiFailureAuditFilter,
     );
 
@@ -64,6 +66,7 @@ describe('OnboardingsController', () => {
       {} as PendingConnectorReconcileService,
       {} as OnboardingsExportService,
       {} as OnboardingResultService,
+      {} as VerificationDetailService,
       {} as ApiFailureAuditFilter,
     );
 
@@ -85,6 +88,7 @@ describe('OnboardingsController', () => {
       {} as PendingConnectorReconcileService,
       {} as OnboardingsExportService,
       {} as OnboardingResultService,
+      {} as VerificationDetailService,
       {} as ApiFailureAuditFilter,
     );
 
@@ -106,6 +110,7 @@ describe('OnboardingsController', () => {
       {} as PendingConnectorReconcileService,
       {} as OnboardingsExportService,
       {} as OnboardingResultService,
+      {} as VerificationDetailService,
       {} as ApiFailureAuditFilter,
     );
 
@@ -127,6 +132,7 @@ describe('OnboardingsController', () => {
       pendingConnectorReconcileService as unknown as PendingConnectorReconcileService,
       {} as OnboardingsExportService,
       {} as OnboardingResultService,
+      {} as VerificationDetailService,
       {} as ApiFailureAuditFilter,
     );
 
@@ -151,6 +157,7 @@ describe('OnboardingsController', () => {
         {} as PendingConnectorReconcileService,
         {} as OnboardingsExportService,
         {} as OnboardingResultService,
+        {} as VerificationDetailService,
         {} as ApiFailureAuditFilter,
       );
 
@@ -197,6 +204,7 @@ describe('OnboardingsController', () => {
         {} as PendingConnectorReconcileService,
         { exportCsv } as unknown as OnboardingsExportService,
         {} as OnboardingResultService,
+        {} as VerificationDetailService,
         {} as ApiFailureAuditFilter,
       );
       const setHeader = jest.fn();
@@ -239,6 +247,7 @@ describe('OnboardingsController', () => {
             exportCsv: jest.fn().mockImplementation(async () => stream()),
           } as unknown as OnboardingsExportService,
           {} as OnboardingResultService,
+          {} as VerificationDetailService,
           { recordFailure } as unknown as ApiFailureAuditFilter,
         );
         const loggerError = jest.spyOn(Logger.prototype, 'error').mockImplementation();
@@ -339,6 +348,7 @@ describe('OnboardingsController', () => {
             ),
           } as unknown as OnboardingsExportService,
           {} as OnboardingResultService,
+          {} as VerificationDetailService,
           {} as ApiFailureAuditFilter,
         );
         let onClose!: () => void;

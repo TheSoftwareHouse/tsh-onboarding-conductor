@@ -62,6 +62,9 @@ import { CreateOnboardingResponseDto } from './dto/create-onboarding.response.dt
 import { ManualReviewResponseDto } from './dto/manual-review.response.dto';
 import { ReconcilePendingConnectorResponseDto } from './dto/reconcile-pending-connector.response.dto';
 import { OnboardingResultResponseDto } from './dto/onboarding-result.response.dto';
+import { VerificationDetailResponseDto } from './dto/verification-detail.response.dto';
+import { VerificationDetailNotFoundException } from './errors/verification-detail-not-found.exception';
+import { VerificationImageNotFoundException } from './errors/verification-image-not-found.exception';
 import { OnboardingAgreementsResponseDto } from './dto/onboarding-agreements.response.dto';
 import { OnboardingStateResponseDto } from './dto/onboarding-state.response.dto';
 import { ReserveDocumentUploadDto } from './dto/reserve-document-upload.dto';
@@ -89,6 +92,10 @@ import { DynamicSubmitBodyPipe } from './transport/dynamic-submit-body.pipe';
 import { UnsupportedManualReviewActionPipe } from './transport/unsupported-manual-review-action.pipe';
 import { DocumentUploadService } from './document-upload.service';
 import { OnboardingResultService } from './onboarding-result.service';
+import {
+  VERIFICATION_IMAGE_ID_PATTERN,
+  VerificationDetailService,
+} from './verification-detail.service';
 import { OnboardingStateService } from './onboarding-state.service';
 import { OnboardingTransitionsService } from './onboarding-transitions.service';
 import { OnboardingsExportService } from './onboardings-export.service';
@@ -147,6 +154,7 @@ export class OnboardingsController {
     private readonly pendingConnectorReconcileService: PendingConnectorReconcileService,
     private readonly onboardingsExportService: OnboardingsExportService,
     private readonly onboardingResultService: OnboardingResultService,
+    private readonly verificationDetailService: VerificationDetailService,
     private readonly apiFailureAuditFilter: ApiFailureAuditFilter,
   ) {}
 
@@ -444,6 +452,85 @@ export class OnboardingsController {
     return new StreamableFile(content, {
       type: contentType,
       disposition: `attachment; filename="${documentId}"`,
+    });
+  }
+
+  @Get(':id/verification-detail')
+  @ConsumerRoute()
+  @ApiTags(API_TAGS.onboardingFlow.name)
+  @ApiOperation({
+    operationId: 'getOnboardingVerificationDetail',
+    summary: "Read the provider's verification detail of an onboarding",
+    description:
+      'The identity fields, documents, document images and screening hits the identity provider ' +
+      'holds for the person, read from the provider on this call. The engine stores none of it, ' +
+      "and the answer is never cached. The read is audited under the key's label before the " +
+      'provider is called.',
+  })
+  @OnboardingIdParam()
+  @ApiOkResponse({
+    type: VerificationDetailResponseDto,
+    description: "The provider's current verification detail.",
+  })
+  @ApiErrorResponses(
+    OnboardingNotFoundException,
+    VerificationDetailNotFoundException,
+    ConnectorNotConfiguredException,
+    SumsubUnavailableException,
+  )
+  async getVerificationDetail(
+    @Param('id') id: string,
+    @ConsumerKey() key: ConsumerApiKey | null,
+    @Res({ passthrough: true }) response: Response,
+  ): Promise<VerificationDetailResponseDto> {
+    const detail = await this.verificationDetailService.getDetail(id, key);
+
+    response.setHeader('Cache-Control', 'no-store');
+
+    return detail;
+  }
+
+  @Get(':id/verification-detail/images/:imageId')
+  @ConsumerRoute()
+  @ApiTags(API_TAGS.onboardingFlow.name)
+  @ApiOperation({
+    operationId: 'getOnboardingVerificationImage',
+    summary: 'Fetch a verification image from the provider',
+    description:
+      'The bytes of one image the verification detail lists, streamed from the provider on this ' +
+      "call with the provider's content type, sent as an attachment named by the image id and " +
+      "never cached. The fetch is audited under the key's label before the provider is called.",
+  })
+  @OnboardingIdParam()
+  @ApiParam({
+    name: 'imageId',
+    schema: { type: 'string', pattern: VERIFICATION_IMAGE_ID_PATTERN.source },
+    description: 'The image id, as the verification detail lists it.',
+  })
+  @ApiOkResponse({
+    description: 'The image bytes.',
+    content: { 'application/octet-stream': { schema: { type: 'string', format: 'binary' } } },
+  })
+  @ApiErrorResponses(
+    VerificationImageNotFoundException,
+    ConnectorNotConfiguredException,
+    SumsubUnavailableException,
+  )
+  async getVerificationImage(
+    @Param('id') id: string,
+    @Param('imageId') imageId: string,
+    @ConsumerKey() key: ConsumerApiKey | null,
+    @Res({ passthrough: true }) response: Response,
+  ): Promise<StreamableFile> {
+    const { content, mimeType } = await this.verificationDetailService.readImage(id, imageId, key);
+
+    response.setHeader('Cache-Control', 'no-store');
+    // The bytes are an end user's identity document; never let a client re-type them by sniffing.
+    response.setHeader('X-Content-Type-Options', 'nosniff');
+
+    return new StreamableFile(content, {
+      type: mimeType,
+      disposition: `attachment; filename="${imageId}"`,
     });
   }
 

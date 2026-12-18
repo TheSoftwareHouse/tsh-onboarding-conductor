@@ -1839,6 +1839,124 @@ describe('OnboardingsService', () => {
 
       expect(onboarding.pendingConnector?.parkedAt).toBe('2026-10-08T10:00:00.000Z');
     });
+
+    describe('the verification reference', () => {
+      const reference = { connectorId: 'veriff_kyc', providerReference: 'session-1' };
+      const nextState = (pendingConnector: Record<string, unknown> | null) => ({
+        context: {},
+        status: 'awaiting_user' as const,
+        currentStep: 'capture_alias',
+        completedAt: null,
+        rejectionReason: null,
+        scores: {},
+        pendingConnector: pendingConnector as typeof park | null,
+      });
+      const continuation = {
+        providerIdentity: 'veriff_kyc',
+        origin: 'provider_callback' as const,
+        resolvedConnector: {
+          connectorOrder: 1,
+          result: ConnectorExecutionResult.accepted(),
+          pendingConnector: park,
+        },
+      };
+
+      it('stores the connector and provider reference of a fresh park', async () => {
+        const onboarding = createOnboarding({ verificationReference: null });
+        const withoutReference = {
+          connectorName: park.connectorName,
+          connectorId: park.connectorId,
+          connectorOrder: park.connectorOrder,
+        };
+        const harness = createHarness({
+          onboarding,
+          workflowOverrides: {
+            evaluate: jest
+              .fn()
+              .mockResolvedValue(
+                WorkflowEvaluationResult.accepted(
+                  {},
+                  'capture_alias',
+                  nextState({ ...withoutReference, providerReference: 'session-1' }),
+                ),
+              ),
+          },
+        });
+
+        await harness.service.submit('onboarding-id', {});
+
+        expect(onboarding.verificationReference).toEqual(reference);
+        expect(harness.repository.saveLocked).toHaveBeenCalledWith(manager, onboarding);
+      });
+
+      it('keeps the pair when the park is decided', async () => {
+        const onboarding = createOnboarding({
+          pendingConnector: park,
+          verificationReference: reference,
+        });
+        const harness = createHarness({
+          onboarding,
+          workflowOverrides: {
+            evaluate: jest
+              .fn()
+              .mockResolvedValue(
+                WorkflowEvaluationResult.accepted({}, 'capture_alias', nextState(null)),
+              ),
+          },
+        });
+
+        await harness.service.submit('onboarding-id', {}, continuation);
+
+        expect(onboarding.pendingConnector).toBeNull();
+        expect(onboarding.verificationReference).toEqual(reference);
+      });
+
+      it('keeps the pair when the park is released after invalid data', async () => {
+        const onboarding = createOnboarding({
+          pendingConnector: park,
+          verificationReference: reference,
+          currentStep: 'verify_code',
+        });
+        const harness = createHarness({
+          onboarding,
+          workflowOverrides: {
+            evaluate: jest
+              .fn()
+              .mockResolvedValue(
+                WorkflowEvaluationResult.retryableInvalidData({ code: ['INVALID'] }, 'verify_code'),
+              ),
+          },
+        });
+
+        await harness.service.submit('onboarding-id', {}, continuation).catch(() => undefined);
+
+        expect(onboarding.pendingConnector).toBeNull();
+        expect(onboarding.verificationReference).toEqual(reference);
+      });
+
+      it('leaves an existing pair unchanged when a park carries no reference', async () => {
+        const onboarding = createOnboarding({ verificationReference: reference });
+        const withoutReference = {
+          connectorName: park.connectorName,
+          connectorId: park.connectorId,
+          connectorOrder: park.connectorOrder,
+        };
+        const harness = createHarness({
+          onboarding,
+          workflowOverrides: {
+            evaluate: jest
+              .fn()
+              .mockResolvedValue(
+                WorkflowEvaluationResult.accepted({}, 'capture_alias', nextState(withoutReference)),
+              ),
+          },
+        });
+
+        await harness.service.submit('onboarding-id', {});
+
+        expect(onboarding.verificationReference).toEqual(reference);
+      });
+    });
   });
 
   it('bubbles technical runtime mapping error and delegates notifyError', async () => {

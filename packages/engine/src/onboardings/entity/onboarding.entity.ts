@@ -148,6 +148,15 @@ export class OnboardingEntity {
   @Column({ name: 'pending_connector', type: 'jsonb', nullable: true })
   pendingConnector!: ConnectorPendingExecution | null;
 
+  /**
+   * The provider verification the last KYC park opened, kept so the provider's current detail
+   * stays reachable after the park is released. Plain jsonb, not encrypted: it holds a connector id
+   * and the provider's opaque reference, no applicant data. Never cleared: only a fresh park
+   * carrying a provider reference writes it, and no release, decision or switch removes it.
+   */
+  @Column({ name: 'verification_reference', type: 'jsonb', nullable: true })
+  verificationReference!: { connectorId: string; providerReference: string } | null;
+
   @Column({ type: 'jsonb', default: () => "'{}'::jsonb" })
   scores!: Record<string, number>;
 

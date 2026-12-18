@@ -24,6 +24,7 @@ import { OnboardingsExportService } from './onboardings-export.service';
 import { OnboardingsRepository } from './onboardings.repository';
 import { OnboardingsService } from './onboardings.service';
 import { PendingConnectorReconcileService } from './pending-connector-reconcile.service';
+import { VerificationDetailService } from './verification-detail.service';
 import { UnsupportedManualReviewActionPipe } from './transport/unsupported-manual-review-action.pipe';
 
 @Module({
@@ -54,6 +55,7 @@ import { UnsupportedManualReviewActionPipe } from './transport/unsupported-manua
     OnboardingsExportService,
     OnboardingStateService,
     OnboardingResultService,
+    VerificationDetailService,
     OnboardingTransitionsService,
     DocumentUploadService,
     PendingConnectorReconcileService,

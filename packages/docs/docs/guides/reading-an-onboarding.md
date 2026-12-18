@@ -2,10 +2,10 @@
 id: reading-an-onboarding
 title: Reading an onboarding
 sidebar_label: Reading an onboarding
-description: Read what an onboarding collected, its documents and the provider's verdict from your backend, with the organization API key. Two GET requests, fetched after the state-changed webhook.
+description: Read what an onboarding collected, its documents and the provider's verdict from your backend, with the organization API key. Read the result, fetch its documents, and read the identity provider's own detail. Plain GET requests, made after the state-changed webhook.
 ---
 
-→ When your `onboarding.state_changed` webhook reports that an onboarding has finished, call `GET /v1/onboardings/{id}/result` from your backend with your organization API key. It answers with the status, the steps taken, the submitted data, the documents and the provider's verdict. Fetch each document with `GET /v1/onboardings/{id}/documents/{documentId}`. Every read is recorded in the activity log under the key's label.
+→ When your `onboarding.state_changed` webhook reports that an onboarding has finished, call `GET /v1/onboardings/{id}/result` from your backend with your organization API key. It answers with the status, the steps taken, the submitted data, the documents and the provider's verdict. Fetch each document with `GET /v1/onboardings/{id}/documents/{documentId}`. To see what the identity provider holds about the person, read its verification detail (see below). Every read is recorded in the activity log under the key's label.
 
 The webhook carries the status, not the data. Read the result once the status is terminal, or at any time to see where a customer stands.
 
@@ -144,6 +144,103 @@ Content-Length: 70
 
 The body is the uploaded file, not JSON. The content type is the one the engine verified when the upload completed. The engine serves the bytes itself and gives no download URL, so store the file on your side if you need it later.
 
+## Read the provider's verification detail
+
+`GET /v1/onboardings/{id}/verification-detail` answers what the identity provider holds about the person: identity fields, identity documents, the list of document images and any screening hits. The engine reads it from the provider on each call and keeps none of it, so the answer is current and is never cached. It works after the engine dropped its local record, because only a pointer to the provider's check is kept.
+
+```bash
+$ curl -i http://localhost:3000/v1/onboardings/01a279ec-082e-70de-9954-78fb258f56b1/verification-detail \
+    -H 'x-api-key: <organisation API key>'
+HTTP/1.1 200 OK
+Cache-Control: no-store
+Content-Type: application/json; charset=utf-8
+```
+
+```json
+{
+  "connectorId": "sumsub_kyc",
+  "readAt": "2026-12-18T08:53:06.069Z",
+  "identity": {
+    "firstName": "Zofia",
+    "middleName": null,
+    "lastName": "Kowalczyk-Fixture",
+    "dateOfBirth": "1990-04-12",
+    "placeOfBirth": null,
+    "country": "POL",
+    "nationality": "POL",
+    "gender": "F"
+  },
+  "documents": [
+    {
+      "type": "PASSPORT",
+      "country": "POL",
+      "number": "ZZ9990001",
+      "firstName": "Zofia",
+      "lastName": "Kowalczyk-Fixture",
+      "dateOfBirth": "1990-04-12",
+      "issuedDate": "2022-01-10",
+      "validUntil": "2032-01-09"
+    }
+  ],
+  "images": [
+    {
+      "imageId": "1234567890",
+      "documentType": "PASSPORT",
+      "documentSide": "FRONT_SIDE",
+      "country": "POL",
+      "fileName": "passport-front.png",
+      "fileType": "png",
+      "addedAt": "2026-12-01 09:30:00"
+    }
+  ],
+  "screeningHits": [{ "name": "Fixture Screening Hit", "listType": "PEP" }]
+}
+```
+
+The example comes from the committed end-to-end test `consumer-verification-detail.e2e-spec.ts`, run against the real engine with a fake Sumsub. The values are fixtures, and `readAt` is the time of the read.
+
+| Field           | Meaning                                                                                                                                                                    |
+| --------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `connectorId`   | The connector that ran the check.                                                                                                                                          |
+| `readAt`        | When the engine read the provider.                                                                                                                                         |
+| `identity`      | The person as the provider holds them. A field the provider does not hold is `null`.                                                                                       |
+| `documents`     | The identity documents the provider read.                                                                                                                                  |
+| `images`        | The images the provider holds, as metadata only. Use `imageId` to fetch one. `fileType` is the file format as the provider reports it, e.g. `jpeg`; it is not a MIME type. |
+| `screeningHits` | The provider's screening hits, in the provider's own shape, so the fields differ by provider. Empty when there are none.                                                   |
+
+Only the Sumsub connector supports this read today. A check opened by another connector answers `404 VERIFICATION_DETAIL_NOT_FOUND`.
+
+The check on a company is not available yet. It waits for the company-verification connector (Story 10.2).
+
+### Fetch an image
+
+Take an `imageId` from `images` and request it with the same key:
+
+```bash
+$ curl -i http://localhost:3000/v1/onboardings/01a279ec-082e-70de-9954-78fb258f56b1/verification-detail/images/1234567890 \
+    -H 'x-api-key: <organisation API key>' -o passport-front.png
+HTTP/1.1 200 OK
+Cache-Control: no-store
+X-Content-Type-Options: nosniff
+Content-Disposition: attachment; filename="1234567890"
+Content-Type: image/png
+```
+
+The body is the image, not JSON, with the content type the provider reports. The engine streams it from the provider on each call and keeps no copy, so store the file on your side if you need it later. An `imageId` is 1 to 64 letters, digits, `_` or `-`; anything else answers `404`.
+
+### When the provider detail is refused
+
+| Answer                              | Cause                                                                                                                                                                   |
+| ----------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `401 API_KEY_REQUIRED`              | The key is missing, unknown or revoked.                                                                                                                                 |
+| `404 ONBOARDING_NOT_FOUND`          | The onboarding does not exist, or belongs to another organization. Detail route only.                                                                                   |
+| `404 VERIFICATION_DETAIL_NOT_FOUND` | No provider check was opened for the onboarding, or its connector cannot read detail back. Detail route only.                                                           |
+| `404 VERIFICATION_IMAGE_NOT_FOUND`  | Every image miss: the onboarding is unknown or another organization's, no provider check, an unsupported connector, a malformed id, or no such image. Image route only. |
+| `503 CONNECTOR_NOT_CONFIGURED`      | The provider connector has no credentials. Tell your operator.                                                                                                          |
+| `500 SUMSUB_UNAVAILABLE`            | The provider failed, timed out or could not be reached. Nothing is served from a copy, so retry later.                                                                  |
+
+Each read, including one the provider then fails, writes an `onboarding.verification_detail_read` or `onboarding.verification_image_read` row in the activity log under the key's label before the provider is called. The row holds the onboarding id, and the image id on an image read, never a value from the detail. A request refused for the key, the onboarding, a missing reference or a malformed image id writes no read row. A connector that cannot read detail answers its `404` after its row. If the row cannot be written, the provider is not called and nothing is returned.
+
 ## When a read is refused
 
 | Answer                     | Cause                                                                                                                                        |
@@ -173,4 +270,4 @@ Each successful read writes an activity-log row before any data leaves the engin
 ## Where to go next
 
 - [Sending customer data](./sending-customer-data.md) explains when the local record is dropped.
-- The [API reference](/api) describes both routes.
+- The [API reference](/api) describes every route.

@@ -7,6 +7,7 @@ import {
   type ConnectorCallbackResult,
   ConnectorExecutionResult,
 } from './connector-execution-result';
+import type { VerificationDetail, VerificationImageContent } from './verification-detail';
 
 /**
  * Who a connector call runs for. The customer fields are null until the onboarding's customer
@@ -134,6 +135,16 @@ export interface ConnectorAdapter {
    * operator whose callback never arrived. Optional: a provider with no read-back cannot offer it.
    */
   reconcilePending?(input: ConnectorReconcileInput): Promise<ConnectorReconcileResult>;
+  /**
+   * Reads the provider's current verification detail of the applicant behind `providerReference`.
+   * Optional: a provider with no such read-back cannot offer it. Nothing it returns is stored.
+   */
+  readVerificationDetail?(providerReference: string): Promise<VerificationDetail>;
+  /** One image of that applicant, streamed live; `undefined` when the provider has no such image. */
+  readVerificationImage?(
+    providerReference: string,
+    imageId: string,
+  ): Promise<VerificationImageContent | undefined>;
 }
 
 export const CONNECTOR_ADAPTER_COLLECTION = Symbol('CONNECTOR_ADAPTER_COLLECTION');

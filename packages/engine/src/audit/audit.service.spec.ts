@@ -2452,6 +2452,90 @@ describe('AuditService', () => {
       );
     });
 
+    it('files a verification detail read under the key, without an image id', async () => {
+      const { sut, repository, manager } = createSut();
+
+      await sut.logOnboardingRead(manager, {
+        key: { keyId: 'key-1', organizationId: 'org-1', name: 'Back end' },
+        onboardingId: 'ob-1',
+        action: 'onboarding.verification_detail_read',
+      });
+
+      expect(repository.insert).toHaveBeenCalledWith(manager, {
+        actorType: 'api_key',
+        actorId: 'key-1',
+        action: 'onboarding.verification_detail_read',
+        entryType: 'success',
+        resourceType: 'onboarding',
+        resourceId: 'ob-1',
+        metadata: { apiKeyName: 'Back end', organizationId: 'org-1' },
+        before: null,
+        after: null,
+        hashPrev: null,
+        hashSelf: null,
+      });
+    });
+
+    it('files a verification image read with the image id', async () => {
+      const { sut, repository, manager } = createSut();
+
+      await sut.logOnboardingRead(manager, {
+        key: { keyId: 'key-1', organizationId: 'org-1', name: null },
+        onboardingId: 'ob-1',
+        action: 'onboarding.verification_image_read',
+        imageId: 'img-1',
+      });
+
+      expect(repository.insert).toHaveBeenCalledWith(
+        manager,
+        expect.objectContaining({
+          actorType: 'api_key',
+          action: 'onboarding.verification_image_read',
+          entryType: 'success',
+          metadata: { apiKeyName: null, organizationId: 'org-1', imageId: 'img-1' },
+        }),
+      );
+    });
+
+    it('files the verification reads as anonymous when auth is off', async () => {
+      const { sut, repository, manager } = createSut();
+
+      await sut.logOnboardingRead(manager, {
+        key: null,
+        onboardingId: 'ob-1',
+        action: 'onboarding.verification_detail_read',
+      });
+
+      expect(repository.insert).toHaveBeenCalledWith(
+        manager,
+        expect.objectContaining({
+          actorType: 'anonymous',
+          actorId: 'unknown',
+          action: 'onboarding.verification_detail_read',
+        }),
+      );
+    });
+
+    it('drops any metadata key a verification read does not allow', async () => {
+      const { sut, repository, manager } = createSut();
+
+      await sut.logOnboardingRead(manager, {
+        key: { keyId: 'key-1', organizationId: 'org-1', name: 'Back end' },
+        onboardingId: 'ob-1',
+        action: 'onboarding.verification_image_read',
+        imageId: 'img-1',
+        reference: 'applicant-1',
+        context: { email: 'a@b.c' },
+      } as never);
+
+      expect(repository.insert).toHaveBeenCalledWith(
+        manager,
+        expect.objectContaining({
+          metadata: { apiKeyName: 'Back end', organizationId: 'org-1', imageId: 'img-1' },
+        }),
+      );
+    });
+
     it('rejects an action outside the customer allowlist', async () => {
       const { sut, repository, manager } = createSut();
 

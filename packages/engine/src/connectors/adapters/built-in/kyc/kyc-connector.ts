@@ -8,6 +8,7 @@ import type {
 } from '../../../connector-settings.service';
 import { ConnectorCallbackAlreadyAppliedError } from '../../../errors/connector-callback-already-applied.error';
 import { ConnectorPayloadFieldNotFoundError } from '../../../errors/connector-payload-field-not-found.error';
+import { VerificationDetailUnsupportedError } from '../../../errors/verification-detail-unsupported.error';
 import { PendingConnectorReconcileUnsupportedException } from '../../../errors/pending-connector-reconcile-unsupported.exception';
 import type {
   ConnectorAdapter,
@@ -18,6 +19,10 @@ import type {
   ConnectorReconcileResult,
   ConnectorSettingsSchema,
 } from '../../../ports/connector-adapter.port';
+import type {
+  VerificationDetail,
+  VerificationImageContent,
+} from '../../../ports/verification-detail';
 import {
   ConnectorExecutionMetadataFlag,
   ConnectorExecutionResult,
@@ -338,6 +343,33 @@ export abstract class KycConnector<
     );
 
     return outcome === 'still_pending' ? { outcome } : { outcome, callback };
+  }
+
+  async readVerificationDetail(providerReference: string): Promise<VerificationDetail> {
+    const { provider } = this;
+
+    if (!provider.readVerificationDetail) {
+      throw new VerificationDetailUnsupportedError(this.id);
+    }
+
+    const settings = await this.connectorSettingsService.resolve(this);
+
+    return provider.readVerificationDetail(settings, providerReference);
+  }
+
+  async readVerificationImage(
+    providerReference: string,
+    imageId: string,
+  ): Promise<VerificationImageContent | undefined> {
+    const { provider } = this;
+
+    if (!provider.readVerificationImage) {
+      throw new VerificationDetailUnsupportedError(this.id);
+    }
+
+    const settings = await this.connectorSettingsService.resolve(this);
+
+    return provider.readVerificationImage(settings, providerReference, imageId);
   }
 
   /** Reads the verdict the provider holds and turns it into the step's outcome, or re-parks. */

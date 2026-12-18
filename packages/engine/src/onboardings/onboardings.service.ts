@@ -580,6 +580,14 @@ export class OnboardingsService {
 
         Object.assign(onboarding, nextState);
 
+        // A fresh park keeps its provider reference past the park's release. Nothing clears it.
+        if (nextState.pendingConnector?.providerReference !== undefined) {
+          onboarding.verificationReference = {
+            connectorId: nextState.pendingConnector.connectorId,
+            providerReference: nextState.pendingConnector.providerReference,
+          };
+        }
+
         // The latest approved verdict of this onboarding wins; none leaves what it holds.
         const documentExpiry = evaluationResult.getDocumentExpiry();
 

@@ -3897,6 +3897,7 @@ describe('OnboardingsController (e2e)', () => {
       { name: '0018_api_keys_2057356800000' },
       { name: '0019_customer_kept_data_2057443200000' },
       { name: '0020_user_must_change_password_2057529600000' },
+      { name: '0021_onboardings_verification_reference_2057616000000' },
     ]);
 
     const tables = await dataSource.query(
@@ -4041,6 +4042,13 @@ describe('OnboardingsController (e2e)', () => {
       },
       {
         column_name: 'pending_connector',
+        data_type: 'jsonb',
+        udt_name: 'jsonb',
+        is_nullable: 'YES',
+        column_default: null,
+      },
+      {
+        column_name: 'verification_reference',
         data_type: 'jsonb',
         udt_name: 'jsonb',
         is_nullable: 'YES',

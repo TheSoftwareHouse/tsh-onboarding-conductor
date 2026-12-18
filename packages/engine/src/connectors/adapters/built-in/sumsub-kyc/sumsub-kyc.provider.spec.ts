@@ -15,6 +15,7 @@ import {
   SumsubLevelQuestionnaireMissingError,
   type SumsubCallbackEvent,
 } from './sumsub-kyc.provider';
+import { SumsubUnavailableException } from '../../../errors/sumsub-unavailable.exception';
 import { SumsubOutcomeUnrecognisedStateError } from './sumsub-outcome';
 
 const ONBOARDING_ID = '2d4e1b3c-6f1a-4a39-8f6d-0c2b7a9e5d11';
@@ -104,6 +105,8 @@ const createClient = () => ({
   findAmlCase: jest.fn().mockResolvedValue({ hits: [] }),
   findRequiredIdDocsStatus: jest.fn().mockResolvedValue({}),
   resetStep: jest.fn().mockResolvedValue(undefined),
+  findImageResources: jest.fn().mockResolvedValue([]),
+  readImage: jest.fn().mockResolvedValue(undefined),
 });
 
 const createProvider = () => {
@@ -818,6 +821,87 @@ describe('SumsubKycProvider', () => {
       await provider.onRetry(settings, event(), 'IDENTITY');
 
       expect(client.resetStep).toHaveBeenCalledWith(CREDENTIALS, 'applicant-1', 'IDENTITY');
+    });
+  });
+
+  describe('readVerificationDetail', () => {
+    it('reads the applicant, the image resources and the AML case and maps them', async () => {
+      const { client, provider } = createProvider();
+      client.findApplicant.mockResolvedValueOnce({ firstName: 'Jan', lastName: 'Kowalski' });
+      client.findImageResources.mockResolvedValueOnce([{ id: 'image-1' }]);
+      client.findAmlCase.mockResolvedValueOnce({ hits: [{ matchStatus: 'potential' }] });
+
+      const detail = await provider.readVerificationDetail(settings, 'applicant-1');
+
+      expect(client.findApplicant).toHaveBeenCalledWith(CREDENTIALS, 'applicant-1');
+      expect(client.findImageResources).toHaveBeenCalledWith(CREDENTIALS, 'applicant-1');
+      expect(client.findAmlCase).toHaveBeenCalledWith(CREDENTIALS, 'applicant-1');
+      expect(detail.identity.firstName).toBe('Jan');
+      expect(detail.images).toHaveLength(1);
+      expect(detail.screeningHits).toEqual([{ matchStatus: 'potential' }]);
+    });
+
+    it('lets a failing read reject the whole detail', async () => {
+      const { client, provider } = createProvider();
+      client.findImageResources.mockRejectedValueOnce(new Error('unavailable'));
+
+      await expect(provider.readVerificationDetail(settings, 'applicant-1')).rejects.toThrow(
+        'unavailable',
+      );
+    });
+  });
+
+  describe('readVerificationImage', () => {
+    it('reads an image the applicant lists, with the resolved credentials', async () => {
+      const { client, provider } = createProvider();
+      const image = { content: Buffer.from([1]), mimeType: 'image/png' };
+      client.findImageResources.mockResolvedValueOnce([{ id: 'image-1' }]);
+      client.readImage.mockResolvedValueOnce(image);
+
+      await expect(
+        provider.readVerificationImage(settings, 'applicant-1', 'image-1'),
+      ).resolves.toBe(image);
+      expect(client.findImageResources).toHaveBeenCalledWith(CREDENTIALS, 'applicant-1');
+      expect(client.readImage).toHaveBeenCalledWith(CREDENTIALS, 'applicant-1', 'image-1');
+    });
+
+    it('answers undefined without reading an image the applicant does not list', async () => {
+      const { client, provider } = createProvider();
+      client.findImageResources.mockResolvedValueOnce([{ id: 'image-1' }]);
+
+      await expect(
+        provider.readVerificationImage(settings, 'applicant-1', 'another-applicants'),
+      ).resolves.toBeUndefined();
+      expect(client.readImage).not.toHaveBeenCalled();
+    });
+
+    it('answers undefined without reading a deactivated image', async () => {
+      const { client, provider } = createProvider();
+      client.findImageResources.mockResolvedValueOnce([{ id: 'image-1', deactivated: true }]);
+
+      await expect(
+        provider.readVerificationImage(settings, 'applicant-1', 'image-1'),
+      ).resolves.toBeUndefined();
+      expect(client.readImage).not.toHaveBeenCalled();
+    });
+
+    it('answers undefined when Sumsub has no such image', async () => {
+      const { client, provider } = createProvider();
+      client.findImageResources.mockResolvedValueOnce([{ id: 'image-1' }]);
+
+      await expect(
+        provider.readVerificationImage(settings, 'applicant-1', 'image-1'),
+      ).resolves.toBeUndefined();
+    });
+
+    it('surfaces a failing resources call as SumsubUnavailableException', async () => {
+      const { client, provider } = createProvider();
+      client.findImageResources.mockRejectedValueOnce(new SumsubUnavailableException());
+
+      await expect(
+        provider.readVerificationImage(settings, 'applicant-1', 'image-1'),
+      ).rejects.toBeInstanceOf(SumsubUnavailableException);
+      expect(client.readImage).not.toHaveBeenCalled();
     });
   });
 });

@@ -50,6 +50,21 @@ export type SumsubRequiredIdDocsStatus = Readonly<Record<string, unknown>>;
 
 export type SumsubAmlCase = Readonly<{ hits: readonly unknown[] }>;
 
+/**
+ * One item of `GET .../metadata/resources`. Only the fields the verification detail maps are
+ * kept; `deactivated` marks an image Sumsub no longer treats as current.
+ */
+export type SumsubImageResource = Readonly<{
+  id: string;
+  idDocDef?: Readonly<{ country?: string; idDocType?: string; idDocSubType?: string | null }>;
+  fileMetadata?: Readonly<{ fileName?: string; fileType?: string }>;
+  addedDate?: string;
+  deactivated?: boolean;
+}>;
+
+/** The bytes of one image and the `Content-Type` Sumsub answered with. */
+export type SumsubImageContent = Readonly<{ content: Buffer; mimeType: string }>;
+
 export type SumsubIdDocUploadRequest = Readonly<{
   applicantId: string;
   metadata: Readonly<Record<string, unknown>>;
@@ -396,6 +411,76 @@ export class SumsubClient {
       typeof parsed === 'object' && parsed !== null ? (parsed as Record<string, unknown>) : {};
 
     return { hits: Array.isArray(record.hits) ? record.hits : [] };
+  }
+
+  /**
+   * `GET /resources/applicants/{applicantId}/metadata/resources` — one item per uploaded image,
+   * deactivated ones included; the caller decides what to drop. A body without the `items` array
+   * is unparseable, not an empty applicant.
+   */
+  async findImageResources(
+    credentials: SumsubCredentials,
+    applicantId: string,
+  ): Promise<readonly SumsubImageResource[]> {
+    const path = `/resources/applicants/${applicantId}/metadata/resources`;
+    const response = await this.signedRequest(credentials, 'GET', path);
+
+    if (!response.ok) {
+      throw new SumsubUnavailableException();
+    }
+
+    const parsed = await this.readJson(response);
+    const items =
+      typeof parsed === 'object' && parsed !== null
+        ? (parsed as { items?: unknown }).items
+        : undefined;
+
+    if (!Array.isArray(items)) {
+      throw new SumsubUnavailableException();
+    }
+
+    return items.filter(
+      (item): item is SumsubImageResource =>
+        typeof item === 'object' &&
+        item !== null &&
+        typeof (item as { id?: unknown }).id === 'string',
+    );
+  }
+
+  /**
+   * `GET /resources/applicants/{applicantId}/resources/{imageId}` — binary body, so it does not go
+   * through `readJson`. A `404` means Sumsub has no such image for this applicant and answers
+   * `undefined`; every other non-2xx is an outage.
+   */
+  async readImage(
+    credentials: SumsubCredentials,
+    applicantId: string,
+    imageId: string,
+  ): Promise<SumsubImageContent | undefined> {
+    const path = `/resources/applicants/${applicantId}/resources/${encodeURIComponent(imageId)}`;
+    const response = await this.signedRequest(credentials, 'GET', path);
+
+    if (response.status === HttpStatus.NOT_FOUND) {
+      return undefined;
+    }
+
+    if (!response.ok) {
+      throw new SumsubUnavailableException();
+    }
+
+    let content: Buffer;
+
+    try {
+      content = Buffer.from(await response.arrayBuffer());
+    } catch {
+      throw new SumsubUnavailableException();
+    }
+
+    return {
+      content,
+      mimeType:
+        response.headers.get('Content-Type')?.split(';')[0].trim() || 'application/octet-stream',
+    };
   }
 
   /** `POST /resources/applicants/{applicantId}/resetStep/{idDocSetType}`. */

@@ -145,6 +145,17 @@ describe('Parked onboarding lifecycle (e2e)', () => {
     return rows[0].pending_connector;
   };
 
+  const readVerificationReference = async (
+    onboardingId: string,
+  ): Promise<Record<string, unknown> | null> => {
+    const rows: Array<{ verification_reference: Record<string, unknown> | null }> =
+      await dataSource.query('SELECT verification_reference FROM onboardings WHERE id = $1', [
+        onboardingId,
+      ]);
+
+    return rows[0].verification_reference;
+  };
+
   const readStatus = async (onboardingId: string): Promise<string> => {
     const rows: Array<{ status: string }> = await dataSource.query(
       'SELECT status FROM onboardings WHERE id = $1',
@@ -297,6 +308,10 @@ describe('Parked onboarding lifecycle (e2e)', () => {
     });
     expect(provider.getLatestInitiation()?.providerReference).toBe(providerReference);
 
+    // The park keeps the provider's reference for the verification-detail reads.
+    const verificationReference = { connectorId: PROVIDER_ID, providerReference };
+    await expect(readVerificationReference(onboardingId)).resolves.toEqual(verificationReference);
+
     const rejected = await readAuditRows(onboardingId, 'onboarding.rejected_attempt');
     expect(rejected).toEqual([
       expect.objectContaining({
@@ -311,6 +326,7 @@ describe('Parked onboarding lifecycle (e2e)', () => {
     ).expect(204);
     await expect(readStatus(onboardingId)).resolves.toBe('approved');
     await expect(readPendingConnector(onboardingId)).resolves.toBeNull();
+    await expect(readVerificationReference(onboardingId)).resolves.toEqual(verificationReference);
   });
 
   it('refuses a client submit carrying a callback field, and applies the same field from the callback', async () => {
