@@ -841,7 +841,8 @@ export class AcmeSmsOtpConnector extends BaseOtpConnector {
 ```
 
 1. **Write the class** — in `adapters/users/` for your own, beside
-   [twilio-sms-otp.connector.ts](../packages/engine/src/connectors/adapters/built-in/twilio-sms-otp.connector.ts)
+   [twilio-sms-otp.connector.ts](../packages/engine/src/connectors/adapters/built-in/twilio-sms-otp.connector.ts),
+   [smsapi-sms-otp.connector.ts](../packages/engine/src/connectors/adapters/built-in/smsapi-sms-otp.connector.ts)
    and
    [smtp-email-otp.connector.ts](../packages/engine/src/connectors/adapters/built-in/smtp-email-otp.connector.ts)
    for a built-in one. Pass `OtpChallengesConnection` and `OtpChallengesRepository` to `super`, and
@@ -863,7 +864,10 @@ export class AcmeSmsOtpConnector extends BaseOtpConnector {
 3. **Bind it in a workflow** by id: `"connector": { "id": "acme_sms_otp" }` on an `otp-verify` step
    of the same `channel`. Switching provider later is an edit to that id; failing over is a
    `fallback` entry naming another provider of the channel, for example
-   `{ "id": "acme_sms_otp", "fallback": [{ "id": "twilio_sms_otp" }] }`. A code is stored per
+   `{ "id": "acme_sms_otp", "fallback": [{ "id": "twilio_sms_otp" }] }`. The two shipped SMS
+   providers, `twilio_sms_otp` and `smsapi_sms_otp`, swap and chain the same way. An SMS provider
+   builds its text with `otpSmsBody` from `otp/otp-sms-body.ts`, so the message reads the same
+   whichever provider sent it. A code is stored per
    onboarding and channel, not per provider, so the check finds it whichever provider sent it.
 
 A new **channel** is a new value in `OTP_CHANNELS` in `@tsh/ddl-schema`

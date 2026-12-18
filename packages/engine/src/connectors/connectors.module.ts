@@ -26,6 +26,7 @@ import { HttpCustomerDataConnector } from './adapters/built-in/http-customer-dat
 import { ObjectStorageCustomerDataConnector } from './adapters/built-in/object-storage-customer-data.connector';
 import { HttpRequestConnector } from './adapters/built-in/http-request.connector';
 import { SendgridEmailConnector } from './adapters/built-in/sendgrid-email.connector';
+import { SmsapiSmsOtpConnector } from './adapters/built-in/smsapi-sms-otp.connector';
 import { SmtpConnector } from './adapters/built-in/smtp.connector';
 import { SumsubKycConnector } from './adapters/built-in/sumsub-kyc.connector';
 import { SumsubClient } from './adapters/built-in/sumsub-kyc/sumsub-client';
@@ -84,6 +85,7 @@ const BUILT_IN_CONNECTOR_ADAPTER_PROVIDERS = [
   HttpRequestConnector,
   ObjectStorageCustomerDataConnector,
   SendgridEmailConnector,
+  SmsapiSmsOtpConnector,
   SmtpConnector,
   SmtpEmailOtpConnector,
   SumsubKycConnector,

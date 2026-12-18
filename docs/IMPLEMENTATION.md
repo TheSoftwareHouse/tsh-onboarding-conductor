@@ -241,8 +241,8 @@ A step's connector declaration names two things. `id` is the adapter it invokes 
 `smtp` — matched against `ConnectorAdapter.id`. `type` is what that adapter **does**, from the set
 above, so `sendgrid_email` and `smtp` are both `email_delivery` and adding a provider joins an
 existing value rather than adding one. One-time codes are a single capability,
-`otp_verification`, whatever provider or channel carries them: `twilio_sms_otp` and
-`smtp_email_otp` both extend `BaseOtpConnector` (§4, "The OTP connectors"), and the channel is a
+`otp_verification`, whatever provider or channel carries them: `twilio_sms_otp`, `smsapi_sms_otp`
+and `smtp_email_otp` all extend `BaseOtpConnector` (§4, "The OTP connectors"), and the channel is a
 property of each, not a connector type of its own.
 
 The set is capability-only on purpose. A market segment (B2C against B2B) is a property of the
@@ -1758,7 +1758,7 @@ file before it is persisted as well as over every stored revision; see "Load and
 An adapter may declare a `settingsSchema` on `ConnectorAdapter` — a list of
 `{key, secret, required, pattern?}` fields. `pattern` is an optional
 `RegExp` a submitted value must match, checked in the same collect-all-issues validation as every
-other rule; only `twilio_sms_otp`'s `accountSid` and `messagingServiceSid` and `sendgrid_email.from` declare one today. An
+other rule; only `twilio_sms_otp`'s `accountSid` and `messagingServiceSid`, `smsapi_sms_otp`'s `senderName` and `apiHost`, and `sendgrid_email.from` declare one today. An
 adapter with no `settingsSchema` is not configurable and does not appear on the admin API below —
 `http_request` is the shipped example, since its secret aliases are named by workflow JSON rather
 than by the adapter and so remain deployment configuration (`HTTP_CONNECTOR_SECRETS`).
@@ -1785,6 +1785,7 @@ Declared schemas:
 | ---------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `sendgrid_email` | `apiKey` (secret, required), `from` (required, must match an email-address `pattern`)                                                                                                           |
 | `twilio_sms_otp` | `accountSid` (required, must match `^AC[0-9a-fA-F]{32}$`), `authToken` (secret, required), `messagingServiceSid` (required, must match `^MG[0-9a-fA-F]{32}$`) — see "The OTP connectors" below. |
+| `smsapi_sms_otp` | `apiToken` (secret, required), `senderName` (optional, at most 11 characters), `apiHost` (optional, must match `^api2?\.smsapi\.(pl\|com)$`) — see "The OTP connectors" below.                  |
 | `smtp`           | `username`, `password` (secret) — neither required alone, but one without the other is rejected                                                                                                 |
 | `sumsub_kyc`     | `appToken` (required), `secretKey` (secret, required), `callbackSigningSecret` (secret, required)                                                                                               |
 | `veriff_kyc`     | `apiKey` (required), `sharedSecretKey` (secret, required)                                                                                                                                       |
@@ -1877,6 +1878,7 @@ adapters directory.
 | `http_request`                 | **Generic** | Config-driven outbound JSON call. Env-configured secrets; see `packages/engine/docs/http-request-connector.md`.                                                                                                 |
 | `sendgrid_email`               | Real        | Dynamic-template send; dotted `fieldMapping` keys build nested payloads.                                                                                                                                        |
 | `smtp`                         | Local       | Nodemailer to MailHog; HTML template from `config.templatePath`. Plaintext SMTP is only permitted when the host is literally `mailhog`.                                                                         |
+| `smsapi_sms_otp`               | Real        | Engine-owned one-time codes by SMS through SMSAPI's `sms.do`; extends `BaseOtpConnector`, see "The OTP connectors" below.                                                                                       |
 | `smtp_email_otp`               | Local       | Engine-owned one-time codes by email through `smtp`; extends `BaseOtpConnector`, see "The OTP connectors" below.                                                                                                |
 | `sumsub_kyc`                   | Real        | KYC via Sumsub; `async: true`-only (park on `execute`, resume on the provider's callback). See "The KYC connector" below.                                                                                       |
 | `twilio_sms_otp`               | Real        | Engine-owned one-time codes by SMS through Twilio Programmable Messaging; extends `BaseOtpConnector`, see "The OTP connectors" below.                                                                           |
@@ -1891,7 +1893,7 @@ adapters directory.
 | `mock_async_callback`          | Mock        | The async/callback reference implementation; declares `callbackAuth: {kind: 'none'}` with a justification.                                                                                                      |
 | `mock_async_callback_2`        | Mock        | The same adapter under a second id with its own initiations, declaring one callback field (`providerVerdict`); lets a slot be switched between two callback-capable adapters and shows the callback-only guard. |
 
-### The OTP connectors (`twilio_sms_otp`, `smtp_email_otp`)
+### The OTP connectors (`twilio_sms_otp`, `smsapi_sms_otp`, `smtp_email_otp`)
 
 Every `otp_verification` connector extends the abstract `BaseOtpConnector`
 (`adapters/built-in/otp/base-otp.connector.ts`), and each provider is its own connector with its own
@@ -1967,6 +1969,21 @@ like any other adapter; a new provider is one class there (`docs/EXTENDING.md`).
   (`OTP_SMS_TIMEOUT_MS`, §10) raises `OtpDeliveryFailedException`. The response body is read to the
   end either way, so the connection goes back to undici's pool. Operators store the settings on
   the `twilio_sms_otp` connector in the admin panel's Connectors tab.
+- `smsapi_sms_otp` (`SmsapiSmsOtpConnector`, channel `sms`) posts `to`, `message` (the same text
+  as `twilio_sms_otp`, from `otp/otp-sms-body.ts`), `format=json` and `encoding=utf-8` to SMSAPI's
+  `https://{apiHost}/sms.do` with `Authorization: Bearer {apiToken}`. `to` is the recipient without
+  its leading `+`. Only `apiToken` is required; a missing one raises `503 CONNECTOR_NOT_CONFIGURED`.
+  `senderName`, when stored, is sent as `from`; without it SMSAPI uses the account's default sender
+  name. `apiHost` defaults to `api.smsapi.pl` and accepts only SMSAPI's own four hosts
+  (`api.smsapi.pl`, `api2.smsapi.pl`, `api.smsapi.com`, `api2.smsapi.com`), so a `.com` account sets
+  `api.smsapi.com`; a stored value outside them raises `OtpDeliveryFailedException` before any
+  request. SMSAPI does not document the HTTP status of a refusal, so the JSON `error` decides the
+  outcome whatever the status: `13` (no valid number) is `invalid_recipient`; any other `error` (a
+  number or a string), a 2xx answer that is not a JSON object, a non-2xx answer, a network failure
+  or a timeout (`OTP_SMS_TIMEOUT_MS`, §10) raises
+  `OtpDeliveryFailedException`. Messages go out at standard priority (no `fast`), and the adapter
+  never retries on SMSAPI's backup host itself — a timed-out request may already be accepted, and a
+  second one would deliver two codes; failing over is the declaration's `fallback` chain.
 - `smtp_email_otp` (`SmtpEmailOtpConnector`, channel `email`) renders the built-in template
   `email-templates/built-in/otp-code.html` with `SmtpConnector.renderBody` and sends it with the
   subject "Your verification code" through `SmtpConnector.sendMail`, so it needs SMTP to be enabled
@@ -3609,8 +3626,8 @@ cannot express:
   sweep.
 
 `OTP_SMS_TIMEOUT_MS` (default 10000, minimum 100, maximum 30000) is how long `twilio_sms_otp`
-waits for Twilio Programmable Messaging before raising `OTP_DELIVERY_FAILED`. The
-Twilio credentials themselves are connector settings, not configuration.
+and `smsapi_sms_otp` wait for their provider before raising `OTP_DELIVERY_FAILED`. The
+providers' credentials themselves are connector settings, not configuration.
 
 `OTP_DATABASE_POOL_SIZE` (default 5, minimum 1, maximum 50) sizes the OTP challenges' own
 connection pool (§4, "The OTP connectors"), opened on the first OTP step beside the main pool, so a

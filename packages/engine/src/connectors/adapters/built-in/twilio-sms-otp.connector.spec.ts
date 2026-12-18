@@ -7,7 +7,8 @@ import { OtpDeliveryFailedException } from '../../errors/otp-delivery-failed.exc
 import type { OtpChallengesRepository } from '../../otp-challenges.repository';
 import type { ConnectorExecutionInput } from '../../ports/connector-adapter.port';
 import { ConnectorExecutionMetadataFlag } from '../../ports/connector-execution-result';
-import { OTP_SMS_BODY_PREFIX, TwilioSmsOtpConnector } from './twilio-sms-otp.connector';
+import { OTP_SMS_BODY_PREFIX } from './otp/otp-sms-body';
+import { TwilioSmsOtpConnector } from './twilio-sms-otp.connector';
 
 const CONNECTOR_ID = 'twilio_sms_otp';
 

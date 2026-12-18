@@ -12,6 +12,7 @@ import {
   OTP_DELIVERY_OUTCOMES,
   type OtpDeliveryOutcome,
 } from './otp/base-otp.connector';
+import { otpSmsBody } from './otp/otp-sms-body';
 
 const TWILIO_MESSAGES_BASE_URL = 'https://api.twilio.com/2010-04-01/Accounts';
 const ACCOUNT_SID_PATTERN = /^AC[0-9a-fA-F]{32}$/;
@@ -25,8 +26,6 @@ const MESSAGING_SERVICE_SID_PATTERN = /^MG[0-9a-fA-F]{32}$/;
 const TWILIO_INVALID_RECIPIENT_CODES: ReadonlySet<number> = new Set([21211, 21610, 21612, 21614]);
 
 type TwilioErrorBody = { readonly code?: unknown };
-
-export const OTP_SMS_BODY_PREFIX = 'Your verification code is';
 
 /** One-time codes by SMS, delivered through Twilio Programmable Messaging. */
 @Injectable()
@@ -66,7 +65,7 @@ export class TwilioSmsOtpConnector extends BaseOtpConnector {
     const body = new URLSearchParams({
       To: recipient,
       MessagingServiceSid: messagingServiceSid,
-      Body: `${OTP_SMS_BODY_PREFIX} ${code}.`,
+      Body: otpSmsBody(code),
     });
 
     const response = await fetch(

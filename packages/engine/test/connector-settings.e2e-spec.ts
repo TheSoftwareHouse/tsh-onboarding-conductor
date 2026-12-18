@@ -119,6 +119,7 @@ describe('Connector settings admin API (e2e)', () => {
     expect(byId.get('sendgrid_email')).toBe('email_delivery');
     expect(byId.get('smtp')).toBe('email_delivery');
     expect(byId.get('twilio_sms_otp')).toBe('otp_verification');
+    expect(byId.get('smsapi_sms_otp')).toBe('otp_verification');
     // `smtp_email_otp` reads no settings of its own — SMTP's are on `smtp` — so it is not offered.
     expect(byId.has('smtp_email_otp')).toBe(false);
     // `http_request` takes its secrets from HTTP_CONNECTOR_SECRETS rather than from an operator,

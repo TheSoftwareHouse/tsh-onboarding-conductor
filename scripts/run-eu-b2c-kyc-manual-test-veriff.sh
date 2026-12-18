@@ -2,7 +2,7 @@
 #
 # Drives the Veriff copy of revision 2 of the EU B2C individual KYC (EEA) onboarding — the
 # specialized-steps form — end to end against a local stack, from collect_contact through to
-# approved, using a Veriff TEST integration and the real Twilio tenant. It runs the
+# approved, using a Veriff TEST integration and the real SMSAPI account (smsapi_sms_otp). It runs the
 # workflows/users/eu-b2c-individual-kyc-eea-veriff-v2-local.workflow.json definition: a copy of
 # workflows/built-in/eu-b2c-individual-kyc-eea-veriff-v2.workflow.json under its own id, whose
 # provision_account step points at a local stub instead of a real account system. That built-in
@@ -97,8 +97,8 @@ KYC_TIMEOUT=${KYC_TIMEOUT:-600}
 # was brought up with STORAGE_S3_PORT overridden.
 STORAGE_S3_PORT=${STORAGE_S3_PORT:-3900}
 
-# How long the wait for the SMS code may last. Twilio expires a verification code on its own — a
-# longer wait here only means submitting a code the provider has already rejected.
+# How long the wait for the SMS code may last. The engine expires a code 10 minutes (600 s) after it
+# is sent — a longer wait here only means submitting a code the engine has already refused.
 CODE_TIMEOUT=${CODE_TIMEOUT:-600}
 
 # How long every other prompt waits before giving up. Bounded so that an input which is open but
@@ -267,7 +267,7 @@ ask_code() {
   local answer='' digits=''
 
   printf '    %sTake the 6 digits from the SMS sent to %s.%s\n' "$BOLD" "$PHONE" "$RESET"
-  info "giving up after ${CODE_TIMEOUT}s, since the code expires on Twilio's side anyway"
+  info "giving up after ${CODE_TIMEOUT}s, since the engine expires the code anyway"
 
   while :; do
     if ! answer=$(ask 'The code from the SMS' "$CODE_TIMEOUT"); then
@@ -561,7 +561,7 @@ submit "{\"email\":\"freya.krause@example.com\",\"phoneNumber\":\"$PHONE\",\"ter
 
 section "8a. Call 2a — send the code (sends a real SMS to $PHONE)"
 
-# Empty body: send_phone_code declares no fields, so submitting it runs the Twilio start
+# Empty body: send_phone_code declares no fields, so submitting it runs the otp connector's send
 # connector against the number published by collect_contact. Sent exactly once — a second empty
 # submit starts a second verification.
 submit '{}' verify_phone_code

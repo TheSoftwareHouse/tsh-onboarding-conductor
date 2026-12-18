@@ -260,15 +260,15 @@ take a verified customer to another level, such as enhanced due diligence, as
 
 Every registered adapter id, by `type`:
 
-| `type`                   | Built-in                           | Fixture mocks                                         |
-| ------------------------ | ---------------------------------- | ----------------------------------------------------- |
-| `kyc`                    | `sumsub_kyc`, `veriff_kyc`         | `mock_kyc_1`, `mock_kyc_2`, `mock_sumsub_file_upload` |
-| `otp_verification`       | `twilio_sms_otp`, `smtp_email_otp` | `mock_otp`                                            |
-| `email_delivery`         | `sendgrid_email`, `smtp`           | `mock_email_delivery`                                 |
-| `customer_data_delivery` | `http_customer_data`               | `mock_customer_data_delivery`                         |
-| `custom`                 | `http_request`                     | `mock_async_callback`                                 |
+| `type`                   | Built-in                                             | Fixture mocks                                         |
+| ------------------------ | ---------------------------------------------------- | ----------------------------------------------------- |
+| `kyc`                    | `sumsub_kyc`, `veriff_kyc`                           | `mock_kyc_1`, `mock_kyc_2`, `mock_sumsub_file_upload` |
+| `otp_verification`       | `twilio_sms_otp`, `smsapi_sms_otp`, `smtp_email_otp` | `mock_otp`                                            |
+| `email_delivery`         | `sendgrid_email`, `smtp`                             | `mock_email_delivery`                                 |
+| `customer_data_delivery` | `http_customer_data`                                 | `mock_customer_data_delivery`                         |
+| `custom`                 | `http_request`                                       | `mock_async_callback`                                 |
 
-Each OTP adapter serves one channel: `twilio_sms_otp` for `sms`, `smtp_email_otp` for `email`.
+Each OTP adapter serves one channel: `twilio_sms_otp` and `smsapi_sms_otp` for `sms`, `smtp_email_otp` for `email`.
 The step derives `operation` (`send` or `check`) and `channel` onto each declaration, so a flow
 names the adapter and nothing else; an adapter of the other channel fails at startup. Switching
 provider is an edit to the `id`, and a `fallback` entry must be a provider of the same channel.

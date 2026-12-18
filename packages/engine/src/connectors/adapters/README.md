@@ -26,11 +26,11 @@ workflow's connector `name` is a free label the audit trail also records, so a d
 pointing at a fixture must not label it after a real provider.
 
 Built-in adapters talk to real providers and are named after the protocol or
-vendor they speak to (`smtp`, `sendgrid_email`, `twilio_sms_otp`, `sumsub_kyc`, `veriff_kyc`,
+vendor they speak to (`smtp`, `sendgrid_email`, `twilio_sms_otp`, `smsapi_sms_otp`, `sumsub_kyc`, `veriff_kyc`,
 `http_request`),
 never after a particular development server.
 
-One-time-code providers (`twilio_sms_otp`, `smtp_email_otp`) extend
+One-time-code providers (`twilio_sms_otp`, `smsapi_sms_otp`, `smtp_email_otp`) extend
 [`built-in/otp/base-otp.connector.ts`](built-in/otp/base-otp.connector.ts), which owns the code,
 its hash and its limits; a subclass only delivers. A new provider is one subclass — see
 `docs/EXTENDING.md`, "Add an OTP provider".
@@ -56,7 +56,7 @@ paid or side-effecting third party. Configuration says which fixture takes its p
 
 ```bash
 # .env — shipped as the default in .env.dist
-CONNECTOR_MOCKS=twilio_sms_otp:mock_otp,smtp_email_otp:mock_otp,sendgrid_email:mock_email_delivery
+CONNECTOR_MOCKS=twilio_sms_otp:mock_otp,smsapi_sms_otp:mock_otp,smtp_email_otp:mock_otp,sendgrid_email:mock_email_delivery
 ```
 
 Each entry is `<connector id>:<mock connector id>`. The executor sends declarations
