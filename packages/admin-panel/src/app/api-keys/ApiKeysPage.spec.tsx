@@ -4,7 +4,12 @@ import { cleanup, render, screen, waitFor, within } from '@testing-library/react
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createApiKey, listApiKeys, revokeApiKey } from '@/api/api-keys/api-keys';
-import { fetchAdminSession, type OrganizationPermission } from '@/api/session/session';
+import {
+  fetchAdminSession,
+  type EnginePermission,
+  type OrganizationPermission,
+} from '@/api/session/session';
+import { fetchSigningSecret } from '@/api/signing-secret/signing-secret';
 import { AccessContext, type Access } from '@/lib/use-access';
 import { createQueryClient } from '@/services/query-client/create-query-client';
 import { ApiKeysPage } from './ApiKeysPage';
@@ -14,6 +19,10 @@ vi.mock('@/api/api-keys/api-keys', async (importOriginal) => ({
   listApiKeys: vi.fn(),
   createApiKey: vi.fn(),
   revokeApiKey: vi.fn(),
+}));
+vi.mock('@/api/signing-secret/signing-secret', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/api/signing-secret/signing-secret')>()),
+  fetchSigningSecret: vi.fn(),
 }));
 vi.mock('@/api/session/session', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/api/session/session')>()),
@@ -38,9 +47,9 @@ const EXISTING = {
   createdAt: new Date('2026-01-02'),
 };
 
-function accessWith(...held: OrganizationPermission[]): Access {
+function accessWith(held: OrganizationPermission[], engineHeld: EnginePermission[] = []): Access {
   return {
-    can: () => false,
+    can: (permission) => engineHeld.includes(permission),
     canInOrganization: (permission) => held.includes(permission),
     isSuperadmin: false,
     organizationRole: 'admin',
@@ -48,7 +57,9 @@ function accessWith(...held: OrganizationPermission[]): Access {
   };
 }
 
-function renderPage(access: Access = accessWith('apiKey:read', 'apiKey:create', 'apiKey:delete')) {
+function renderPage(
+  access: Access = accessWith(['apiKey:read', 'apiKey:create', 'apiKey:delete']),
+) {
   const client = createQueryClient();
   render(
     <AccessContext.Provider value={access}>
@@ -64,6 +75,11 @@ beforeEach(() => {
   vi.clearAllMocks();
   vi.mocked(fetchAdminSession).mockResolvedValue({ organizationId: 'org-1' } as never);
   vi.mocked(listApiKeys).mockResolvedValue([EXISTING]);
+  vi.mocked(fetchSigningSecret).mockResolvedValue({
+    createdAt: '2026-12-01T10:00:00.000Z',
+    rotatedAt: null,
+    previousExpiresAt: null,
+  });
 });
 
 afterEach(() => {
@@ -131,7 +147,7 @@ describe('ApiKeysPage', () => {
   });
 
   it('hides the create form and the revoke action without the permissions', async () => {
-    renderPage(accessWith('apiKey:read'));
+    renderPage(accessWith(['apiKey:read']));
 
     expect(await screen.findByText('CI')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Create key' })).not.toBeInTheDocument();
@@ -139,7 +155,7 @@ describe('ApiKeysPage', () => {
   });
 
   it('denies the page, and fires no query, without apiKey:read', () => {
-    renderPage(accessWith());
+    renderPage(accessWith([]));
 
     expect(screen.getByText('No access to API keys')).toBeInTheDocument();
     expect(fetchAdminSession).not.toHaveBeenCalled();
@@ -158,5 +174,20 @@ describe('ApiKeysPage', () => {
     renderPage();
 
     expect(await screen.findByText('No API keys')).toBeInTheDocument();
+  });
+
+  it('shows the signing secret section only with signingSecret:read', async () => {
+    renderPage(accessWith(['apiKey:read'], ['signingSecret:read']));
+
+    expect(await screen.findByRole('heading', { name: 'Signing secret' })).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: 'Reveal' })).toBeInTheDocument();
+  });
+
+  it('hides the signing secret section, and fires no query, without signingSecret:read', async () => {
+    renderPage(accessWith(['apiKey:read']));
+
+    expect(await screen.findByText('CI')).toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: 'Signing secret' })).not.toBeInTheDocument();
+    expect(fetchSigningSecret).not.toHaveBeenCalled();
   });
 });

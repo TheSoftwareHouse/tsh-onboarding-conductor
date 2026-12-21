@@ -36,11 +36,14 @@ describe('admin permissions', () => {
     );
   });
 
-  it.each(['connector', 'encryption', 'audit'])('withholds %s from manager', (resource) => {
-    expect(held('manager').filter((permission) => permission.startsWith(`${resource}:`))).toEqual(
-      [],
-    );
-  });
+  it.each(['connector', 'encryption', 'audit', 'apiKey', 'signingSecret'])(
+    'withholds %s from manager',
+    (resource) => {
+      expect(held('manager').filter((permission) => permission.startsWith(`${resource}:`))).toEqual(
+        [],
+      );
+    },
+  );
 
   it('lets manager read settings but not write them, and admin do both', () => {
     expect(held('manager')).toContain('settings:read');

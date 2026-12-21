@@ -7,6 +7,7 @@ import {
   PrimaryColumn,
   UpdateDateColumn,
 } from 'typeorm';
+import { OrganizationEntity } from '../../organizations/entity/organization.entity';
 import { OnboardingEntity } from '../../onboardings/entity/onboarding.entity';
 import { WebhookEventPayload, WebhookEventType } from '../webhook-event';
 
@@ -30,6 +31,17 @@ export class WebhookOutboxEntity {
   @ManyToOne(() => OnboardingEntity, { createForeignKeyConstraints: false })
   @JoinColumn({ name: 'onboarding_id' })
   onboarding!: OnboardingEntity;
+
+  /** The organization whose signing secret signs this delivery (ADR 0078). */
+  @Column({ name: 'organization_id', type: 'text' })
+  organizationId!: string;
+
+  @ManyToOne(() => OrganizationEntity, { onDelete: 'RESTRICT' })
+  @JoinColumn({
+    name: 'organization_id',
+    foreignKeyConstraintName: 'fk_client_webhook_outbox_organization',
+  })
+  organization!: OrganizationEntity;
 
   @Column({ name: 'event_type', type: 'varchar', length: 64 })
   eventType!: WebhookEventType;
@@ -85,6 +97,9 @@ export class WebhookOutboxEntity {
     }
     if (raw.onboarding_id !== undefined) {
       entity.onboardingId = raw.onboarding_id as string;
+    }
+    if (raw.organization_id !== undefined) {
+      entity.organizationId = raw.organization_id as string;
     }
     if (raw.event_type !== undefined) {
       entity.eventType = raw.event_type as WebhookEventType;

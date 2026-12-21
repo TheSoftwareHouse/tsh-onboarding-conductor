@@ -10,6 +10,7 @@ import { EncryptionModule } from './encryption/encryption.module';
 import { HealthModule } from './health/health.module';
 import { OnboardingsModule } from './onboardings/onboardings.module';
 import { OrganizationSettingsModule } from './organization-settings/organization-settings.module';
+import { SigningSecretsModule } from './signing-secrets/signing-secrets.module';
 
 @Module({
   imports: [
@@ -40,6 +41,7 @@ import { OrganizationSettingsModule } from './organization-settings/organization
     AgreementsModule,
     OnboardingsModule,
     OrganizationSettingsModule,
+    SigningSecretsModule,
   ],
 })
 export class AppModule {}

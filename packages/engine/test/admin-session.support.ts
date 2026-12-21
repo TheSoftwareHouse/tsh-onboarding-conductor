@@ -138,6 +138,15 @@ export async function changePassword(
 export async function deleteOperators(app: INestApplication): Promise<void> {
   const pool = poolOf(app);
 
+  // Both tables reference the organization with RESTRICT, and the engine provisions a signing secret
+  // for every organization it knows about.
+  for (const table of ['organization_signing_secrets', 'client_webhook_outbox']) {
+    await pool.query(
+      `DELETE FROM public.${table}
+       WHERE organization_id IN (SELECT "id" FROM auth."organization" WHERE "slug" LIKE $1)`,
+      [`${ORGANIZATION_SLUG_PREFIX}%`],
+    );
+  }
   await pool.query('DELETE FROM auth."organization" WHERE "slug" LIKE $1', [
     `${ORGANIZATION_SLUG_PREFIX}%`,
   ]);

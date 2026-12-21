@@ -88,25 +88,29 @@ describe('Default organization (e2e)', () => {
 
   /**
    * Migrations 0005 and 0015 key `customers` and `businesses` to `auth."organization"` with
-   * `RESTRICT`, so emptying the organizations needs any customers and businesses out of the way first. Runs inside the rolled-back
-   * transaction, like everything else here, so the shared volume keeps its rows.
+   * `RESTRICT` (a customer is also referenced by `customer_data_deliveries`), and so do `organization_signing_secrets` and `client_webhook_outbox`, so emptying the
+   * organizations needs those rows out of the way first. Runs inside the rolled-back transaction,
+   * like everything else here, so the shared volume keeps its rows.
    */
-  const detachCustomers = async (queryRunner: QueryRunner): Promise<void> => {
+  const detachOrganizationDependents = async (queryRunner: QueryRunner): Promise<void> => {
     await queryRunner.query(
       'UPDATE onboardings SET customer_id = NULL WHERE customer_id IS NOT NULL',
     );
+    await queryRunner.query('DELETE FROM customer_data_deliveries');
     await queryRunner.query('DELETE FROM customers');
     await queryRunner.query(
       'UPDATE onboardings SET business_id = NULL WHERE business_id IS NOT NULL',
     );
     await queryRunner.query('DELETE FROM businesses');
+    await queryRunner.query('DELETE FROM organization_signing_secrets');
+    await queryRunner.query('DELETE FROM client_webhook_outbox');
   };
 
   it('seeds exactly one default organization when none exists', async () => {
     await inRolledBackTransaction(async (queryRunner) => {
       const migration = new OrganizationOwnership0004();
       await migration.down(queryRunner);
-      await detachCustomers(queryRunner);
+      await detachOrganizationDependents(queryRunner);
       await queryRunner.query('DELETE FROM auth."organization"');
 
       await migration.up(queryRunner);
@@ -124,7 +128,7 @@ describe('Default organization (e2e)', () => {
     await inRolledBackTransaction(async (queryRunner) => {
       const migration = new OrganizationOwnership0004();
       await migration.down(queryRunner);
-      await detachCustomers(queryRunner);
+      await detachOrganizationDependents(queryRunner);
       await queryRunner.query('DELETE FROM auth."organization"');
 
       // Better-auth ids are not UUIDs, and the older one is inserted second on purpose.

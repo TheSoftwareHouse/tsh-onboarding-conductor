@@ -12,6 +12,7 @@ import type {
 } from '../../ports/connector-adapter.port';
 import { ConnectorExecutionResult } from '../../ports/connector-execution-result';
 import { CustomerDataDeliveryFailedException } from '../../errors/customer-data-delivery-failed.exception';
+import { OutboundSigner, type SignatureHeaders } from '../../../signing-secrets/outbound-signer';
 
 const URL_SETTING = 'url';
 const AUTHORIZATION_SETTING = 'authorizationHeader';
@@ -40,13 +41,15 @@ export class HttpCustomerDataConnector implements ConnectorAdapter {
   constructor(
     private readonly connectorSettingsService: ConnectorSettingsService,
     configService: ConfigService<AppConfig, true>,
+    private readonly outboundSigner: OutboundSigner,
   ) {
     this.timeoutMs = configService.getOrThrow<number>('HTTP_CONNECTOR_TIMEOUT_MS');
     this.isProduction = configService.getOrThrow<string>('NODE_ENV') === NodeEnv.PRODUCTION;
   }
 
   async execute(input: ConnectorExecutionInput): Promise<ConnectorExecutionResult> {
-    const { onboardingId, stepName, customerId, customerExternalId } = input.execution;
+    const { organizationId, onboardingId, stepName, customerId, customerExternalId } =
+      input.execution;
     const settings = await this.connectorSettingsService.resolve(this);
     const url = this.parseUrl(settings.get(URL_SETTING));
     const authorization = settings.find(AUTHORIZATION_SETTING);
@@ -55,9 +58,24 @@ export class HttpCustomerDataConnector implements ConnectorAdapter {
       throw new CustomerDataCustomerMissingError(stepName);
     }
 
+    const idempotencyKey = `${onboardingId}:${stepName}`;
+    const body = JSON.stringify({
+      onboardingId,
+      customerId,
+      externalId: customerExternalId,
+      data: input.payload,
+    });
+    let signatureHeaders: SignatureHeaders;
+    try {
+      signatureHeaders = await this.outboundSigner.sign(organizationId, idempotencyKey, body);
+    } catch {
+      // The decrypt layer's error is dropped on purpose: it must not reach the audit trail.
+      throw new CustomerDataDeliveryFailedException('signing');
+    }
     const headers = new Headers({
       'Content-Type': 'application/json',
-      'Idempotency-Key': `${onboardingId}:${stepName}`,
+      'Idempotency-Key': idempotencyKey,
+      ...signatureHeaders,
     });
 
     if (authorization !== undefined && authorization !== '') {
@@ -69,12 +87,7 @@ export class HttpCustomerDataConnector implements ConnectorAdapter {
       response = await fetch(url, {
         method: 'POST',
         headers,
-        body: JSON.stringify({
-          onboardingId,
-          customerId,
-          externalId: customerExternalId,
-          data: input.payload,
-        }),
+        body,
         redirect: 'manual',
         signal: AbortSignal.timeout(this.timeoutMs),
       });

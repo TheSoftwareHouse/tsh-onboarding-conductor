@@ -775,6 +775,14 @@ describe('OnboardingsController (e2e)', () => {
     return { ...rows[0], context };
   };
 
+  const readOrganizationId = async (onboardingId: string): Promise<string> => {
+    const [{ organization_id: organizationId }]: Array<{ organization_id: string }> = await getApp()
+      .get(DataSource)
+      .query(`SELECT organization_id FROM onboardings WHERE id = $1`, [onboardingId]);
+
+    return organizationId;
+  };
+
   const readOutboxRowsForOnboarding = async (onboardingId: string) => {
     const rows = await getApp()
       .get(DataSource)
@@ -2166,6 +2174,7 @@ describe('OnboardingsController (e2e)', () => {
         async: false,
       },
       execution: {
+        organizationId: await readOrganizationId(onboardingId),
         onboardingId,
         stepName: 'collect_email',
         customerId: null,
@@ -2204,6 +2213,7 @@ describe('OnboardingsController (e2e)', () => {
         async: false,
       },
       execution: {
+        organizationId: await readOrganizationId(onboardingId),
         onboardingId,
         stepName: 'accept_terms',
         customerId: null,
@@ -2226,6 +2236,7 @@ describe('OnboardingsController (e2e)', () => {
         async: false,
       },
       execution: {
+        organizationId: await readOrganizationId(onboardingId),
         onboardingId,
         stepName: 'accept_terms',
         customerId: null,
@@ -2288,6 +2299,7 @@ describe('OnboardingsController (e2e)', () => {
         async: false,
       },
       execution: {
+        organizationId: await readOrganizationId(onboardingId),
         onboardingId,
         stepName: 'collect_structured',
         customerId: null,
@@ -2422,6 +2434,7 @@ describe('OnboardingsController (e2e)', () => {
     expect(verifySpy).toHaveBeenCalledWith(
       expect.objectContaining({
         execution: {
+          organizationId: await readOrganizationId(matchingOnboardingId),
           onboardingId: matchingOnboardingId,
           stepName: 'collect_details',
           customerId: null,
@@ -3898,6 +3911,7 @@ describe('OnboardingsController (e2e)', () => {
       { name: '0019_customer_kept_data_2057443200000' },
       { name: '0020_user_must_change_password_2057529600000' },
       { name: '0021_onboardings_verification_reference_2057616000000' },
+      { name: '0022_organization_signing_secrets_2057702400000' },
     ]);
 
     const tables = await dataSource.query(
@@ -3925,6 +3939,7 @@ describe('OnboardingsController (e2e)', () => {
       { table_name: 'onboarding_documents' },
       { table_name: 'onboardings' },
       { table_name: 'organization_settings' },
+      { table_name: 'organization_signing_secrets' },
       { table_name: 'otp_challenges' },
       { table_name: 'workflow_connector_selections' },
       { table_name: 'workflow_versions' },

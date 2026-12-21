@@ -64,6 +64,7 @@ const createInput = (
 ): ConnectorExecutionInput => ({
   declaration: { order: 1, config: overrides.config ?? VALID_CONFIG },
   execution: {
+    organizationId: 'organization-1',
     onboardingId: 'onboarding-1',
     stepName: 'kyc',
     customerId: null,

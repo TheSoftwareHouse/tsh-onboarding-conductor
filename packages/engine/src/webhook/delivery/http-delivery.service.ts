@@ -3,8 +3,9 @@ import { ConfigService } from '@nestjs/config';
 import { DataSource, EntityManager } from 'typeorm';
 import { AuditService } from '../../audit/audit.service';
 import { AppConfig } from '../../config/app.config';
-import { WebhookOutboxStatus } from '../entity/webhook-outbox.entity';
+import { WebhookOutboxEntity, WebhookOutboxStatus } from '../entity/webhook-outbox.entity';
 import { WebhookDeliveryFailedException } from '../errors/webhook-delivery-failed.exception';
+import { OutboundSigner } from '../../signing-secrets/outbound-signer';
 import { WebhookEventPayload } from '../webhook-event';
 import { WebhookRepository } from '../webhook.repository';
 
@@ -17,6 +18,7 @@ export class HttpDeliveryService {
     private readonly webhookRepository: WebhookRepository,
     private readonly dataSource: DataSource,
     private readonly configService: ConfigService<AppConfig, true>,
+    private readonly outboundSigner: OutboundSigner,
     @Optional() private readonly auditService?: AuditService,
   ) {
     this.timeoutMs = this.configService.getOrThrow<number>('CLIENT_WEBHOOK_TIMEOUT_MS');
@@ -53,7 +55,7 @@ export class HttpDeliveryService {
     }
 
     try {
-      await this.deliverHttp(claimedEntry.endpointUrl, claimedEntry.payload);
+      await this.deliverHttp(claimedEntry);
     } catch {
       const finalized = await this.finalizeFailedDelivery(claimedEntry.id, {
         onboardingId: claimedEntry.onboardingId,
@@ -75,14 +77,21 @@ export class HttpDeliveryService {
     });
   }
 
-  private async deliverHttp(endpointUrl: string, payload: WebhookEventPayload): Promise<void> {
-    const response = await fetch(endpointUrl, {
+  private async deliverHttp(entry: WebhookOutboxEntity): Promise<void> {
+    const body = JSON.stringify(entry.payload);
+    const signatureHeaders = await this.outboundSigner.sign(
+      entry.organizationId,
+      entry.payload.event.id,
+      body,
+    );
+    const response = await fetch(entry.endpointUrl, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        'X-Webhook-Event-Id': payload.event.id,
+        'X-Webhook-Event-Id': entry.payload.event.id,
+        ...signatureHeaders,
       },
-      body: JSON.stringify(payload),
+      body,
       signal: AbortSignal.timeout(this.timeoutMs),
     });
 

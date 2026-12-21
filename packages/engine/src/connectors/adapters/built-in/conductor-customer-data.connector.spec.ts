@@ -7,6 +7,7 @@ const createInput = (
 ) => ({
   declaration: { order: 1, config },
   execution: {
+    organizationId: 'organization-1',
     onboardingId: 'onboarding-1',
     stepName: 'send-customer-data',
     customerId,

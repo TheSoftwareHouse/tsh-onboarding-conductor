@@ -14,6 +14,7 @@ const scope: TemplateScope = {
   },
   secrets: { kycProvider: { baseUrl: 'https://api.example.com', token: 'secret-token' } },
   execution: {
+    organizationId: 'organization-1',
     onboardingId: 'onboarding-1',
     stepName: 'collect_email',
     customerId: null,

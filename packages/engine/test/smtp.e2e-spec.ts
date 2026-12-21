@@ -42,6 +42,7 @@ const createInput = (payload: Record<string, unknown>, html: string): ConnectorE
     },
   },
   execution: {
+    organizationId: 'mailhog-test-organization',
     onboardingId: 'mailhog-test-onboarding',
     stepName: 'send-email',
     customerId: null,

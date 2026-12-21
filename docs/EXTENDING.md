@@ -699,7 +699,7 @@ unconfigured and raises `503 CONNECTOR_NOT_CONFIGURED` at execution time. An ada
 A `customer_data_delivery` adapter (the capability of the `send-customer-data` step) has one extra
 duty: it answers `ConnectorExecutionResult.accepted()` when the destination acknowledged the data, or
 throws `CustomerDataDeliveryFailedException` (`ports/customer-data-delivery.ts`) when it did not,
-with a `reason` of `timeout`, `network` or `status`. It returns neither `rejected` nor `invalidData`.
+with a `reason` of `timeout`, `network`, `status` or `signing`. It returns neither `rejected` nor `invalidData`.
 The engine records an acknowledged delivery and audits a failed one by the connector type, so the
 adapter writes neither. [http-customer-data.connector.ts](../packages/engine/src/connectors/adapters/built-in/http-customer-data.connector.ts)
 is the reference; [object-storage-customer-data.connector.ts](../packages/engine/src/connectors/adapters/built-in/object-storage-customer-data.connector.ts)

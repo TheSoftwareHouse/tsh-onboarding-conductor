@@ -2,6 +2,7 @@ import { Module, forwardRef } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { AuditModule } from '../audit/audit.module';
 import { ConnectorsModule } from '../connectors/connectors.module';
+import { SigningSecretsModule } from '../signing-secrets/signing-secrets.module';
 import { OnboardingsModule } from '../onboardings/onboardings.module';
 import { ClientWebhookUrlResolver } from '../config/client-webhook-url-resolver';
 import { CallbackSignatureVerifier } from './callback-signature/callback-signature.verifier';
@@ -18,6 +19,7 @@ import { WebhookService } from './webhook.service';
     TypeOrmModule.forFeature([WebhookOutboxEntity]),
     AuditModule,
     ConnectorsModule,
+    SigningSecretsModule,
     forwardRef(() => OnboardingsModule),
   ],
   controllers: [WebhookController],

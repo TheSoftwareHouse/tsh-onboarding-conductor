@@ -77,11 +77,8 @@ export const WEBHOOK_ACTIONS = [
   'webhook.outbound_dispatch_failed',
   'webhook.outbound_queue_job_failed',
   'webhook.outbound_lease_expired',
-  'webhook.outbound_resend_requested',
-  'webhook.outbound_resend_not_found',
   'webhook.outbound_notification_suppressed',
   'webhook.outbound_notification_dropped',
-  'webhook.outbound_resend_noop',
   'webhook.outbound_finalization_noop',
 ] as const;
 
@@ -131,6 +128,18 @@ export type ConnectorSettingsAuditAction = (typeof CONNECTOR_SETTINGS_ACTIONS)[n
 export const ORGANIZATION_SETTINGS_ACTIONS = ['organization.settings_changed'] as const;
 
 export type OrganizationSettingsAuditAction = (typeof ORGANIZATION_SETTINGS_ACTIONS)[number];
+
+/**
+ * An organisation's outbound signing secret: created by the engine at boot (`system`), revealed or
+ * rotated by an admin. Never carries the value (ADR 0078).
+ */
+export const SIGNING_SECRET_ACTIONS = [
+  'signing_secret.created',
+  'signing_secret.revealed',
+  'signing_secret.rotated',
+] as const;
+
+export type SigningSecretAuditAction = (typeof SIGNING_SECRET_ACTIONS)[number];
 
 /** An operator binding a workflow step's connector slot to another adapter, or reverting it. */
 export const WORKFLOW_ACTIONS = [
@@ -335,6 +344,7 @@ export type AuditAction =
   | AdminAccessAction
   | ConnectorSettingsAuditAction
   | OrganizationSettingsAuditAction
+  | SigningSecretAuditAction
   | WorkflowAuditAction
   | OnboardingsExportAuditAction
   | ConnectorFailureAuditAction
@@ -386,12 +396,9 @@ export const AUDIT_ACTION_ENTRY_TYPES: Record<AuditAction, AuditEntryType> = {
   'webhook.outbound_dispatch_failed': 'failed',
   'webhook.outbound_queue_job_failed': 'failed',
   'webhook.outbound_lease_expired': 'failed',
-  'webhook.outbound_resend_requested': 'success',
-  'webhook.outbound_resend_not_found': 'rejected',
   // Correctly deemed undeliverable, or nothing left to write back to: noted, not broken.
   'webhook.outbound_notification_suppressed': 'observed',
   'webhook.outbound_notification_dropped': 'observed',
-  'webhook.outbound_resend_noop': 'observed',
   'webhook.outbound_finalization_noop': 'observed',
 
   // Admin access decisions.
@@ -413,6 +420,11 @@ export const AUDIT_ACTION_ENTRY_TYPES: Record<AuditAction, AuditEntryType> = {
   'connector_settings.updated': 'success',
   'connector_settings.deleted': 'success',
   'organization.settings_changed': 'success',
+
+  // Outbound signing secret.
+  'signing_secret.created': 'success',
+  'signing_secret.revealed': 'success',
+  'signing_secret.rotated': 'success',
 
   // Workflow connector bindings.
   'workflow.connector_selected': 'success',
@@ -698,6 +710,24 @@ export type OrganizationSettingsAuditInput = {
   actorId: string;
   resourceId: string;
   metadata: OrganizationSettingsAuditMetadata;
+};
+
+export const SIGNING_SECRET_RESOURCE_TYPE = 'organization_signing_secret';
+
+/**
+ * The only metadata a signing-secret row may hold: the end of the rotation window, as an ISO
+ * string. Never a secret, a signature or an envelope. `resourceId` is the organization's id.
+ */
+export type SigningSecretAuditMetadata = {
+  previousExpiresAt?: string;
+};
+
+export type SigningSecretAuditInput = {
+  action: SigningSecretAuditAction;
+  /** The admin who acted, or `engine` for `signing_secret.created`. */
+  actorId: string;
+  resourceId: string;
+  metadata: SigningSecretAuditMetadata;
 };
 
 export const WORKFLOW_RESOURCE_TYPE = 'workflow';
@@ -1102,8 +1132,8 @@ export type EncryptionAuditMetadata = {
   keyId?: string;
   supersededKeyId?: string;
   rowsMoved?: number;
-  /** The table a sweep row failure names; `onboardingId` for `onboardings`, `rowId` for `audit_log` and `customers`. */
-  table?: 'onboardings' | 'audit_log' | 'customers';
+  /** The table a sweep row failure names; `onboardingId` for `onboardings`, `rowId` for every other table. */
+  table?: 'onboardings' | 'audit_log' | 'customers' | 'organization_signing_secrets';
   onboardingId?: string;
   rowId?: string;
   reason?: string;

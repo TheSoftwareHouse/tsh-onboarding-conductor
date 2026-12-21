@@ -7,6 +7,7 @@ const DB_CLOCK_NOW_SQL = 'CURRENT_TIMESTAMP';
 
 export interface CreateWebhookOutboxInput {
   onboardingId: string;
+  organizationId: string;
   eventType: WebhookEventType;
   endpointUrl: string;
   payload: WebhookEventPayload;
@@ -28,6 +29,7 @@ export class WebhookRepository {
     const outboxEntry = repository.create({
       id: generateUuidV7(),
       onboardingId: input.onboardingId,
+      organizationId: input.organizationId,
       eventType: input.eventType,
       endpointUrl: input.endpointUrl,
       payload: input.payload,

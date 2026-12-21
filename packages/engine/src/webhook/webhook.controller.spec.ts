@@ -381,7 +381,6 @@ describe('WebhookController', () => {
       {} as never,
       {} as never,
       dataSource,
-      { getOrThrow: jest.fn().mockReturnValue(5000) } as never,
       { enqueue: jest.fn().mockResolvedValue(undefined) } as never,
       createCallbackSignatureVerifier(),
       executionPort,
@@ -414,6 +413,7 @@ describe('WebhookController', () => {
       ],
       {},
       {
+        organizationId: 'organization-1',
         onboardingId: 'onboarding-42',
         stepName: 'collect_identity',
         customerId: null,
