@@ -54,15 +54,18 @@ One `POST` with `Content-Type: application/json`:
 ```http
 POST /onboarding/customers
 Content-Type: application/json
-Idempotency-Key: 01a2408b-90f8-7642-929a-ee9cd223e070:send_customer
+Idempotency-Key: 01a297c8-bcb9-74b7-ad10-98d03fb8a871:send_customer
+webhook-id: 01a297c8-bcb9-74b7-ad10-98d03fb8a871:send_customer
+webhook-timestamp: 1797842845
+webhook-signature: v1,<base64 signature>
 Authorization: Bearer <token>
 ```
 
 ```json
 {
-  "onboardingId": "01a2408b-90f8-7642-929a-ee9cd223e070",
-  "customerId": "01a2408b-9159-759c-8f61-0b16e4bb0098",
-  "externalId": "crm-4711",
+  "onboardingId": "01a297c8-bcb9-74b7-ad10-98d03fb8a871",
+  "customerId": "01a297c8-bd39-73ca-af67-9d849935adcf",
+  "externalId": "crm-4712",
   "data": {
     "email": "jan.kowalski@example.com",
     "firstName": "Jan",
