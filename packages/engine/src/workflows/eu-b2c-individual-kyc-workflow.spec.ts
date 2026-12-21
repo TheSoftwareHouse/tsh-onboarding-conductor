@@ -417,6 +417,7 @@ describe('built-in workflows', () => {
             currentStep: parkedStep(definition)[0].name,
             submittedData,
             onboardingContext: {},
+            organizationId: 'organization-1',
             onboardingId: 'onboarding-kyc-callback-test',
             onboardingScores: {},
             customerId: null,

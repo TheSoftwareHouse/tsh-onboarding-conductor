@@ -7,6 +7,7 @@ const send = (
 ) => ({
   declaration: { order: 1, config: options.config ?? {}, async: options.async },
   execution: {
+    organizationId: 'organization-1',
     onboardingId: options.onboardingId ?? 'onboarding-1',
     stepName: 'send_email',
     customerId: null,

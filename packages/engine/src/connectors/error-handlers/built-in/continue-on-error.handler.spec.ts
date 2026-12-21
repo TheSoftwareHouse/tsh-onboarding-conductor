@@ -22,6 +22,7 @@ const buildDeclaration = (): NormalizedWorkflowConnectorFallback => ({
 const buildFailure = (overrides: Partial<ConnectorFailure> = {}): ConnectorFailure => ({
   declaration: buildDeclaration(),
   execution: {
+    organizationId: 'organization-1',
     onboardingId: 'onboarding-1',
     stepName: 'optional_notice',
     customerId: null,

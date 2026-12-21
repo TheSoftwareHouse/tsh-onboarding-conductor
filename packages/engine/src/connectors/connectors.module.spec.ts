@@ -9,6 +9,7 @@ import { AgreementVersionEntity } from '../agreements/entity/agreement-version.e
 import { AuditLogEntity } from '../audit/entity/audit-log.entity';
 import { OnboardingDocumentEntity } from '../onboardings/entity/onboarding-document.entity';
 import { OnboardingEntity } from '../onboardings/entity/onboarding.entity';
+import { OrganizationSigningSecretEntity } from '../signing-secrets/entity/organization-signing-secret.entity';
 import { OrganizationEntity } from '../organizations/entity/organization.entity';
 import { WorkflowConnectorSelectionEntity } from '../workflows/entity/workflow-connector-selection.entity';
 import { WorkflowEntity } from '../workflows/entity/workflow.entity';
@@ -99,6 +100,8 @@ const createStubbedTestingModule = (imports: ModuleMetadata['imports']) =>
     .overrideProvider(getRepositoryToken(OtpChallengeEntity))
     .useValue({})
     .overrideProvider(getRepositoryToken(OrganizationEntity))
+    .useValue({})
+    .overrideProvider(getRepositoryToken(OrganizationSigningSecretEntity))
     .useValue({})
     .overrideProvider(getRepositoryToken(AgreementEntity))
     .useValue({})

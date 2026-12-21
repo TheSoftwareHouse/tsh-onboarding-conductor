@@ -8,6 +8,7 @@ import { WorkflowsModule } from '../workflows/workflows.module';
 import type { AppConfig } from '../config/app.config';
 import { parseConnectorMocks } from '../config/connector-mocks.config';
 import { EmailTemplatesModule } from '../email-templates/email-templates.module';
+import { SigningSecretsModule } from '../signing-secrets/signing-secrets.module';
 import { StorageModule } from '../storage/storage.module';
 import { OnboardingDocumentEntity } from '../onboardings/entity/onboarding-document.entity';
 import { OnboardingEntity } from '../onboardings/entity/onboarding.entity';
@@ -197,6 +198,7 @@ const assertUniqueConnectorErrorHandlerIds = (handlers: ConnectorErrorHandlerCol
     ConfigModule,
     EmailTemplatesModule,
     StorageModule,
+    SigningSecretsModule,
     AuditModule,
     forwardRef(() => AuthModule),
     forwardRef(() => WorkflowsModule),

@@ -33,6 +33,7 @@ const createConnectorInput = (
     },
   },
   execution: {
+    organizationId: 'organization-1',
     onboardingId: 'onboarding-1',
     stepName: 'smtp-test',
     customerId: null,

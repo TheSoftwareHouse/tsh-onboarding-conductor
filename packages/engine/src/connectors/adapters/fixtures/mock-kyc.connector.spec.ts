@@ -8,6 +8,7 @@ const buildInput = (): ConnectorExecutionInput => ({
     config: {},
   },
   execution: {
+    organizationId: 'organization-1',
     onboardingId: 'onboarding-123',
     stepName: 'collect_email',
     customerId: null,

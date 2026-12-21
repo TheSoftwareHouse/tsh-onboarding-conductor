@@ -229,6 +229,7 @@ describe('WebhookService delivery integration', () => {
       `INSERT INTO client_webhook_outbox (
          id,
          onboarding_id,
+         organization_id,
          event_type,
          endpoint_url,
          payload,
@@ -243,7 +244,7 @@ describe('WebhookService delivery integration', () => {
          created_at,
          updated_at,
          delivered_at
-      ) VALUES ($1, $2, $3, $4, $5::jsonb, $6, $7, $8, $9, $10, $11, $12, $13, NOW(), NOW(), $14)`,
+      ) VALUES ($1, $2, (SELECT organization_id FROM onboardings WHERE id = $2), $3, $4, $5::jsonb, $6, $7, $8, $9, $10, $11, $12, $13, NOW(), NOW(), $14)`,
       [
         params.id,
         params.onboardingId,

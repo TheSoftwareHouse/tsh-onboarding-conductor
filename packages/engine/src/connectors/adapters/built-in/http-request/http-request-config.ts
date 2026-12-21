@@ -187,6 +187,7 @@ const assertUrlAbsolute = (
       // Every execution value probes as a scalar, so a customer placeholder embedded in the url
       // validates here; at run time a null customer value fails it instead (http-request-template.ts).
       execution: {
+        organizationId: 'probe',
         onboardingId: 'probe',
         stepName: 'probe',
         customerId: 'probe',

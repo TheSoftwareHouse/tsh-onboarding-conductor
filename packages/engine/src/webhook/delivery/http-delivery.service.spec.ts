@@ -1,13 +1,19 @@
 import { Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
+import { Webhook } from 'standardwebhooks';
 import { DataSource } from 'typeorm';
 import { AuditService } from '../../audit/audit.service';
 import { AppConfig } from '../../config/app.config';
+import { OutboundSigner } from '../../signing-secrets/outbound-signer';
+import type { SigningSecretsService } from '../../signing-secrets/signing-secrets.service';
 import { WebhookOutboxStatus } from '../entity/webhook-outbox.entity';
 import { WebhookDeliveryFailedException } from '../errors/webhook-delivery-failed.exception';
 import { WebhookEventPayload, WebhookEventType } from '../webhook-event';
 import { WebhookRepository } from '../webhook.repository';
 import { HttpDeliveryService } from './http-delivery.service';
+
+const SECRET = `whsec_${Buffer.alloc(32, 1).toString('base64')}`;
+const ORGANIZATION_ID = '01912345-6789-7abc-8def-0123456789cc';
 
 describe('HttpDeliveryService', () => {
   const createPayload = (): WebhookEventPayload => ({
@@ -51,9 +57,23 @@ describe('HttpDeliveryService', () => {
     const auditService = {
       logWebhook: jest.fn().mockResolvedValue(undefined),
     } as unknown as AuditService;
+    const signingSecrets = {
+      getOrCreateCurrent: jest.fn().mockResolvedValue({
+        secret: SECRET,
+        previousSecret: null,
+        previousExpiresAt: null,
+      }),
+    } as unknown as jest.Mocked<SigningSecretsService>;
 
     return {
-      service: new HttpDeliveryService(webhookRepository, dataSource, configService, auditService),
+      service: new HttpDeliveryService(
+        webhookRepository,
+        dataSource,
+        configService,
+        new OutboundSigner(signingSecrets),
+        auditService,
+      ),
+      signingSecrets,
       webhookRepository,
       dataSource,
       manager,
@@ -70,6 +90,7 @@ describe('HttpDeliveryService', () => {
     const harness = createHarness(2500);
     const claimedEntry = {
       id: 'outbox-1',
+      organizationId: ORGANIZATION_ID,
       endpointUrl: 'https://client.example/webhooks/onboarding/state-changed',
       payload: createPayload(),
     };
@@ -92,14 +113,101 @@ describe('HttpDeliveryService', () => {
         headers: {
           'Content-Type': 'application/json',
           'X-Webhook-Event-Id': claimedEntry.payload.event.id,
+          'webhook-id': claimedEntry.payload.event.id,
+          'webhook-timestamp': expect.any(String),
+          'webhook-signature': expect.stringMatching(/^v1,\S+$/),
         },
         signal: timeoutSignal,
       }),
     );
+    expect(harness.signingSecrets.getOrCreateCurrent).toHaveBeenCalledWith(ORGANIZATION_ID);
     expect(harness.webhookRepository.markDeliveredFromSending).toHaveBeenCalledWith(
       harness.manager,
       claimedEntry.id,
       expect.any(Date),
+    );
+  });
+
+  it('sends the exact signed body with headers that verify with standardwebhooks', async () => {
+    const harness = createHarness();
+    const claimedEntry = {
+      id: 'outbox-signed',
+      organizationId: ORGANIZATION_ID,
+      endpointUrl: 'https://client.example/webhooks/onboarding/state-changed',
+      payload: createPayload(),
+    };
+    const fetchSpy = jest.spyOn(globalThis, 'fetch').mockResolvedValue({ ok: true } as Response);
+    (harness.webhookRepository.claimPendingForDelivery as jest.Mock).mockResolvedValue(
+      claimedEntry,
+    );
+    (harness.webhookRepository.markDeliveredFromSending as jest.Mock).mockResolvedValue(true);
+
+    await harness.service.deliverDue(claimedEntry.id);
+
+    const init = fetchSpy.mock.calls[0][1] as RequestInit;
+    const headers = init.headers as Record<string, string>;
+    expect(init.body).toBe(JSON.stringify(claimedEntry.payload));
+    expect(() => new Webhook(SECRET).verify(init.body as string, headers)).not.toThrow();
+    expect(() => new Webhook(SECRET).verify(`${init.body as string} `, headers)).toThrow();
+  });
+
+  it('keeps webhook-id stable across attempts and signs each with a fresh timestamp', async () => {
+    jest.useFakeTimers({ doNotFake: ['nextTick', 'setImmediate'] });
+    jest.setSystemTime(new Date('2026-12-18T10:00:00.000Z'));
+    try {
+      const harness = createHarness();
+      const claimedEntry = {
+        id: 'outbox-retry',
+        organizationId: ORGANIZATION_ID,
+        endpointUrl: 'https://client.example/webhooks/onboarding/state-changed',
+        payload: createPayload(),
+      };
+      const fetchSpy = jest.spyOn(globalThis, 'fetch').mockResolvedValue({ ok: true } as Response);
+      (harness.webhookRepository.claimPendingForDelivery as jest.Mock).mockResolvedValue(
+        claimedEntry,
+      );
+      (harness.webhookRepository.markDeliveredFromSending as jest.Mock).mockResolvedValue(true);
+
+      await harness.service.deliverDue(claimedEntry.id);
+      jest.setSystemTime(new Date('2026-12-18T10:00:30.000Z'));
+      await harness.service.deliverDue(claimedEntry.id);
+
+      const [first, second] = fetchSpy.mock.calls.map(
+        ([, init]) => (init as RequestInit).headers as Record<string, string>,
+      );
+      expect(first['webhook-id']).toBe(claimedEntry.payload.event.id);
+      expect(second['webhook-id']).toBe(first['webhook-id']);
+      expect(second['webhook-timestamp']).not.toBe(first['webhook-timestamp']);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('finalizes a failed attempt without calling fetch when signing fails', async () => {
+    const harness = createHarness();
+    const claimedEntry = {
+      id: 'outbox-sign-fail',
+      organizationId: ORGANIZATION_ID,
+      endpointUrl: 'https://client.example/webhooks/onboarding/state-changed',
+      payload: createPayload(),
+    };
+    const fetchSpy = jest.spyOn(globalThis, 'fetch').mockResolvedValue({ ok: true } as Response);
+    harness.signingSecrets.getOrCreateCurrent.mockRejectedValue(new Error('no secret'));
+    (harness.webhookRepository.claimPendingForDelivery as jest.Mock).mockResolvedValue(
+      claimedEntry,
+    );
+    (harness.webhookRepository.finalizeFailedClaimFromSending as jest.Mock).mockResolvedValue({
+      id: claimedEntry.id,
+      status: WebhookOutboxStatus.PENDING,
+    });
+
+    await expect(harness.service.deliverDue(claimedEntry.id)).rejects.toBeInstanceOf(
+      WebhookDeliveryFailedException,
+    );
+    expect(fetchSpy).not.toHaveBeenCalled();
+    expect(harness.webhookRepository.finalizeFailedClaimFromSending).toHaveBeenCalledWith(
+      harness.manager,
+      claimedEntry.id,
     );
   });
 

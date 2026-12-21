@@ -16,6 +16,7 @@ const sidebars: SidebarsConfig = {
         'announcing-a-new-customer',
         'collecting-new-consents',
         'sending-customer-data',
+        'verifying-notifications',
         'reading-an-onboarding',
         'configuration',
         'extending',

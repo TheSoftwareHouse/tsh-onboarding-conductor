@@ -13,6 +13,7 @@ import {
   CUSTOMERS_SWEEP_SOURCE,
   EncryptionKeysRepository,
   ONBOARDINGS_SWEEP_SOURCE,
+  SIGNING_SECRETS_SWEEP_SOURCE,
   type SweepSource,
 } from './encryption-keys.repository';
 import { EncryptionSweepService, MAX_REMEMBERED_UNMOVABLE_IDS } from './encryption-sweep.service';
@@ -149,6 +150,7 @@ describe('EncryptionSweepService', () => {
             onboardings: claimOnboardings,
             customers: claimCustomers,
             audit_log: claimAuditLog,
+            organization_signing_secrets: jest.fn().mockResolvedValue([]),
           };
 
           return claims[source.table]();
@@ -615,7 +617,7 @@ describe('EncryptionSweepService', () => {
 
       // Excluded from the audit_log claim only: the two tables' ids are remembered apart.
       await tick();
-      expect(harness.repository.claimPendingSweepIds).toHaveBeenLastCalledWith(
+      expect(harness.repository.claimPendingSweepIds).toHaveBeenCalledWith(
         harness.manager,
         AUDIT_LOG_SWEEP_SOURCE,
         expect.anything(),
@@ -760,11 +762,12 @@ describe('EncryptionSweepService', () => {
       harness.repository.hasPendingSweep.mockResolvedValue(false);
       await tick();
       // One probe per table, each over its own partial indexes.
-      expect(harness.repository.hasPendingSweep).toHaveBeenCalledTimes(3);
+      expect(harness.repository.hasPendingSweep).toHaveBeenCalledTimes(4);
       for (const source of [
         ONBOARDINGS_SWEEP_SOURCE,
         CUSTOMERS_SWEEP_SOURCE,
         AUDIT_LOG_SWEEP_SOURCE,
+        SIGNING_SECRETS_SWEEP_SOURCE,
       ]) {
         expect(harness.repository.hasPendingSweep).toHaveBeenCalledWith(
           harness.manager,
@@ -776,7 +779,7 @@ describe('EncryptionSweepService', () => {
       expect(harness.repository.countSweepStatus).toHaveBeenCalledTimes(1);
 
       await tick();
-      expect(harness.repository.hasPendingSweep).toHaveBeenCalledTimes(6);
+      expect(harness.repository.hasPendingSweep).toHaveBeenCalledTimes(8);
       expect(harness.repository.countSweepStatus).toHaveBeenCalledTimes(1);
     });
 
@@ -806,7 +809,7 @@ describe('EncryptionSweepService', () => {
 
       harness.repository.hasPendingSweep.mockResolvedValue(false);
       await tick();
-      expect(harness.repository.hasPendingSweep).toHaveBeenCalledTimes(3);
+      expect(harness.repository.hasPendingSweep).toHaveBeenCalledTimes(4);
       expect(harness.repository.countSweepStatus).toHaveBeenCalledTimes(1);
     });
 
@@ -836,8 +839,8 @@ describe('EncryptionSweepService', () => {
       harness.repository.hasPendingSweep.mockResolvedValue(true);
       harness.repository.countSweepStatus.mockResolvedValue({ pending: 2, total: 2 });
       await tick();
-      // Three probes found nothing, then the first probe of the next tick found work and stopped.
-      expect(harness.repository.hasPendingSweep).toHaveBeenCalledTimes(4);
+      // Four probes found nothing, then the first probe of the next tick found work and stopped.
+      expect(harness.repository.hasPendingSweep).toHaveBeenCalledTimes(5);
       expect(harness.repository.countSweepStatus).toHaveBeenCalledTimes(2);
     });
   });

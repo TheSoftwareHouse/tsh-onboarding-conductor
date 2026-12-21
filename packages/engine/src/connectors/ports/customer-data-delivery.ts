@@ -1,8 +1,14 @@
 /**
  * Why a delivery of customer data did not reach its destination: no answer in time, no connection,
- * or an answer that was not a success. Value-free, so it is safe in the audit trail.
+ * an answer that was not a success, or a request that could not be signed. Value-free, so it is
+ * safe in the audit trail.
  */
-export const CUSTOMER_DATA_DELIVERY_FAILURE_REASONS = ['timeout', 'network', 'status'] as const;
+export const CUSTOMER_DATA_DELIVERY_FAILURE_REASONS = [
+  'timeout',
+  'network',
+  'status',
+  'signing',
+] as const;
 
 export type CustomerDataDeliveryFailureReason =
   (typeof CUSTOMER_DATA_DELIVERY_FAILURE_REASONS)[number];

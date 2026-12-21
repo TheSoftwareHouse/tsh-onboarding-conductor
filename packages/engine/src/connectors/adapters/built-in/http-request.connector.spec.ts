@@ -27,6 +27,7 @@ const createInput = (
 ): ConnectorExecutionInput => ({
   declaration: { order: 1, config },
   execution: {
+    organizationId: 'organization-1',
     onboardingId: 'onboarding-1',
     stepName: 'collect_customer',
     customerId: null,
@@ -340,6 +341,7 @@ describe('HttpRequestConnector', () => {
           },
           {
             execution: {
+              organizationId: 'organization-1',
               onboardingId: 'onboarding-1',
               stepName: 'collect_customer',
               customerId: null,

@@ -14,6 +14,7 @@ import { Typography } from '@/components/ui/Typography/Typography';
 import { ApiKeysTable } from './components/ApiKeysTable/ApiKeysTable';
 import { CreateApiKeyForm } from './components/CreateApiKeyForm/CreateApiKeyForm';
 import { CreatedApiKey } from './components/CreatedApiKey/CreatedApiKey';
+import { SigningSecret } from './components/SigningSecret/SigningSecret';
 
 function countLabel(count: number): string {
   return `${count} key${count === 1 ? '' : 's'}`;
@@ -55,6 +56,14 @@ function ApiKeysBody({ organizationId }: { organizationId: string }): ReactEleme
           ) : (
             <CreateApiKeyForm organizationId={organizationId} onCreated={setCreated} />
           )}
+        </section>
+      </PermissionGate>
+      <PermissionGate requires="signingSecret:read" fallback="hidden">
+        <section aria-labelledby="signing-secret-heading" className="flex flex-col gap-3">
+          <Typography variant="caps-tiny" as="h2" id="signing-secret-heading" className="text-fg-3">
+            Signing secret
+          </Typography>
+          <SigningSecret />
         </section>
       </PermissionGate>
       <section aria-labelledby="api-keys-list-heading" className="flex flex-col gap-3">

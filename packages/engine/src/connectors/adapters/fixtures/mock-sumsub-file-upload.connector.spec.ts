@@ -7,6 +7,7 @@ const createInput = (documentId: unknown) => ({
     config: {},
   },
   execution: {
+    organizationId: 'organization-1',
     onboardingId: 'onboarding-1',
     stepName: 'collect_identity',
     customerId: null,

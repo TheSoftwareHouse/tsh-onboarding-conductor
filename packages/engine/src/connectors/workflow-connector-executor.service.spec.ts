@@ -198,6 +198,7 @@ describe('WorkflowConnectorExecutorService', () => {
     const service = createService([connector] as ConnectorAdapterCollection);
     const context = { email: 'person@example.com', acceptedTerms: true };
     const execution = {
+      organizationId: 'organization-1',
       onboardingId: 'onboarding-123',
       stepName: 'collect_email',
       customerId: 'customer-1',
@@ -267,6 +268,7 @@ describe('WorkflowConnectorExecutorService', () => {
       declarations,
       {},
       {
+        organizationId: 'organization-1',
         onboardingId: 'onboarding-123',
         stepName: 'step',
         customerId: null,
@@ -282,6 +284,7 @@ describe('WorkflowConnectorExecutorService', () => {
       declarations,
       {},
       {
+        organizationId: 'organization-1',
         onboardingId: 'onboarding-123',
         stepName: 'step',
         customerId: null,
@@ -298,6 +301,7 @@ describe('WorkflowConnectorExecutorService', () => {
       declarations,
       {},
       {
+        organizationId: 'organization-1',
         onboardingId: 'onboarding-123',
         stepName: 'step',
         customerId: null,
@@ -322,6 +326,7 @@ describe('WorkflowConnectorExecutorService', () => {
       [declaration({ name: 'declaration_one', id: 'mock_kyc_1', order: 1, fieldMapping: {} })],
       {},
       {
+        organizationId: 'organization-1',
         onboardingId: 'onboarding-123',
         stepName: 'step',
         customerId: null,
@@ -357,6 +362,7 @@ describe('WorkflowConnectorExecutorService', () => {
       ],
       {},
       {
+        organizationId: 'organization-1',
         onboardingId: 'onboarding-123',
         stepName: 'step',
         customerId: null,
@@ -385,6 +391,7 @@ describe('WorkflowConnectorExecutorService', () => {
         ],
         {},
         {
+          organizationId: 'organization-1',
           onboardingId: 'onboarding-123',
           stepName: 'step',
           customerId: null,
@@ -416,6 +423,7 @@ describe('WorkflowConnectorExecutorService', () => {
         [declarationWithoutAsync],
         {},
         {
+          organizationId: 'organization-1',
           onboardingId: 'onboarding-123',
           stepName: 'step',
           customerId: null,
@@ -445,6 +453,7 @@ describe('WorkflowConnectorExecutorService', () => {
         ],
         {},
         {
+          organizationId: 'organization-1',
           onboardingId: 'onboarding-123',
           stepName: 'step',
           customerId: null,
@@ -463,6 +472,7 @@ describe('WorkflowConnectorExecutorService', () => {
     const service = createService([asyncConnector] as ConnectorAdapterCollection);
     const context = { email: 'person@example.com' };
     const execution = {
+      organizationId: 'organization-1',
       onboardingId: 'onboarding-123',
       stepName: 'step',
       customerId: null,
@@ -534,6 +544,7 @@ describe('WorkflowConnectorExecutorService', () => {
       ],
       {},
       {
+        organizationId: 'organization-1',
         onboardingId: 'onboarding-123',
         stepName: 'step',
         customerId: null,
@@ -569,6 +580,7 @@ describe('WorkflowConnectorExecutorService', () => {
         ],
         {},
         {
+          organizationId: 'organization-1',
           onboardingId: 'onboarding-123',
           stepName: 'step',
           customerId: null,
@@ -656,6 +668,7 @@ describe('WorkflowConnectorExecutorService', () => {
         ],
         {},
         {
+          organizationId: 'organization-1',
           onboardingId: 'onboarding-123',
           stepName: 'step',
           customerId: null,
@@ -684,6 +697,7 @@ describe('WorkflowConnectorExecutorService', () => {
         ],
         {},
         {
+          organizationId: 'organization-1',
           onboardingId: 'onboarding-123',
           stepName: 'step',
           customerId: null,
@@ -706,6 +720,7 @@ describe('WorkflowConnectorExecutorService', () => {
         [declaration({ name: 'declaration_one', id: 'mock_kyc_1', order: 1, fieldMapping: {} })],
         {},
         {
+          organizationId: 'organization-1',
           onboardingId: 'onboarding-123',
           stepName: 'step',
           customerId: null,
@@ -738,6 +753,7 @@ describe('WorkflowConnectorExecutorService', () => {
       ],
       {},
       {
+        organizationId: 'organization-1',
         onboardingId: 'onboarding-123',
         stepName: 'step',
         customerId: null,
@@ -772,6 +788,7 @@ describe('WorkflowConnectorExecutorService', () => {
         ],
         {},
         {
+          organizationId: 'organization-1',
           onboardingId: 'onboarding-123',
           stepName: 'step',
           customerId: null,
@@ -817,6 +834,7 @@ describe('WorkflowConnectorExecutorService', () => {
       ],
       {},
       {
+        organizationId: 'organization-1',
         onboardingId: 'onboarding-123',
         stepName: 'step',
         customerId: null,
@@ -849,6 +867,7 @@ describe('WorkflowConnectorExecutorService', () => {
       ],
       {},
       {
+        organizationId: 'organization-1',
         onboardingId: 'onboarding-123',
         stepName: 'step',
         customerId: null,
@@ -881,6 +900,7 @@ describe('WorkflowConnectorExecutorService', () => {
         ],
         { email: 'person@example.com', acceptedTerms: true },
         {
+          organizationId: 'organization-1',
           onboardingId: 'onboarding-123',
           stepName: 'step',
           customerId: null,
@@ -909,6 +929,7 @@ describe('WorkflowConnectorExecutorService', () => {
         ],
         { email: 'person@example.com' },
         {
+          organizationId: 'organization-1',
           onboardingId: 'onboarding-123',
           stepName: 'step',
           customerId: null,
@@ -939,6 +960,7 @@ describe('WorkflowConnectorExecutorService', () => {
         ],
         { country: 'CA' },
         {
+          organizationId: 'organization-1',
           onboardingId: 'onboarding-123',
           stepName: 'collect_details',
           customerId: null,
@@ -1082,6 +1104,7 @@ describe('WorkflowConnectorExecutorService', () => {
       [declaration({ name: 'sync_step', id: 'mock_kyc_1', order: 1, fieldMapping: {} })],
       {},
       {
+        organizationId: 'organization-1',
         onboardingId: 'onboarding-123',
         stepName: 'collect',
         customerId: null,
@@ -1106,6 +1129,7 @@ describe('WorkflowConnectorExecutorService', () => {
       ],
       {},
       {
+        organizationId: 'organization-1',
         onboardingId: 'onboarding-123',
         stepName: 'collect',
         customerId: null,
@@ -1120,6 +1144,7 @@ describe('WorkflowConnectorExecutorService', () => {
 
   describe('customer data deliveries', () => {
     const execution = {
+      organizationId: 'organization-1',
       onboardingId: 'onboarding-123',
       stepName: 'send',
       customerId: null,
@@ -1472,6 +1497,7 @@ describe('WorkflowConnectorExecutorService', () => {
         [primary],
         {},
         {
+          organizationId: 'organization-1',
           onboardingId: 'onboarding-123',
           stepName: 'step',
           customerId: null,
@@ -1519,6 +1545,7 @@ describe('WorkflowConnectorExecutorService', () => {
         ],
         {},
         {
+          organizationId: 'organization-1',
           onboardingId: 'onboarding-123',
           stepName: 'step',
           customerId: null,
@@ -1560,6 +1587,7 @@ describe('WorkflowConnectorExecutorService', () => {
         ],
         {},
         {
+          organizationId: 'organization-1',
           onboardingId: 'onboarding-123',
           stepName: 'step',
           customerId: null,
@@ -1617,6 +1645,7 @@ describe('WorkflowConnectorExecutorService', () => {
           ],
           {},
           {
+            organizationId: 'organization-1',
             onboardingId: 'onboarding-123',
             stepName: 'step',
             customerId: null,
@@ -1682,6 +1711,7 @@ describe('WorkflowConnectorExecutorService', () => {
       primary.delivered.mockRejectedValue(new OtpDeliveryFailedException());
       const service = createService([primary, fallback]);
       const execution = {
+        organizationId: 'organization-1',
         onboardingId: 'onboarding-123',
         stepName: 'request_code',
         customerId: null,
@@ -1759,6 +1789,7 @@ describe('WorkflowConnectorExecutorService', () => {
         [primary],
         {},
         {
+          organizationId: 'organization-1',
           onboardingId: 'onboarding-123',
           stepName: 'step',
           customerId: null,
@@ -1805,6 +1836,7 @@ describe('WorkflowConnectorExecutorService', () => {
         [primary],
         { email: 'person@example.com', subject: 'Welcome' },
         {
+          organizationId: 'organization-1',
           onboardingId: 'onboarding-123',
           stepName: 'step',
           customerId: null,
@@ -1856,6 +1888,7 @@ describe('WorkflowConnectorExecutorService', () => {
         [primary],
         {},
         {
+          organizationId: 'organization-1',
           onboardingId: 'onboarding-123',
           stepName: 'step',
           customerId: null,
@@ -1890,6 +1923,7 @@ describe('WorkflowConnectorExecutorService', () => {
           ],
           {},
           {
+            organizationId: 'organization-1',
             onboardingId: 'onboarding-123',
             stepName: 'step',
             customerId: null,
@@ -1924,6 +1958,7 @@ describe('WorkflowConnectorExecutorService', () => {
           ],
           {},
           {
+            organizationId: 'organization-1',
             onboardingId: 'onboarding-123',
             stepName: 'step',
             customerId: null,
@@ -1957,6 +1992,7 @@ describe('WorkflowConnectorExecutorService', () => {
         ],
         {},
         {
+          organizationId: 'organization-1',
           onboardingId: 'onboarding-123',
           stepName: 'step',
           customerId: null,
@@ -1986,6 +2022,7 @@ describe('WorkflowConnectorExecutorService', () => {
         ],
         {},
         {
+          organizationId: 'organization-1',
           onboardingId: 'onboarding-123',
           stepName: 'step',
           customerId: null,
@@ -2022,6 +2059,7 @@ describe('WorkflowConnectorExecutorService', () => {
           ],
           {},
           {
+            organizationId: 'organization-1',
             onboardingId: 'onboarding-123',
             stepName: 'step',
             customerId: null,
@@ -2065,6 +2103,7 @@ describe('WorkflowConnectorExecutorService', () => {
           [primary],
           {},
           {
+            organizationId: 'organization-1',
             onboardingId: 'onboarding-123',
             stepName: 'step',
             customerId: null,
@@ -2113,6 +2152,7 @@ describe('WorkflowConnectorExecutorService', () => {
           [primary],
           {},
           {
+            organizationId: 'organization-1',
             onboardingId: 'onboarding-123',
             stepName: 'step',
             customerId: null,
@@ -2159,6 +2199,7 @@ describe('WorkflowConnectorExecutorService', () => {
         [primary],
         {},
         {
+          organizationId: 'organization-1',
           onboardingId: 'onboarding-123',
           stepName: 'step',
           customerId: null,
@@ -2202,6 +2243,7 @@ describe('WorkflowConnectorExecutorService', () => {
           [primary],
           {},
           {
+            organizationId: 'organization-1',
             onboardingId: 'onboarding-123',
             stepName: 'step',
             customerId: null,
@@ -2242,6 +2284,7 @@ describe('WorkflowConnectorExecutorService', () => {
           [primary],
           {},
           {
+            organizationId: 'organization-1',
             onboardingId: 'onboarding-123',
             stepName: 'step',
             customerId: null,
@@ -2372,6 +2415,7 @@ describe('WorkflowConnectorExecutorService', () => {
         [primary],
         {},
         {
+          organizationId: 'organization-1',
           onboardingId: 'onboarding-123',
           stepName: 'step',
           customerId: null,
@@ -2419,6 +2463,7 @@ describe('WorkflowConnectorExecutorService', () => {
           ],
           {},
           {
+            organizationId: 'organization-1',
             onboardingId: 'onboarding-123',
             stepName: 'step',
             customerId: null,
@@ -2465,6 +2510,7 @@ describe('WorkflowConnectorExecutorService', () => {
           ],
           {},
           {
+            organizationId: 'organization-1',
             onboardingId: 'onboarding-123',
             stepName: 'step',
             customerId: null,
@@ -2508,6 +2554,7 @@ describe('WorkflowConnectorExecutorService', () => {
         ],
         {},
         {
+          organizationId: 'organization-1',
           onboardingId: 'onboarding-123',
           stepName: 'step',
           customerId: null,
@@ -2553,6 +2600,7 @@ describe('WorkflowConnectorExecutorService', () => {
           ],
           {},
           {
+            organizationId: 'organization-1',
             onboardingId: 'onboarding-123',
             stepName: 'step',
             customerId: null,
@@ -2607,6 +2655,7 @@ describe('WorkflowConnectorExecutorService', () => {
           ],
           {},
           {
+            organizationId: 'organization-1',
             onboardingId: 'onboarding-123',
             stepName: 'step',
             customerId: null,
@@ -2658,6 +2707,7 @@ describe('WorkflowConnectorExecutorService', () => {
         [primary],
         {},
         {
+          organizationId: 'organization-1',
           onboardingId: 'onboarding-123',
           stepName: 'step',
           customerId: null,
@@ -2712,6 +2762,7 @@ describe('WorkflowConnectorExecutorService', () => {
         [primary],
         {},
         {
+          organizationId: 'organization-1',
           onboardingId: 'onboarding-123',
           stepName: 'step',
           customerId: null,
@@ -2754,6 +2805,7 @@ describe('WorkflowConnectorExecutorService', () => {
           ],
           {},
           {
+            organizationId: 'organization-1',
             onboardingId: 'onboarding-123',
             stepName: 'step',
             customerId: null,
@@ -2803,6 +2855,7 @@ describe('WorkflowConnectorExecutorService', () => {
           ],
           {},
           {
+            organizationId: 'organization-1',
             onboardingId: 'onboarding-123',
             stepName: 'step',
             customerId: null,
@@ -2851,6 +2904,7 @@ describe('WorkflowConnectorExecutorService', () => {
             [primary],
             {},
             {
+              organizationId: 'organization-1',
               onboardingId: 'onboarding-123',
               stepName: 'step',
               customerId: null,
@@ -2886,6 +2940,7 @@ describe('WorkflowConnectorExecutorService', () => {
           [declaration({ name: 'declaration_one', id: 'mock_kyc_1', order: 1, fieldMapping: {} })],
           {},
           {
+            organizationId: 'organization-1',
             onboardingId: 'onboarding-123',
             stepName: 'step',
             customerId: null,
@@ -2929,6 +2984,7 @@ describe('WorkflowConnectorExecutorService', () => {
             ],
             {},
             {
+              organizationId: 'organization-1',
               onboardingId: 'onboarding-123',
               stepName: 'step',
               customerId: null,
@@ -2966,6 +3022,7 @@ describe('WorkflowConnectorExecutorService', () => {
           ],
           {},
           {
+            organizationId: 'organization-1',
             onboardingId: 'onboarding-123',
             stepName: 'step',
             customerId: null,
@@ -3011,6 +3068,7 @@ describe('WorkflowConnectorExecutorService', () => {
           ],
           {},
           {
+            organizationId: 'organization-1',
             onboardingId: 'onboarding-123',
             stepName: 'step',
             customerId: null,
@@ -3050,6 +3108,7 @@ describe('WorkflowConnectorExecutorService', () => {
           ],
           {},
           {
+            organizationId: 'organization-1',
             onboardingId: 'onboarding-123',
             stepName: 'step',
             customerId: null,
@@ -3089,6 +3148,7 @@ describe('WorkflowConnectorExecutorService', () => {
           ],
           {},
           {
+            organizationId: 'organization-1',
             onboardingId: 'onboarding-123',
             stepName: 'step',
             customerId: null,
@@ -3138,6 +3198,7 @@ describe('WorkflowConnectorExecutorService', () => {
             [primary],
             {},
             {
+              organizationId: 'organization-1',
               onboardingId: 'onboarding-123',
               stepName: 'step',
               customerId: null,
@@ -3165,6 +3226,7 @@ describe('WorkflowConnectorExecutorService', () => {
           ],
           {},
           {
+            organizationId: 'organization-1',
             onboardingId: 'onboarding-123',
             stepName: 'step',
             customerId: null,
@@ -3198,6 +3260,7 @@ describe('WorkflowConnectorExecutorService', () => {
           [declaration({ name: 'declaration_one', id: 'mock_kyc_1', order: 1, fieldMapping: {} })],
           {},
           {
+            organizationId: 'organization-1',
             onboardingId: 'onboarding-123',
             stepName: 'step',
             customerId: null,
@@ -3237,6 +3300,7 @@ describe('WorkflowConnectorExecutorService', () => {
           [declaration({ name: 'declaration_one', id: 'mock_kyc_1', order: 1, fieldMapping: {} })],
           {},
           {
+            organizationId: 'organization-1',
             onboardingId: 'onboarding-123',
             stepName: 'step',
             customerId: null,
@@ -3272,6 +3336,7 @@ describe('WorkflowConnectorExecutorService', () => {
         [declaration({ name: 'declaration_one', id: 'mock_kyc_1', order: 1, fieldMapping: {} })],
         {},
         {
+          organizationId: 'organization-1',
           onboardingId: 'onboarding-123',
           stepName: 'step',
           customerId: null,

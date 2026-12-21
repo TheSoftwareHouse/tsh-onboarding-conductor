@@ -18,6 +18,7 @@ const challenge = (
     async: options.async,
   },
   execution: {
+    organizationId: 'organization-1',
     onboardingId,
     stepName: 'request_code',
     customerId: null,
@@ -39,6 +40,7 @@ const verify = (
     async: options.async,
   },
   execution: {
+    organizationId: 'organization-1',
     onboardingId,
     stepName: 'verify_code',
     customerId: null,

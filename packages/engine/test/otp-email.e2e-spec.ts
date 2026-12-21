@@ -256,6 +256,12 @@ describe('OTP connector over email (e2e)', () => {
         expect([200, 201]).toContain(response.status),
       );
 
+      // Read before the pool is held: this query would otherwise wait for a connection forever.
+      const [{ organization_id: organizationId }]: Array<{ organization_id: string }> =
+        await dataSource().query(`SELECT organization_id FROM onboardings WHERE id = $1`, [
+          onboardingId,
+        ]);
+
       const heldConnections = Array.from({ length: PG_DEFAULT_POOL_SIZE }, () =>
         dataSource().createQueryRunner(),
       );
@@ -266,6 +272,7 @@ describe('OTP connector over email (e2e)', () => {
           .execute({
             declaration: { order: 0, config: { operation: 'check', channel: 'email' } },
             execution: {
+              organizationId,
               onboardingId,
               stepName: 'verify_code',
               customerId: null,
