@@ -1988,6 +1988,11 @@ are `{{namespace.path}}` over exactly three namespaces: `payload.<key>` (a `fiel
 `execution.onboardingId` / `execution.stepName` / `execution.customerId` / `execution.customerExternalId` (the last two are `null` until the onboarding has a customer: a placeholder that is the whole value resolves to `null`, and one embedded in text fails the call) / `execution.documentExpiresAt` / `execution.documentTermless` (the customer's stored document expiry: the `YYYY-MM-DD` date, `null` when unknown or termless; `documentTermless` is a boolean, `false` when unknown). In `request.url` every `execution` value is percent-encoded (`encodeURIComponent`), so an id with `/`, `?` or `#` stays inside its path segment, and a value of exactly `.` or `..` fails the call; the body, headers and payload values are not encoded. Response mapping: `2xx` accepts; `4xx` becomes
 **retryable invalid data** with field errors read from `response.errorsPath` and translated back
 from payload keys to workflow field names via `fieldMapping`; `3xx`/`5xx`/network/timeout throws.
+`request.sign: true` (off by default, refused on `GET`/`DELETE` and beside a declared `webhook-*`
+header) signs the call through `OutboundSigner` like `http_customer_data`, with
+`<onboardingId>:<stepName>:<sha256 of the body>` as `webhook-id` (a retry keeps it; a step that runs
+again with other data must not be dropped as a repeat); a signing failure throws before anything is sent
+([0078](decisions/0078-signed-outbound-notifications.md) D5).
 
 _Reasoning:_ this is the payoff of dropping categories. A provider whose API is plain JSON needs
 zero engine code. Three deliberate constraints: there is **no `context` namespace**, so every value
@@ -2116,7 +2121,8 @@ dropped `context`. The expiry is stored in `customers.document_expiry` and
 followed by a failed commit can deliver the same data twice, so the receiver stores the data under
 `Idempotency-Key` and replaces it when the key repeats. The key is the same on every pass through the
 step, so a workflow that loops back and sends corrected data reuses it; replacing, not ignoring, the
-repeat keeps the correction. The request is not signed. The reader-facing description is the guide
+repeat keeps the correction. The request is signed with the organisation's secret, with the key as
+`webhook-id` (see "Signing" under the client webhook outbox). The reader-facing description is the guide
 `packages/docs/docs/guides/sending-customer-data.md`.
 
 ### The customer data file connector (`object_storage_customer_data`)
@@ -2905,8 +2911,9 @@ signatures, space-separated. `client_webhook_outbox.organization_id` (NOT NULL, 
 from the onboarding, migration `0022`) names the organisation, because outbox rows outlive their
 onboarding. If the secret cannot be read the attempt throws and counts as a failed one. The
 `http_customer_data` connector signs its post the same way, with its idempotency key as `webhook-id`
-and the organisation from `ConnectorExecutionContext.organizationId`; the generic `http_request`
-connector stays unsigned. The signing secret itself (storage, creation, rotation) is described in §9.
+and the organisation from `ConnectorExecutionContext.organizationId`. The generic `http_request`
+connector signs only a call whose `request.sign` is `true` (see "The generic HTTP connector"), so a
+call to a third party never carries the organisation's signature. The signing secret itself (storage, creation, rotation) is described in §9.
 
 Claiming is a single conditional `UPDATE … WHERE status = 'PENDING' … RETURNING *`, incrementing
 `attempts` and stamping `sending_started_at`, with `deliverDue` additionally requiring

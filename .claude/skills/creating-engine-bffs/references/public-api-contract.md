@@ -274,7 +274,10 @@ Configured engine-side with `CLIENT_WEBHOOK_BASE_URL` plus a workflow's
 
 ```jsonc
 POST <CLIENT_WEBHOOK_BASE_URL>/<path>
-X-Webhook-Event-Id: <uuid>          // the only header of interest — there is no signature
+X-Webhook-Event-Id: <uuid>          // the event id; equals webhook-id
+webhook-id: <uuid>
+webhook-timestamp: <unix seconds>   // this attempt's signing time; a retry carries a new one
+webhook-signature: v1,<base64>      // two space-separated signatures during a rotation window
 
 {
   "version": 1,
@@ -284,7 +287,11 @@ X-Webhook-Event-Id: <uuid>          // the only header of interest — there is 
 }
 ```
 
-`onboarding.state_changed` is the only event type.
+`onboarding.state_changed` is the only event type. Every delivery is signed in the Standard Webhooks
+format with the organisation's signing secret (`whsec_…`, revealed by an admin in the panel): verify
+it over the raw body with the `standardwebhooks` package before parsing, and let its five-minute
+timestamp tolerance refuse an old delivery. `packages/docs/docs/guides/verifying-notifications.md`
+is the reader-facing guide.
 
 Mount the receiver on the BFF's own versioned surface (`v1/webhooks/<path>`); the workflow's
 `notify.path` is the last segment. Two traps sit between that and a delivered event:

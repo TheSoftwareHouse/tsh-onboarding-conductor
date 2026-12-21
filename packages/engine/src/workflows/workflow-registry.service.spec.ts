@@ -35,6 +35,7 @@ import { WorkflowRegistryService } from './workflow-registry.service';
 import type { WorkflowScope } from './workflow-scope';
 import type { WorkflowStatus } from './workflow-status';
 import { WorkflowsRepository } from './workflows.repository';
+import type { OutboundSigner } from '../signing-secrets/outbound-signer';
 
 const BASE_WORKFLOW_PATH = resolve(__dirname, '../../../../workflows/fixtures/base.workflow.json');
 
@@ -1611,7 +1612,7 @@ describe('WorkflowRegistryService', () => {
       getOrThrow: jest.fn().mockReturnValue(5000),
     } as unknown as ConfigService<AppConfig, true>;
     const connectorExecutionPort = new WorkflowConnectorExecutorService(
-      [new HttpRequestConnector(configService)] as ConnectorAdapterCollection,
+      [new HttpRequestConnector(configService, {} as OutboundSigner)] as ConnectorAdapterCollection,
       [new FallbackOnErrorHandler(), new RetryThenFallbackHandler(), new ContinueOnErrorHandler()],
       { logConnectorFailure: jest.fn().mockResolvedValue(undefined) } as unknown as AuditService,
       {} as DataSource,

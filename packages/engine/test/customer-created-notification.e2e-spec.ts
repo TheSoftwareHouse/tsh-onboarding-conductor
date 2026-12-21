@@ -1,24 +1,34 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
-import { createServer, IncomingMessage, Server, ServerResponse } from 'node:http';
+import {
+  createServer,
+  IncomingHttpHeaders,
+  IncomingMessage,
+  Server,
+  ServerResponse,
+} from 'node:http';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { ValidationPipe } from '@nestjs/common';
 import { NestExpressApplication } from '@nestjs/platform-express';
 import { Test } from '@nestjs/testing';
+import { Webhook } from 'standardwebhooks';
 import request from 'supertest';
 import { DataSource } from 'typeorm';
 import { startE2eServer } from './e2e-server';
+import { SigningSecretsService } from '../src/signing-secrets/signing-secrets.service';
 
 const WORKFLOW_ID = 'customer-created-notification-e2e';
 
 type CapturedRequest = {
   method: string;
   path: string;
+  headers: IncomingHttpHeaders;
+  rawBody: string;
   body: unknown;
 };
 
-type OnboardingRow = { customer_id: string | null; status: string };
+type OnboardingRow = { customer_id: string | null; status: string; organization_id: string };
 
 describe('customer-created notification (e2e)', () => {
   let app: NestExpressApplication | undefined;
@@ -48,6 +58,8 @@ describe('customer-created notification (e2e)', () => {
           capturedRequests.push({
             method: incoming.method ?? '',
             path: new URL(incoming.url ?? '/', 'http://127.0.0.1').pathname,
+            headers: incoming.headers,
+            rawBody,
             body: rawBody.length > 0 ? JSON.parse(rawBody) : undefined,
           });
 
@@ -93,6 +105,7 @@ describe('customer-created notification (e2e)', () => {
               request: {
                 method: 'POST',
                 url: '{{secrets.e2eConsumer.baseUrl}}/customers',
+                sign: true,
                 body: {
                   customerId: '{{execution.customerId}}',
                   onboardingId: '{{execution.onboardingId}}',
@@ -148,7 +161,7 @@ describe('customer-created notification (e2e)', () => {
 
   const readOnboarding = async (onboardingId: string): Promise<OnboardingRow> => {
     const [row] = await query<OnboardingRow>(
-      'SELECT customer_id, status FROM onboardings WHERE id = $1',
+      'SELECT customer_id, status, organization_id FROM onboardings WHERE id = $1',
       [onboardingId],
     );
 
@@ -258,6 +271,31 @@ describe('customer-created notification (e2e)', () => {
       onboardingId,
       customerExternalId: externalId,
     });
+  });
+
+  it('signs the notification with the organisation secret when the step sets sign', async () => {
+    const onboardingId = await startOnboarding();
+
+    await submitOk(onboardingId, { fullName: 'Ada Lovelace' });
+    await submitOk(onboardingId, {});
+    await submitOk(onboardingId, {});
+
+    const onboarding = await readOnboarding(onboardingId);
+    const { secret } = await getApp()
+      .get(SigningSecretsService)
+      .getOrCreateCurrent(onboarding.organization_id);
+    const [notification] = capturedRequests;
+    const headers = {
+      'webhook-id': notification.headers['webhook-id'] as string,
+      'webhook-timestamp': notification.headers['webhook-timestamp'] as string,
+      'webhook-signature': notification.headers['webhook-signature'] as string,
+    };
+
+    expect(capturedRequests).toHaveLength(1);
+    const bodyHash = createHash('sha256').update(notification.rawBody).digest('hex');
+    expect(headers['webhook-id']).toBe(`${onboardingId}:announce_customer:${bodyHash}`);
+    expect(() => new Webhook(secret).verify(notification.rawBody, headers)).not.toThrow();
+    expect(() => new Webhook(secret).verify(`${notification.rawBody} `, headers)).toThrow();
   });
 
   it('sends null as the external id when none was passed at start', async () => {

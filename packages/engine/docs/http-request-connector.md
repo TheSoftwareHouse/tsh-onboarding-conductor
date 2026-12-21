@@ -33,18 +33,32 @@ rather than a user's onboarding.
 
 ## `request`
 
-| Key         | Required | Notes                                                                           |
-| ----------- | -------- | ------------------------------------------------------------------------------- |
-| `method`    | yes      | One of `GET`, `POST`, `PUT`, `PATCH`, `DELETE`, uppercase                       |
-| `url`       | yes      | Must resolve to an absolute `http:`/`https:` URL                                |
-| `headers`   | no       | String values only                                                              |
-| `query`     | no       | String values only; a value resolving to `null`/`undefined` omits the parameter |
-| `body`      | no       | Any JSON value; rejected for `GET` and `DELETE`                                 |
-| `timeoutMs` | no       | 100–30000, defaults to `HTTP_CONNECTOR_TIMEOUT_MS`                              |
+| Key         | Required | Notes                                                                                    |
+| ----------- | -------- | ---------------------------------------------------------------------------------------- |
+| `method`    | yes      | One of `GET`, `POST`, `PUT`, `PATCH`, `DELETE`, uppercase                                |
+| `url`       | yes      | Must resolve to an absolute `http:`/`https:` URL                                         |
+| `headers`   | no       | String values only                                                                       |
+| `query`     | no       | String values only; a value resolving to `null`/`undefined` omits the parameter          |
+| `body`      | no       | Any JSON value; rejected for `GET` and `DELETE`                                          |
+| `timeoutMs` | no       | 100–30000, defaults to `HTTP_CONNECTOR_TIMEOUT_MS`                                       |
+| `sign`      | no       | `true` signs the request with the organisation's secret; rejected for `GET` and `DELETE` |
 
 Omitting `body` on a body-carrying method sends the whole mapped payload as the JSON request body,
 which is the zero-config way to forward a step's fields. `Content-Type: application/json` is set
 whenever a body is sent unless the declaration sets its own.
+
+### Signing
+
+`"sign": true` makes the call a notification the Conductor vouches for (ADR 0078). The connector signs
+the exact body it sends with the organisation's signing secret, in the Standard Webhooks format the
+client outbox and `http_customer_data` use, and adds `webhook-id` (`<onboardingId>:<stepName>:` plus the
+SHA-256 of the body, so a retry keeps it and a later run of the step with other data gets a new one), `webhook-timestamp` and `webhook-signature`. A declaration that
+signs may not set any of those three headers itself; the check ignores case. If the secret cannot be
+read, the call fails and nothing is sent.
+
+Signing is off by default. Turn it on only for an endpoint of the organisation's own back end: a
+third party that receives a signed request could forward it to that back end, where it would pass
+verification.
 
 ## `response`
 
@@ -93,7 +107,7 @@ values are encoded when the query string is built, and the rest is not part of t
 
 ## Announcing a new customer
 
-To tell the consumer's endpoint about a new customer, put an `http-call` step after the `create-customer` step and send `{{execution.customerId}}`, `{{execution.onboardingId}}` and `{{execution.customerExternalId}}` in its body. `test/customer-created-notification.e2e-spec.ts` is the executable example ([spec](../test/customer-created-notification.e2e-spec.ts)); the reader-facing version is the guide "Announcing a new customer" on the documentation site.
+To tell the consumer's endpoint about a new customer, put an `http-call` step after the `create-customer` step and send `{{execution.customerId}}`, `{{execution.onboardingId}}` and `{{execution.customerExternalId}}` in its body, with `"sign": true` so the consumer can verify it came from the Conductor. `test/customer-created-notification.e2e-spec.ts` is the executable example ([spec](../test/customer-created-notification.e2e-spec.ts)); the reader-facing version is the guide "Announcing a new customer" on the documentation site.
 
 - The call fires on the client's submit of the `http-call` step, not on the `create-customer` submit. A front end or BFF must submit the field-less step with `{}`.
 - Write `{{execution.customerExternalId}}` as a whole JSON value. It is `null` when no external ID was passed at start; embedded in text it fails the call.

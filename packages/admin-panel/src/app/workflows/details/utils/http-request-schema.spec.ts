@@ -18,6 +18,7 @@ describe('buildHttpRequestSchema', () => {
     expect(schema.required).toEqual(['method', 'url']);
     expect(schema.properties?.method).toEqual({ enum: HTTP_REQUEST_METHODS });
     expect(schema.properties?.timeoutMs).toMatchObject({ minimum: 100, maximum: 30000 });
+    expect(schema.properties?.sign).toEqual({ type: 'boolean' });
   });
 
   it('types headers and query as string maps', () => {

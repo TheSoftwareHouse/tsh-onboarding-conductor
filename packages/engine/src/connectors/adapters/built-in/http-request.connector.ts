@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import type { NormalizedWorkflowConnectorFallback } from '@tsh/ddl-schema';
@@ -7,6 +8,7 @@ import {
   type HttpConnectorSecrets,
 } from '../../../config/http-connector-secrets.config';
 import { HttpConnectorRequestFailedError } from '../../errors/http-connector-request-failed.error';
+import { OutboundSigner, type SignatureHeaders } from '../../../signing-secrets/outbound-signer';
 import type { ConnectorAdapter, ConnectorExecutionInput } from '../../ports/connector-adapter.port';
 import {
   ConnectorExecutionMetadataFlag,
@@ -46,7 +48,10 @@ export class HttpRequestConnector implements ConnectorAdapter {
   private readonly secrets: HttpConnectorSecrets;
   private readonly defaultTimeoutMs: number;
 
-  constructor(configService: ConfigService<AppConfig, true>) {
+  constructor(
+    configService: ConfigService<AppConfig, true>,
+    private readonly outboundSigner: OutboundSigner,
+  ) {
     this.secrets = parseHttpConnectorSecrets(
       configService.get<string>('HTTP_CONNECTOR_SECRETS', { infer: true }),
     );
@@ -92,6 +97,13 @@ export class HttpRequestConnector implements ConnectorAdapter {
       headers.set(key, this.resolveScalar(value, scope, `header ${key}`, input.execution.stepName));
     }
 
+    if (config.request.sign) {
+      // The config parser refuses `sign` on a bodyless method, so `body` is the exact string sent.
+      for (const [key, value] of Object.entries(await this.sign(input, body as string))) {
+        headers.set(key, value);
+      }
+    }
+
     this.logger.log(
       `HTTP_CONNECTOR_REQUEST step=${input.execution.stepName} onboardingId=${input.execution.onboardingId} method=${method} urlTemplate=${config.request.url}`,
     );
@@ -131,6 +143,27 @@ export class HttpRequestConnector implements ConnectorAdapter {
       input.execution.stepName,
       `unexpected response status ${response.status}`,
     );
+  }
+
+  /**
+   * Signs as `http_customer_data` does (ADR 0078). The webhook id is `<onboardingId>:<stepName>:`
+   * plus the body's SHA-256: a retry of the same body keeps it, so a receiver can drop the repeat,
+   * while a workflow that runs the step again with other data sends a new id.
+   */
+  private async sign(input: ConnectorExecutionInput, body: string): Promise<SignatureHeaders> {
+    const { organizationId, onboardingId, stepName } = input.execution;
+    const bodyHash = createHash('sha256').update(body).digest('hex');
+
+    try {
+      return await this.outboundSigner.sign(
+        organizationId,
+        `${onboardingId}:${stepName}:${bodyHash}`,
+        body,
+      );
+    } catch {
+      // The decrypt layer's error is dropped on purpose: it must not reach the audit trail.
+      throw new HttpConnectorRequestFailedError(stepName, 'request could not be signed');
+    }
   }
 
   private buildUrl(config: HttpConnectorConfig, scope: TemplateScope, stepName: string): URL {
