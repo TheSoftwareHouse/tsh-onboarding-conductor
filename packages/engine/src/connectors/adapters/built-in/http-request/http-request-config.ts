@@ -1,4 +1,5 @@
 import type { HttpConnectorSecrets } from '../../../../config/http-connector-secrets.config';
+import { SIGNATURE_HEADER_NAMES } from '../../../../signing-secrets/outbound-signer';
 import { HttpConnectorConfigInvalidError } from '../../../errors/http-connector-config-invalid.error';
 import { collectTemplateReferences, resolveTemplateValue } from './http-request-template';
 
@@ -20,6 +21,8 @@ export type HttpRequestConfig = {
   readonly query: Readonly<Record<string, string>>;
   readonly body?: unknown;
   readonly timeoutMs?: number;
+  /** Sign the request with the organisation's secret, as a notification (ADR 0078). */
+  readonly sign: boolean;
 };
 
 export type HttpResponseConfig = {
@@ -230,7 +233,7 @@ export function parseHttpConnectorConfig(
     fail('request must be an object');
   }
 
-  const { method, url, headers, query, body, timeoutMs, ...unknownRequestKeys } = request;
+  const { method, url, headers, query, body, timeoutMs, sign, ...unknownRequestKeys } = request;
 
   const unknownRequestKeyNames = Object.keys(unknownRequestKeys);
   if (unknownRequestKeyNames.length > 0) {
@@ -265,14 +268,35 @@ export function parseHttpConnectorConfig(
     }
   }
 
+  if (sign !== undefined && typeof sign !== 'boolean') {
+    fail('request.sign must be a boolean');
+  }
+
+  // A notification has a body to sign, so a bodyless method cannot be one.
+  if (sign === true && BODYLESS_METHODS.includes(method)) {
+    fail(`request.sign is not allowed for method ${method}`);
+  }
+
+  const parsedHeaders = parseStringMap(headers, 'headers', fail);
+
+  if (sign === true) {
+    const declaredHeaderNames = Object.keys(parsedHeaders).map((key) => key.toLowerCase());
+    const clashing = SIGNATURE_HEADER_NAMES.filter((name) => declaredHeaderNames.includes(name));
+
+    if (clashing.length > 0) {
+      fail(`request.headers must not set ${clashing.join(', ')} when request.sign is true`);
+    }
+  }
+
   const config: HttpConnectorConfig = {
     request: {
       method,
       url: url as string,
-      headers: parseStringMap(headers, 'headers', fail),
+      headers: parsedHeaders,
       query: parseStringMap(query, 'query', fail),
       body,
       timeoutMs: timeoutMs as number | undefined,
+      sign: sign === true,
     },
     response: parseResponseConfig(response, fail),
   };

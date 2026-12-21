@@ -8,6 +8,13 @@ export type SignatureHeaders = {
   'webhook-signature': string;
 };
 
+/** The headers `sign` writes; a request that signs must not declare any of them itself. */
+export const SIGNATURE_HEADER_NAMES: readonly (keyof SignatureHeaders)[] = [
+  'webhook-id',
+  'webhook-timestamp',
+  'webhook-signature',
+];
+
 const MILLISECONDS_PER_SECOND = 1000;
 
 /**

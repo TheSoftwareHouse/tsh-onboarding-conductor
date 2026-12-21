@@ -99,10 +99,13 @@ lets you make quietly.
   there is no separate browser-facing endpoint setting. Rewriting the host is safe — an S3 POST
   form signs the policy, not the host — but the `fields` must be forwarded verbatim and the file
   part sent last.
-- **Outbound webhooks are unsigned and at-least-once.** `onboarding.state_changed` carries only
-  `X-Webhook-Event-Id`, no signature, and ordering across events is not guaranteed. Treat it as a
-  wake-up: dedupe on the event id, then re-fetch `/state`. Never let a webhook body authorize
-  anything.
+- **Outbound webhooks are signed and at-least-once.** `onboarding.state_changed` carries
+  `X-Webhook-Event-Id` and a Standard Webhooks signature (`webhook-id`, `webhook-timestamp`,
+  `webhook-signature`) made with the organisation's signing secret, which an admin reveals in the
+  panel. Verify it over the raw body and refuse a timestamp older than five minutes
+  (`packages/docs/docs/guides/verifying-notifications.md`). Ordering across events is not
+  guaranteed, so treat a verified webhook as a wake-up: dedupe on the event id, then re-fetch
+  `/state`. Never let a webhook body authorize anything.
 - **A submit is not idempotent, so a timeout is not a safe retry.** It runs the connector chain
   inline and the engine has no request-abort handling, so a call that times out client-side may
   already have applied the transition. Re-fetch `/state`; never re-send.

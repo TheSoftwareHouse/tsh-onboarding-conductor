@@ -44,6 +44,7 @@ export function buildHttpRequestSchema(request: unknown): Schema {
       query: STRING_MAP,
       body: buildBodySchema(isPlainObject(request) ? request.body : undefined),
       timeoutMs: { type: 'integer', minimum: TIMEOUT_MS_MIN, maximum: TIMEOUT_MS_MAX },
+      sign: { type: 'boolean' },
     },
   };
 }

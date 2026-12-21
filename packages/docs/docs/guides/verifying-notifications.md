@@ -9,20 +9,21 @@ description: Check that a webhook or a customer-data delivery came from the Cond
 
 ## What is signed
 
-The Conductor signs two kinds of request, in the [Standard Webhooks](https://www.standardwebhooks.com) format:
+The Conductor signs three kinds of request, in the [Standard Webhooks](https://www.standardwebhooks.com) format:
 
 - the `onboarding.state_changed` notifications it posts to your `CLIENT_WEBHOOK_BASE_URL`;
-- the post of the `http_customer_data` connector, described in [Sending customer data](./sending-customer-data.md).
+- the post of the `http_customer_data` connector, described in [Sending customer data](./sending-customer-data.md);
+- an `http-call` step whose request sets `"sign": true`, such as the one in [Announcing a new customer](./announcing-a-new-customer.md).
 
-Every attempt is signed, including each retry. The generic `http_request` connector and the calls to identity providers are not.
+Every attempt is signed, including each retry. An `http-call` step without `"sign": true` and the calls to identity providers are not signed. Set `"sign": true` only on a call to your own back end: a third party that received a signed request could forward it to you, and it would pass verification.
 
 Each signed request carries three headers:
 
-| Header              | Holds                                                                                                                                                                                    |
-| ------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `webhook-id`        | The message id. For a notification it is the event's `id`, the same on every retry. For a customer-data post it is the `Idempotency-Key`. Use it to drop a delivery you already handled. |
-| `webhook-timestamp` | When this attempt was signed, in seconds since 1970. A retry carries a new one.                                                                                                          |
-| `webhook-signature` | `v1,` and the base64 signature. During a rotation, two of these separated by a space.                                                                                                    |
+| Header              | Holds                                                                                                                                                                                                                                                                                                                                          |
+| ------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `webhook-id`        | The message id. For a notification it is the event's `id`, the same on every retry. For a customer-data post it is the `Idempotency-Key`. For a signed `http-call` step it is `<onboardingId>:<stepName>:<SHA-256 of the body>`, so a retry keeps it and a call with other data gets a new one. Use it to drop a delivery you already handled. |
+| `webhook-timestamp` | When this attempt was signed, in seconds since 1970. A retry carries a new one.                                                                                                                                                                                                                                                                |
+| `webhook-signature` | `v1,` and the base64 signature. During a rotation, two of these separated by a space.                                                                                                                                                                                                                                                          |
 
 A notification, as the engine sent it in a live run:
 
@@ -67,26 +68,35 @@ Store the secret next to your other credentials on the system that receives the 
 Use an official [Standard Webhooks library](https://github.com/standard-webhooks/standard-webhooks/tree/main/libraries); there is one for most languages. In Node:
 
 ```js
+import express from 'express';
 import { Webhook } from 'standardwebhooks';
 
+const app = express();
 const webhook = new Webhook(process.env.CONDUCTOR_SIGNING_SECRET); // whsec_...
 
-// `rawBody` is the request body as a string, exactly as received.
-// `headers` holds the request headers.
-try {
-  webhook.verify(rawBody, {
-    'webhook-id': headers['webhook-id'],
-    'webhook-timestamp': headers['webhook-timestamp'],
-    'webhook-signature': headers['webhook-signature'],
-  });
-} catch (error) {
-  // Answer 400 and do nothing with the body.
-}
+// express.raw keeps the body exactly as received; the signature covers those bytes.
+app.post('/conductor/notifications', express.raw({ type: 'application/json' }), (req, res) => {
+  const rawBody = req.body.toString('utf8');
 
-const event = JSON.parse(rawBody);
+  try {
+    webhook.verify(rawBody, {
+      'webhook-id': req.get('webhook-id'),
+      'webhook-timestamp': req.get('webhook-timestamp'),
+      'webhook-signature': req.get('webhook-signature'),
+    });
+  } catch (error) {
+    // Not from the Conductor, or too old: answer 400 and do nothing with the body.
+    res.status(400).end();
+    return;
+  }
+
+  const event = JSON.parse(rawBody);
+  // Store the event, then answer 2xx.
+  res.status(204).end();
+});
 ```
 
-`verify` throws when the signature does not match the body and the secret, and when the timestamp is outside five minutes. In an Express handler, read the raw body with `express.raw({ type: 'application/json' })`.
+`verify` throws when the signature does not match the body and the secret, and when the timestamp is outside five minutes. Parse the body only after `verify` has passed.
 
 Answer any `2xx` once you have verified and stored the delivery. Anything else makes the Conductor retry the notification.
 
@@ -125,6 +135,6 @@ The length of the window is the engine setting `SIGNING_SECRET_ROTATION_WINDOW_H
 
 ## Where to go next
 
-- [Sending customer data](./sending-customer-data.md) describes the other signed delivery.
+- [Sending customer data](./sending-customer-data.md) and [Announcing a new customer](./announcing-a-new-customer.md) describe the other signed deliveries.
 - [Authentication](../api/authentication) lists who authenticates to the engine and how.
 - [Configuration](./configuration.md) lists the engine settings, including the rotation window.
