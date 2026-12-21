@@ -1,6 +1,6 @@
 # 0078. Sign every outbound notification with an organisation secret
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-18
 - **Tags:** security, api, webhooks, encryption, audit, persistence, admin-panel
 - **Supersedes:** —
