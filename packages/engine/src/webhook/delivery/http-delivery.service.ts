@@ -17,6 +17,8 @@ import { WebhookRepository } from '../webhook.repository';
  */
 type DeliveryFailureReason = 'delivery_failed' | 'signing';
 
+export type ResendOutcome = { delivered: boolean; entry: WebhookOutboxEntity };
+
 @Injectable()
 export class HttpDeliveryService {
   private readonly logger = new Logger(HttpDeliveryService.name);
@@ -87,6 +89,71 @@ export class HttpDeliveryService {
       attempt: claimedEntry.attempts,
       payload: claimedEntry.payload,
     });
+  }
+
+  /**
+   * One signed attempt at an undelivered (`ERROR`) notification. Never re-enters automatic retry:
+   * a failed attempt returns the row to `ERROR` with nothing scheduled. Returns `null` when the
+   * claim is lost (another resend won, or the row is no longer `ERROR`).
+   */
+  async resend(entry: WebhookOutboxEntity): Promise<ResendOutcome | null> {
+    const claimedEntry = await this.dataSource.transaction(async (manager) => {
+      const claimed = await this.webhookRepository.claimUndeliveredForResend(manager, entry.id);
+
+      if (claimed) {
+        await this.auditService?.logWebhook(manager, {
+          action: 'webhook.outbound_delivery_attempted',
+          resourceType: 'client_webhook_outbox',
+          resourceId: claimed.id,
+          metadata: {
+            onboardingId: claimed.onboardingId,
+            eventType: claimed.eventType,
+            attempt: claimed.attempts,
+            payload: claimed.payload,
+          },
+        });
+      }
+
+      return claimed;
+    });
+
+    if (!claimedEntry) {
+      return null;
+    }
+
+    const context = {
+      onboardingId: claimedEntry.onboardingId,
+      eventType: claimedEntry.eventType,
+      attempt: claimedEntry.attempts,
+      payload: claimedEntry.payload,
+    };
+
+    try {
+      await this.deliverHttp(claimedEntry);
+    } catch {
+      const failedEntry = await this.dataSource.transaction(async (manager) => {
+        const failed = await this.webhookRepository.markResendFailed(manager, claimedEntry.id);
+        if (failed) {
+          await this.auditService?.logWebhook(manager, {
+            action: 'webhook.outbound_delivery_failed',
+            resourceType: 'client_webhook_outbox',
+            resourceId: claimedEntry.id,
+            metadata: {
+              ...context,
+              status: failed.status.toLowerCase(),
+              reason: 'delivery_failed',
+            },
+          });
+        }
+        return failed;
+      });
+
+      return { delivered: false, entry: failedEntry ?? claimedEntry };
+    }
+
+    await this.markDelivered(claimedEntry.id, context);
+
+    return { delivered: true, entry: claimedEntry };
   }
 
   private async deliverHttp(entry: WebhookOutboxEntity): Promise<void> {

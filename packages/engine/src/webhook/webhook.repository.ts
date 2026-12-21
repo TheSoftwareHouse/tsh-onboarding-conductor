@@ -1,4 +1,10 @@
 import { EntityManager } from 'typeorm';
+import {
+  PaginatedResult,
+  paginateQueryBuilder,
+  resolvePaginationWindow,
+} from '../pagination/paginate';
+import { PaginationQueryDto } from '../pagination/pagination.query.dto';
 import { generateUuidV7 } from '../utils/uuid.util';
 import { WebhookEventPayload, WebhookEventType } from './webhook-event';
 import { WebhookOutboxEntity, WebhookOutboxStatus } from './entity/webhook-outbox.entity';
@@ -30,6 +36,7 @@ export class WebhookRepository {
       id: generateUuidV7(),
       onboardingId: input.onboardingId,
       organizationId: input.organizationId,
+      eventId: input.payload.event.id,
       eventType: input.eventType,
       endpointUrl: input.endpointUrl,
       payload: input.payload,
@@ -64,6 +71,7 @@ export class WebhookRepository {
         status: WebhookOutboxStatus.SENDING,
         attempts: () => 'attempts + 1',
         sendingStartedAt: () => DB_CLOCK_NOW_SQL,
+        lastAttemptedAt: () => DB_CLOCK_NOW_SQL,
         nextDeliveryAt: null,
       })
       .where('id = :id', { id: outboxId })
@@ -269,6 +277,90 @@ export class WebhookRepository {
       .execute();
 
     return (result.affected ?? 0) > 0;
+  }
+
+  /** Claims an `ERROR` row for one resend attempt; `null` when another resend won it. */
+  async claimUndeliveredForResend(
+    manager: EntityManager,
+    id: string,
+  ): Promise<WebhookOutboxEntity | null> {
+    const result = await manager
+      .getRepository(WebhookOutboxEntity)
+      .createQueryBuilder()
+      .update(WebhookOutboxEntity)
+      .set({
+        status: WebhookOutboxStatus.SENDING,
+        attempts: () => 'attempts + 1',
+        sendingStartedAt: () => DB_CLOCK_NOW_SQL,
+        lastAttemptedAt: () => DB_CLOCK_NOW_SQL,
+        nextDeliveryAt: null,
+      })
+      .where('id = :id', { id })
+      .andWhere('status = :status', { status: WebhookOutboxStatus.ERROR })
+      .returning('*')
+      .execute();
+
+    return WebhookOutboxEntity.createFromRaw(this.normalizeClaimedRaw(result.raw));
+  }
+
+  /**
+   * Returns a failed resend to `ERROR` with no retry scheduled, even when `attempts < max_attempts`
+   * (possible after a lease expiry): a resend is one attempt, never a way back into the retry loop.
+   */
+  async markResendFailed(manager: EntityManager, id: string): Promise<WebhookOutboxEntity | null> {
+    const result = await manager
+      .getRepository(WebhookOutboxEntity)
+      .createQueryBuilder()
+      .update(WebhookOutboxEntity)
+      .set({
+        status: WebhookOutboxStatus.ERROR,
+        sendingStartedAt: null,
+        nextDeliveryAt: null,
+      })
+      .where('id = :id', { id })
+      .andWhere('status = :status', { status: WebhookOutboxStatus.SENDING })
+      .returning('*')
+      .execute();
+
+    return WebhookOutboxEntity.createFromRaw(this.normalizeClaimedRaw(result.raw));
+  }
+
+  /** `ERROR` rows, newest attempt first; every organization when `organizationId` is `null`. */
+  async findUndeliveredPage(
+    manager: EntityManager,
+    organizationId: string | null,
+    query: PaginationQueryDto,
+  ): Promise<PaginatedResult<WebhookOutboxEntity>> {
+    const queryBuilder = manager
+      .getRepository(WebhookOutboxEntity)
+      .createQueryBuilder('outbox')
+      .where('outbox.status = :status', { status: WebhookOutboxStatus.ERROR });
+
+    if (organizationId !== null) {
+      queryBuilder.andWhere('outbox.organizationId = :organizationId', { organizationId });
+    }
+
+    queryBuilder
+      .orderBy('outbox.lastAttemptedAt', 'DESC', 'NULLS LAST')
+      .addOrderBy('outbox.id', 'ASC');
+
+    return paginateQueryBuilder(queryBuilder, resolvePaginationWindow(query));
+  }
+
+  async findUndeliveredByEventId(
+    manager: EntityManager,
+    organizationId: string | null,
+    eventId: string,
+  ): Promise<WebhookOutboxEntity | undefined> {
+    const row = await manager.getRepository(WebhookOutboxEntity).findOne({
+      where: {
+        eventId,
+        status: WebhookOutboxStatus.ERROR,
+        ...(organizationId === null ? {} : { organizationId }),
+      },
+    });
+
+    return row ?? undefined;
   }
 
   private calculateNextDelayMs(

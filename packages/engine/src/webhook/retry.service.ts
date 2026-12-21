@@ -3,6 +3,7 @@ import { ConfigService } from '@nestjs/config';
 import { DataSource } from 'typeorm';
 import { AuditService } from '../audit/audit.service';
 import { AppConfig, AppMode } from '../config/app.config';
+import { runBoundedConcurrently } from './run-bounded-concurrently';
 import { WebhookQueueService } from './webhook-queue.service';
 import { WebhookRepository } from './webhook.repository';
 
@@ -90,7 +91,7 @@ export class RetryService implements OnModuleInit, OnModuleDestroy {
 
     if (expiredIds.length > 0) {
       this.logger.warn(`CLIENT_WEBHOOK_OUTBOX_LEASES_EXPIRED count=${expiredIds.length}`);
-      await this.runBoundedConcurrently(expiredIds, (outboxId) =>
+      await runBoundedConcurrently(expiredIds, MAX_CONCURRENT_DELIVERIES, (outboxId) =>
         this.recordLeaseExpired(outboxId),
       );
     }
@@ -107,32 +108,9 @@ export class RetryService implements OnModuleInit, OnModuleDestroy {
       return;
     }
 
-    await this.runBoundedConcurrently(candidateIds, (outboxId) => this.enqueueDueWork(outboxId));
-  }
-
-  /**
-   * Runs `worker` over `items` with at most `MAX_CONCURRENT_DELIVERIES` operations in flight at
-   * once, so a large batch (a poll's due-work candidates, or a sweep's dead-lettered ids after a
-   * worker outage) cannot fan out one connection-pool acquisition per id.
-   */
-  private async runBoundedConcurrently<T>(
-    items: readonly T[],
-    worker: (item: T) => Promise<void>,
-  ): Promise<void> {
-    const inFlight = new Set<Promise<void>>();
-
-    for (const item of items) {
-      const operation = worker(item);
-
-      inFlight.add(operation);
-      operation.then(() => inFlight.delete(operation));
-
-      if (inFlight.size >= MAX_CONCURRENT_DELIVERIES) {
-        await Promise.race(inFlight);
-      }
-    }
-
-    await Promise.all(inFlight);
+    await runBoundedConcurrently(candidateIds, MAX_CONCURRENT_DELIVERIES, (outboxId) =>
+      this.enqueueDueWork(outboxId),
+    );
   }
 
   private async enqueueDueWork(outboxId: string): Promise<void> {

@@ -1270,6 +1270,89 @@ describe('AuditService', () => {
       expect(repository.insert.mock.calls[0][1].metadata).toEqual({});
     });
 
+    describe('logWebhookResend', () => {
+      const metadata = {
+        eventId: 'evt-1',
+        eventType: 'onboarding.state_changed',
+        onboardingId: 'onb-1',
+        delivered: false,
+      };
+
+      it('names the operator', async () => {
+        const { sut, repository, manager, dataSource } = createSut();
+
+        await sut.logWebhookResend(dataSource, {
+          actor: { type: 'operator', operatorId: 'operator-oid' },
+          outboxId: 'outbox-1',
+          metadata,
+        });
+
+        expect(repository.insert).toHaveBeenCalledWith(
+          manager,
+          expect.objectContaining({
+            actorType: 'operator',
+            actorId: 'operator-oid',
+            action: 'webhook.outbound_resend_requested',
+            entryType: 'success',
+            resourceType: 'client_webhook_outbox',
+            resourceId: 'outbox-1',
+            metadata,
+          }),
+        );
+      });
+
+      it('names the api key and copies its label', async () => {
+        const { sut, repository, dataSource } = createSut();
+
+        await sut.logWebhookResend(dataSource, {
+          actor: {
+            type: 'api_key',
+            key: { keyId: 'key-1', organizationId: 'org-1', name: 'Back end' },
+          },
+          outboxId: 'outbox-1',
+          metadata,
+        });
+
+        expect(repository.insert.mock.calls[0][1]).toEqual(
+          expect.objectContaining({
+            actorType: 'api_key',
+            actorId: 'key-1',
+            metadata: { ...metadata, apiKeyName: 'Back end' },
+          }),
+        );
+      });
+
+      it('files an anonymous actor under the unknown id and keeps the bulk marker', async () => {
+        const { sut, repository, dataSource } = createSut();
+
+        await sut.logWebhookResend(dataSource, {
+          actor: { type: 'anonymous' },
+          outboxId: 'outbox-1',
+          metadata: { ...metadata, bulk: true },
+        });
+
+        expect(repository.insert.mock.calls[0][1]).toEqual(
+          expect.objectContaining({
+            actorType: 'anonymous',
+            actorId: 'unknown',
+            metadata: { ...metadata, bulk: true },
+          }),
+        );
+      });
+
+      it('filters a payload-like or signature-like metadata key out', async () => {
+        const { sut, repository, dataSource } = createSut();
+
+        await sut.logWebhookResend(dataSource, {
+          actor: { type: 'operator', operatorId: 'operator-oid' },
+          outboxId: 'outbox-1',
+          metadata: { ...metadata, payload: { a: 1 }, signature: 'v1,leak' } as never,
+        });
+
+        expect(repository.insert.mock.calls[0][1].metadata).toEqual(metadata);
+      });
+    });
+
     it('rejects an action outside the signing-secret allowlist', async () => {
       const { sut, repository, manager } = createSut();
 

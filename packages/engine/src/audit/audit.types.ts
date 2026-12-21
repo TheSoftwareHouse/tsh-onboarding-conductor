@@ -84,6 +84,11 @@ export const WEBHOOK_ACTIONS = [
 
 export type WebhookAction = (typeof WEBHOOK_ACTIONS)[number];
 
+/** Someone asking for an undelivered notification to be sent again. */
+export const WEBHOOK_RESEND_ACTIONS = ['webhook.outbound_resend_requested'] as const;
+
+export type WebhookResendAuditAction = (typeof WEBHOOK_RESEND_ACTIONS)[number];
+
 /**
  * Access decisions on the admin read endpoints. Recorded for successes as well as refusals: the
  * question an auditor asks is usually "who read this data", which only the success rows answer.
@@ -341,6 +346,7 @@ export type AuditAction =
   | OnboardingTransitionAction
   | OnboardingRejectedAttemptAction
   | WebhookAction
+  | WebhookResendAuditAction
   | AdminAccessAction
   | ConnectorSettingsAuditAction
   | OrganizationSettingsAuditAction
@@ -400,6 +406,7 @@ export const AUDIT_ACTION_ENTRY_TYPES: Record<AuditAction, AuditEntryType> = {
   'webhook.outbound_notification_suppressed': 'observed',
   'webhook.outbound_notification_dropped': 'observed',
   'webhook.outbound_finalization_noop': 'observed',
+  'webhook.outbound_resend_requested': 'success',
 
   // Admin access decisions.
   'auth.access_granted': 'success',
@@ -728,6 +735,37 @@ export type SigningSecretAuditInput = {
   actorId: string;
   resourceId: string;
   metadata: SigningSecretAuditMetadata;
+};
+
+export const WEBHOOK_RESEND_RESOURCE_TYPE = 'client_webhook_outbox';
+
+/** The outbox row id is the `resourceId`. Ids, the event type and the key's label only, never a payload, header or signature. */
+export type WebhookResendAuditMetadata = {
+  eventId: string;
+  eventType: string;
+  onboardingId: string;
+  delivered: boolean;
+  apiKeyName?: string | null;
+  /** `true` when the row was written by "resend all". */
+  bulk?: true;
+};
+
+/**
+ * Who asked for a resend. The key is typed structurally so the audit module does not import
+ * `auth/`; it is `ConsumerApiKey`'s shape.
+ */
+export type ResendActor =
+  | { type: 'operator'; operatorId: string }
+  | {
+      type: 'api_key';
+      key: { keyId: string; organizationId: string; name: string | null };
+    }
+  | { type: 'anonymous' };
+
+export type WebhookResendAuditInput = {
+  actor: ResendActor;
+  outboxId: string;
+  metadata: WebhookResendAuditMetadata;
 };
 
 export const WORKFLOW_RESOURCE_TYPE = 'workflow';

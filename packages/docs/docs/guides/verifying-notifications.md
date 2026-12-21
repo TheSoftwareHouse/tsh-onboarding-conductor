@@ -136,5 +136,6 @@ The length of the window is the engine setting `SIGNING_SECRET_ROTATION_WINDOW_H
 ## Where to go next
 
 - [Sending customer data](./sending-customer-data.md) and [Announcing a new customer](./announcing-a-new-customer.md) describe the other signed deliveries.
+- [Resending notifications](./resending-notifications.md) sends a notification again after the Conductor gave up delivering it.
 - [Authentication](../api/authentication) lists who authenticates to the engine and how.
 - [Configuration](./configuration.md) lists the engine settings, including the rotation window.

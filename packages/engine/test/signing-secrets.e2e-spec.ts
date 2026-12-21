@@ -270,10 +270,10 @@ describe('signed outbound notifications (e2e)', () => {
 
     await query(
       `INSERT INTO client_webhook_outbox (
-         id, onboarding_id, organization_id, event_type, endpoint_url, payload, status, attempts,
-         max_attempts, base_delay_ms, backoff_multiplier, max_backoff_ms, next_delivery_at,
-         created_at, updated_at
-       ) VALUES ($1, $2, $3, $4, $5, $6::jsonb, 'PENDING', 0, 5, $7, 2, 300000,
+         id, onboarding_id, organization_id, event_id, event_type, endpoint_url, payload, status,
+         attempts, max_attempts, base_delay_ms, backoff_multiplier, max_backoff_ms,
+         next_delivery_at, created_at, updated_at
+       ) VALUES ($1, $2, $3, ($6::jsonb->'event'->>'id')::uuid, $4, $5, $6::jsonb, 'PENDING', 0, 5, $7, 2, 300000,
          NOW() - INTERVAL '1 second', NOW(), NOW())`,
       [
         outboxId,

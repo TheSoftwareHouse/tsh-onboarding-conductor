@@ -137,6 +137,7 @@ describe('OpenAPI document', () => {
         'GET /v1/admin/customers/{id}/data',
         'GET /v1/admin/customers/{id}/onboardings',
         'GET /v1/admin/encryption',
+        'GET /v1/admin/notifications/undelivered',
         'GET /v1/admin/organization/settings',
         'GET /v1/admin/organization/signing-secret',
         'GET /v1/admin/session',
@@ -148,6 +149,7 @@ describe('OpenAPI document', () => {
         'GET /v1/admin/workflows/{workflowId}/versions/{version}',
         'GET /v1/admin/workflows/{workflowId}/versions/{version}/document',
         'GET /v1/health/live',
+        'GET /v1/notifications/undelivered',
         'GET /v1/onboardings',
         'GET /v1/onboardings/export',
         'GET /v1/onboardings/{id}',
@@ -165,11 +167,14 @@ describe('OpenAPI document', () => {
         'POST /v1/admin/agreements',
         'POST /v1/admin/encryption/keys',
         'POST /v1/admin/encryption/reencryption',
+        'POST /v1/admin/notifications/undelivered/resend',
+        'POST /v1/admin/notifications/undelivered/{eventId}/resend',
         'POST /v1/admin/organization/signing-secret/reveal',
         'POST /v1/admin/organization/signing-secret/rotate',
         'POST /v1/admin/workflows',
         'POST /v1/admin/workflows/compile',
         'POST /v1/admin/workflows/{workflowId}/versions/{version}/publish',
+        'POST /v1/notifications/undelivered/{eventId}/resend',
         'POST /v1/onboardings',
         'POST /v1/onboardings/{id}/documents',
         'POST /v1/onboardings/{id}/documents/{documentId}/complete',
@@ -243,12 +248,14 @@ describe('OpenAPI document', () => {
     }
   });
 
-  it('requires the session cookie on every admin operation, the API key on every onboarding-flow operation and nothing on the rest', () => {
+  it('requires the session cookie on every admin operation, the API key on every onboarding-flow and notifications operation and nothing on the rest', () => {
     for (const { method, path, operation } of operations) {
       const where = `${method.toUpperCase()} ${path}`;
       const tags = operation.tags ?? [];
       const admin = tags.some((tag) => tag.startsWith('Admin:'));
-      const flow = tags.includes(API_TAGS.onboardingFlow.name);
+      const flow = tags.some(
+        (tag) => tag === API_TAGS.onboardingFlow.name || tag === API_TAGS.notifications.name,
+      );
       const expected = admin
         ? [{ [ADMIN_SESSION_AUTH]: [] }]
         : flow

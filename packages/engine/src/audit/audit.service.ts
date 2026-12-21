@@ -37,6 +37,8 @@ import {
   ONBOARDING_REJECTED_ATTEMPT_ACTION,
   PENDING_CONNECTOR_ACTIONS,
   WEBHOOK_ACTIONS,
+  WEBHOOK_RESEND_ACTIONS,
+  WEBHOOK_RESEND_RESOURCE_TYPE,
   WORKFLOW_DRAFT_AUDIT_ACTIONS,
   WORKFLOW_VERSION_AUDIT_RESOURCE_TYPE,
   type AdminAccessAction,
@@ -69,6 +71,9 @@ import {
   type OrganizationSettingsAuditAction,
   type OrganizationSettingsAuditInput,
   type OrganizationSettingsAuditMetadata,
+  type WebhookResendAuditAction,
+  type WebhookResendAuditInput,
+  type WebhookResendAuditMetadata,
   type SigningSecretAuditAction,
   type SigningSecretAuditInput,
   type SigningSecretAuditMetadata,
@@ -386,6 +391,35 @@ export class AuditService {
       hashPrev: null,
       hashSelf: null,
     });
+  }
+
+  /**
+   * Records one request to send an undelivered notification again, after the attempt it made.
+   *
+   * Writes in its own transaction: the attempt already happened. The actor is the operator, the
+   * API key (its label is copied into the metadata, since revoking deletes the key) or, with
+   * consumer auth off, anonymous. Metadata is allowlisted; never a payload, header or signature.
+   */
+  async logWebhookResend(dataSource: DataSource, input: WebhookResendAuditInput): Promise<unknown> {
+    const { actor } = input;
+    const metadata: WebhookResendAuditMetadata =
+      actor.type === 'api_key' ? { ...input.metadata, apiKeyName: actor.key.name } : input.metadata;
+
+    return dataSource.transaction((manager) =>
+      this.repository.insert(manager, {
+        actorType: actor.type,
+        actorId: this.resolveResendActorId(actor),
+        action: 'webhook.outbound_resend_requested',
+        entryType: getAuditEntryType('webhook.outbound_resend_requested'),
+        resourceType: WEBHOOK_RESEND_RESOURCE_TYPE,
+        resourceId: input.outboxId,
+        metadata: this.filterWebhookResendMetadata(metadata),
+        before: null,
+        after: null,
+        hashPrev: null,
+        hashSelf: null,
+      }),
+    );
   }
 
   /**
@@ -1037,6 +1071,10 @@ export class AuditService {
       return this.filterSigningSecretMetadata(metadata as SigningSecretAuditMetadata);
     }
 
+    if (action !== undefined && this.isWebhookResendAction(action)) {
+      return this.filterWebhookResendMetadata(metadata as WebhookResendAuditMetadata);
+    }
+
     if (action !== undefined && this.isWorkflowAction(action)) {
       return this.filterWorkflowMetadata(metadata as WorkflowConnectorSelectionAuditMetadata);
     }
@@ -1241,6 +1279,31 @@ export class AuditService {
     metadata: OrganizationSettingsAuditMetadata,
   ): OrganizationSettingsAuditMetadata {
     return { setting: metadata.setting, from: metadata.from, to: metadata.to };
+  }
+
+  private resolveResendActorId(actor: WebhookResendAuditInput['actor']): string {
+    switch (actor.type) {
+      case 'operator':
+        return actor.operatorId === '' ? ADMIN_ACCESS_UNKNOWN_ACTOR : actor.operatorId;
+      case 'api_key':
+        return actor.key.keyId;
+      case 'anonymous':
+        return ADMIN_ACCESS_UNKNOWN_ACTOR;
+    }
+  }
+
+  /** Allowlists resend metadata on the way in and again on the way out. */
+  private filterWebhookResendMetadata(
+    metadata: WebhookResendAuditMetadata,
+  ): WebhookResendAuditMetadata {
+    return {
+      eventId: metadata.eventId,
+      eventType: metadata.eventType,
+      onboardingId: metadata.onboardingId,
+      delivered: metadata.delivered,
+      ...(metadata.apiKeyName === undefined ? {} : { apiKeyName: metadata.apiKeyName }),
+      ...(metadata.bulk === undefined ? {} : { bulk: metadata.bulk }),
+    };
   }
 
   /** Allowlists signing-secret metadata on the way in and again on the way out. */
@@ -1721,6 +1784,10 @@ export class AuditService {
 
   private isOrganizationSettingsAction(action: string): action is OrganizationSettingsAuditAction {
     return isAuditAction(ORGANIZATION_SETTINGS_ACTIONS, action);
+  }
+
+  private isWebhookResendAction(action: string): action is WebhookResendAuditAction {
+    return isAuditAction(WEBHOOK_RESEND_ACTIONS, action);
   }
 
   private isSigningSecretAction(action: string): action is SigningSecretAuditAction {

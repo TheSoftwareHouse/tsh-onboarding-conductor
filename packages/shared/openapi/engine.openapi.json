@@ -9860,6 +9860,637 @@
           "Provider callbacks"
         ]
       }
+    },
+    "/v1/notifications/undelivered": {
+      "get": {
+        "description": "One page of the notifications the Conductor gave up delivering to the organization, newest last attempt first.",
+        "operationId": "listUndeliveredNotifications",
+        "parameters": [
+          {
+            "name": "page",
+            "required": false,
+            "in": "query",
+            "description": "The page to read, counted from 1.",
+            "schema": {
+              "minimum": 1,
+              "default": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "name": "limit",
+            "required": false,
+            "in": "query",
+            "description": "Rows per page.",
+            "schema": {
+              "minimum": 1,
+              "maximum": 100,
+              "default": 20,
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "One page of undelivered notifications.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ListUndeliveredNotificationsResponseDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The body or query violates its declared shape; `message` names each violated rule.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NestHttpError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`API_KEY_REQUIRED`: The call carries no valid organization API key: it is missing, unknown, revoked or disabled.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ApiError"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "API_KEY_REQUIRED"
+                          ]
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`AUTH_UNAVAILABLE`: The auth store could not be reached, so the session was never judged. Retry.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ApiError"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "AUTH_UNAVAILABLE"
+                          ]
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "consumerApiKey": []
+          }
+        ],
+        "summary": "List undelivered notifications",
+        "tags": [
+          "Notifications"
+        ]
+      }
+    },
+    "/v1/notifications/undelivered/{eventId}/resend": {
+      "post": {
+        "description": "Makes one signed attempt now, with the same `webhook-id`, and answers with its outcome. A failed attempt answers `200` with `delivered: false` and keeps the notification on the list; it never re-enters automatic retry. Audited as `webhook.outbound_resend_requested`.",
+        "operationId": "resendUndeliveredNotification",
+        "parameters": [
+          {
+            "name": "eventId",
+            "required": true,
+            "in": "path",
+            "description": "The notification's event ID.",
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The outcome of the attempt.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotificationResendResponseDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The body or query violates its declared shape; `message` names each violated rule.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NestHttpError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`API_KEY_REQUIRED`: The call carries no valid organization API key: it is missing, unknown, revoked or disabled.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ApiError"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "API_KEY_REQUIRED"
+                          ]
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`UNDELIVERED_NOTIFICATION_NOT_FOUND`: No undelivered notification has this event ID in the organization: the ID is unknown, belongs to another organization's notification, was already delivered, or is being sent right now.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ApiError"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "UNDELIVERED_NOTIFICATION_NOT_FOUND"
+                          ]
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`AUTH_UNAVAILABLE`: The auth store could not be reached, so the session was never judged. Retry.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ApiError"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "AUTH_UNAVAILABLE"
+                          ]
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "consumerApiKey": []
+          }
+        ],
+        "summary": "Resend one undelivered notification",
+        "tags": [
+          "Notifications"
+        ]
+      }
+    },
+    "/v1/admin/notifications/undelivered": {
+      "get": {
+        "description": "One page of the notifications the Conductor gave up delivering, newest last attempt first.",
+        "operationId": "listAdminUndeliveredNotifications",
+        "parameters": [
+          {
+            "name": "page",
+            "required": false,
+            "in": "query",
+            "description": "The page to read, counted from 1.",
+            "schema": {
+              "minimum": 1,
+              "default": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "name": "limit",
+            "required": false,
+            "in": "query",
+            "description": "Rows per page.",
+            "schema": {
+              "minimum": 1,
+              "maximum": 100,
+              "default": 20,
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "One page of undelivered notifications.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ListUndeliveredNotificationsResponseDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The body or query violates its declared shape; `message` names each violated rule.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NestHttpError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`ADMIN_SESSION_REQUIRED`: There is no valid admin session; sign in again.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ApiError"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "ADMIN_SESSION_REQUIRED"
+                          ]
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`ADMIN_ORIGIN_REFUSED`: A write sent from a page on another origin. The session cookie travels with any same-site request, so the origin is what tells the panel's own write from a forged one.\n\n`ADMIN_PERMISSION_MISSING`: The session is valid but neither the platform role nor the active organization grants the permission this route needs; signing in again cannot fix this.\n\n`ADMIN_PASSWORD_CHANGE_REQUIRED`: The operator signed in with a password they did not choose and must replace it before anything else.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ApiError"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "ADMIN_ORIGIN_REFUSED",
+                            "ADMIN_PERMISSION_MISSING",
+                            "ADMIN_PASSWORD_CHANGE_REQUIRED"
+                          ]
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`AUTH_UNAVAILABLE`: The auth store could not be reached, so the session was never judged. Retry.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ApiError"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "AUTH_UNAVAILABLE"
+                          ]
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "adminSession": []
+          }
+        ],
+        "summary": "List the organization's undelivered notifications",
+        "tags": [
+          "Admin: notifications"
+        ]
+      }
+    },
+    "/v1/admin/notifications/undelivered/resend": {
+      "post": {
+        "description": "Makes one signed attempt at each of the 100 most recent undelivered notifications and answers with the counts and the notifications that failed again. More stay on the list; call again for them. Each attempt is audited as `webhook.outbound_resend_requested` with `bulk: true`.",
+        "operationId": "resendAllUndeliveredNotifications",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "How many attempts were made and delivered, and what is still undelivered.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotificationResendAllResponseDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`ADMIN_SESSION_REQUIRED`: There is no valid admin session; sign in again.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ApiError"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "ADMIN_SESSION_REQUIRED"
+                          ]
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`ADMIN_ORIGIN_REFUSED`: A write sent from a page on another origin. The session cookie travels with any same-site request, so the origin is what tells the panel's own write from a forged one.\n\n`ADMIN_PERMISSION_MISSING`: The session is valid but neither the platform role nor the active organization grants the permission this route needs; signing in again cannot fix this.\n\n`ADMIN_PASSWORD_CHANGE_REQUIRED`: The operator signed in with a password they did not choose and must replace it before anything else.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ApiError"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "ADMIN_ORIGIN_REFUSED",
+                            "ADMIN_PERMISSION_MISSING",
+                            "ADMIN_PASSWORD_CHANGE_REQUIRED"
+                          ]
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`AUTH_UNAVAILABLE`: The auth store could not be reached, so the session was never judged. Retry.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ApiError"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "AUTH_UNAVAILABLE"
+                          ]
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "adminSession": []
+          }
+        ],
+        "summary": "Resend the most recent undelivered notifications",
+        "tags": [
+          "Admin: notifications"
+        ]
+      }
+    },
+    "/v1/admin/notifications/undelivered/{eventId}/resend": {
+      "post": {
+        "description": "Makes one signed attempt now, with the same `webhook-id`, and answers with its outcome. A failed attempt answers `200` with `delivered: false` and keeps the notification on the list. Audited as `webhook.outbound_resend_requested`.",
+        "operationId": "resendAdminUndeliveredNotification",
+        "parameters": [
+          {
+            "name": "eventId",
+            "required": true,
+            "in": "path",
+            "description": "The notification's event ID.",
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The outcome of the attempt.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotificationResendResponseDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The body or query violates its declared shape; `message` names each violated rule.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NestHttpError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`ADMIN_SESSION_REQUIRED`: There is no valid admin session; sign in again.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ApiError"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "ADMIN_SESSION_REQUIRED"
+                          ]
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`ADMIN_ORIGIN_REFUSED`: A write sent from a page on another origin. The session cookie travels with any same-site request, so the origin is what tells the panel's own write from a forged one.\n\n`ADMIN_PERMISSION_MISSING`: The session is valid but neither the platform role nor the active organization grants the permission this route needs; signing in again cannot fix this.\n\n`ADMIN_PASSWORD_CHANGE_REQUIRED`: The operator signed in with a password they did not choose and must replace it before anything else.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ApiError"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "ADMIN_ORIGIN_REFUSED",
+                            "ADMIN_PERMISSION_MISSING",
+                            "ADMIN_PASSWORD_CHANGE_REQUIRED"
+                          ]
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`UNDELIVERED_NOTIFICATION_NOT_FOUND`: No undelivered notification has this event ID in the organization: the ID is unknown, belongs to another organization's notification, was already delivered, or is being sent right now.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ApiError"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "UNDELIVERED_NOTIFICATION_NOT_FOUND"
+                          ]
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`AUTH_UNAVAILABLE`: The auth store could not be reached, so the session was never judged. Retry.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ApiError"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "AUTH_UNAVAILABLE"
+                          ]
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "adminSession": []
+          }
+        ],
+        "summary": "Resend one of the organization's undelivered notifications",
+        "tags": [
+          "Admin: notifications"
+        ]
+      }
     }
   },
   "info": {
@@ -9880,6 +10511,10 @@
     {
       "name": "Onboarding flow",
       "description": "The end customer's own onboarding: start it, read the step to render, submit that step's data, upload the documents a step asks for and accept an agreement version it owes. These routes are for the consumer's backend or BFF, never a browser: send the organization's API key in `x-api-key`. An onboarding is reachable only with the key of its organization. With `ADMIN_AUTH_ENABLED=false` the key is not checked outside production."
+    },
+    {
+      "name": "Notifications",
+      "description": "The organization's undelivered notifications, the ones the Conductor gave up delivering: list them and resend one. These routes are for the consumer's backend, never a browser: send the organization's API key in `x-api-key`. A notification is reachable only with the key of its organization. With `ADMIN_AUTH_ENABLED=false` the key is not checked outside production."
     },
     {
       "name": "Admin: manual review",
@@ -9908,6 +10543,10 @@
     {
       "name": "Admin: signing secret",
       "description": "The secret that signs the organization's outbound notifications: read its metadata, reveal its value and rotate it. Revealing and rotating are audited. Requires an operator session."
+    },
+    {
+      "name": "Admin: notifications",
+      "description": "The notifications the Conductor gave up delivering: list them, resend one and resend all. Each attempt is audited. Requires an operator session."
     },
     {
       "name": "Admin: businesses",
@@ -13688,6 +14327,138 @@
         },
         "required": [
           "localRecord"
+        ]
+      },
+      "NotificationRecordResponseDto": {
+        "type": "object",
+        "properties": {
+          "type": {
+            "type": "string",
+            "enum": [
+              "onboarding"
+            ],
+            "description": "The kind of record the notification is about."
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The record's id."
+          }
+        },
+        "required": [
+          "type",
+          "id"
+        ]
+      },
+      "UndeliveredNotificationResponseDto": {
+        "type": "object",
+        "properties": {
+          "eventId": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The notification's event ID, the `webhook-id` of every delivery attempt."
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "onboarding.state_changed"
+            ],
+            "description": "The type of the event."
+          },
+          "record": {
+            "$ref": "#/components/schemas/NotificationRecordResponseDto"
+          },
+          "lastAttemptedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When the latest delivery attempt started; `null` if none was recorded.",
+            "example": "2026-12-21T10:00:00.000Z"
+          },
+          "attempts": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Delivery attempts made so far."
+          }
+        },
+        "required": [
+          "eventId",
+          "type",
+          "record",
+          "lastAttemptedAt",
+          "attempts"
+        ]
+      },
+      "ListUndeliveredNotificationsResponseDto": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/UndeliveredNotificationResponseDto"
+            }
+          },
+          "meta": {
+            "$ref": "#/components/schemas/PaginatedMetaResponseDto"
+          }
+        },
+        "required": [
+          "items",
+          "meta"
+        ]
+      },
+      "NotificationResendResponseDto": {
+        "type": "object",
+        "properties": {
+          "eventId": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The notification's event ID."
+          },
+          "delivered": {
+            "type": "boolean",
+            "description": "Whether the receiver accepted the attempt. `false` keeps the notification on the undelivered list."
+          },
+          "lastAttemptedAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When this attempt started.",
+            "example": "2026-12-21T10:00:00.000Z"
+          }
+        },
+        "required": [
+          "eventId",
+          "delivered",
+          "lastAttemptedAt"
+        ]
+      },
+      "NotificationResendAllResponseDto": {
+        "type": "object",
+        "properties": {
+          "attempted": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Notifications a resend was attempted for. One whose claim a concurrent resend won is not counted."
+          },
+          "delivered": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Attempts the receiver accepted."
+          },
+          "stillUndelivered": {
+            "description": "The notifications that failed again and are still undelivered.",
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/UndeliveredNotificationResponseDto"
+            }
+          }
+        },
+        "required": [
+          "attempted",
+          "delivered",
+          "stillUndelivered"
         ]
       },
       "ApiError": {

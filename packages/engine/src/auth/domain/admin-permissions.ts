@@ -11,6 +11,7 @@ export const ADMIN_PERMISSION_STATEMENTS = {
   business: ['read'],
   apiKey: ['create', 'read', 'update', 'delete'],
   signingSecret: ['read', 'write'],
+  notification: ['read', 'resend'],
 } as const;
 
 export type AdminResource = keyof typeof ADMIN_PERMISSION_STATEMENTS;
@@ -44,6 +45,7 @@ export const ORGANIZATION_ROLE_PERMISSIONS: Record<OrganizationRole, AdminStatem
     business: ['read'],
     apiKey: [],
     signingSecret: [],
+    notification: [],
   },
 };
 

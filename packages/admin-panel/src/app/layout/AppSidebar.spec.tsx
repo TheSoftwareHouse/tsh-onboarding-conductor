@@ -116,6 +116,7 @@ describe('AppSidebar', () => {
       'Connectors',
       'Encryption',
       'Organization',
+      'Undelivered notifications',
       'Users',
       'Organizations',
       'Account',
