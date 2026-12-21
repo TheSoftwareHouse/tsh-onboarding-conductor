@@ -43,6 +43,10 @@ export class WebhookOutboxEntity {
   })
   organization!: OrganizationEntity;
 
+  /** The event's own id (`payload.event.id`), the `webhook-id` an integrator holds. */
+  @Column({ name: 'event_id', type: 'uuid' })
+  eventId!: string;
+
   @Column({ name: 'event_type', type: 'varchar', length: 64 })
   eventType!: WebhookEventType;
 
@@ -76,6 +80,10 @@ export class WebhookOutboxEntity {
   @Column({ name: 'sending_started_at', type: 'timestamptz', nullable: true })
   sendingStartedAt!: Date | null;
 
+  /** Start of the latest attempt, first delivery or resend; null until one was made. */
+  @Column({ name: 'last_attempted_at', type: 'timestamptz', nullable: true })
+  lastAttemptedAt!: Date | null;
+
   @CreateDateColumn({ name: 'created_at', type: 'timestamptz' })
   createdAt!: Date;
 
@@ -100,6 +108,9 @@ export class WebhookOutboxEntity {
     }
     if (raw.organization_id !== undefined) {
       entity.organizationId = raw.organization_id as string;
+    }
+    if (raw.event_id !== undefined) {
+      entity.eventId = raw.event_id as string;
     }
     if (raw.event_type !== undefined) {
       entity.eventType = raw.event_type as WebhookEventType;
@@ -133,6 +144,9 @@ export class WebhookOutboxEntity {
     }
     if (raw.sending_started_at !== undefined) {
       entity.sendingStartedAt = raw.sending_started_at as Date | null;
+    }
+    if (raw.last_attempted_at !== undefined) {
+      entity.lastAttemptedAt = raw.last_attempted_at as Date | null;
     }
     if (raw.created_at !== undefined) {
       entity.createdAt = raw.created_at as Date;

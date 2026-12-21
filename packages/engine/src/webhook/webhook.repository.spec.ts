@@ -88,6 +88,7 @@ describe('WebhookRepository', () => {
     expect(harness.repositoryMock.create).toHaveBeenCalledWith(
       expect.objectContaining({
         organizationId: '01912345-6789-7abc-8def-0123456789cc',
+        eventId: createPayload().event.id,
         id: expect.stringMatching(
           /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/,
         ),
@@ -164,6 +165,7 @@ describe('WebhookRepository', () => {
       status: WebhookOutboxStatus.SENDING,
       attempts: expect.any(Function),
       sendingStartedAt: expect.any(Function),
+      lastAttemptedAt: expect.any(Function),
       nextDeliveryAt: null,
     });
     expect(harness.queryBuilderMock.where).toHaveBeenCalledWith('id = :id', {
@@ -478,5 +480,114 @@ describe('WebhookRepository', () => {
     );
 
     expect(wasNotUpdated).toBe(false);
+  });
+
+  it('claims only ERROR rows for a resend and stamps the attempt', async () => {
+    const harness = createHarness();
+    (harness.queryBuilderMock.execute as jest.Mock).mockResolvedValueOnce({
+      raw: [{ id: 'outbox-1', status: WebhookOutboxStatus.SENDING, attempts: 6 }],
+    });
+
+    const claimed = await harness.sut.claimUndeliveredForResend(harness.manager, 'outbox-1');
+
+    expect(harness.queryBuilderMock.set).toHaveBeenCalledWith({
+      status: WebhookOutboxStatus.SENDING,
+      attempts: expect.any(Function),
+      sendingStartedAt: expect.any(Function),
+      lastAttemptedAt: expect.any(Function),
+      nextDeliveryAt: null,
+    });
+    expect(harness.queryBuilderMock.where).toHaveBeenCalledWith('id = :id', { id: 'outbox-1' });
+    expect(harness.queryBuilderMock.andWhere).toHaveBeenCalledWith('status = :status', {
+      status: WebhookOutboxStatus.ERROR,
+    });
+    expect(claimed).toEqual(expect.objectContaining({ id: 'outbox-1', attempts: 6 }));
+
+    (harness.queryBuilderMock.execute as jest.Mock).mockResolvedValueOnce({ raw: [] });
+
+    expect(await harness.sut.claimUndeliveredForResend(harness.manager, 'outbox-1')).toBeNull();
+  });
+
+  it('returns a failed resend to ERROR with no retry scheduled, whatever the attempts left', async () => {
+    const harness = createHarness();
+    (harness.queryBuilderMock.execute as jest.Mock).mockResolvedValueOnce({
+      raw: [{ id: 'outbox-1', status: WebhookOutboxStatus.ERROR, attempts: 2, max_attempts: 5 }],
+    });
+
+    const failed = await harness.sut.markResendFailed(harness.manager, 'outbox-1');
+
+    expect(harness.queryBuilderMock.set).toHaveBeenCalledWith({
+      status: WebhookOutboxStatus.ERROR,
+      sendingStartedAt: null,
+      nextDeliveryAt: null,
+    });
+    expect(harness.queryBuilderMock.andWhere).toHaveBeenCalledWith('status = :status', {
+      status: WebhookOutboxStatus.SENDING,
+    });
+    expect(failed).toEqual(expect.objectContaining({ status: WebhookOutboxStatus.ERROR }));
+  });
+
+  it('finds an undelivered row by event id, scoped to an organization when given one', async () => {
+    const harness = createHarness();
+    const row = Object.assign(new WebhookOutboxEntity(), { id: 'outbox-1' });
+    (harness.repositoryMock.findOne as jest.Mock).mockResolvedValueOnce(row);
+
+    expect(await harness.sut.findUndeliveredByEventId(harness.manager, 'org-1', 'event-1')).toBe(
+      row,
+    );
+    expect(harness.repositoryMock.findOne).toHaveBeenCalledWith({
+      where: { eventId: 'event-1', status: WebhookOutboxStatus.ERROR, organizationId: 'org-1' },
+    });
+
+    (harness.repositoryMock.findOne as jest.Mock).mockResolvedValueOnce(null);
+
+    expect(
+      await harness.sut.findUndeliveredByEventId(harness.manager, null, 'event-1'),
+    ).toBeUndefined();
+    expect(harness.repositoryMock.findOne).toHaveBeenLastCalledWith({
+      where: { eventId: 'event-1', status: WebhookOutboxStatus.ERROR },
+    });
+  });
+
+  it('pages ERROR rows newest attempt first, narrowed to an organization when given one', async () => {
+    const harness = createHarness();
+    const rows = [Object.assign(new WebhookOutboxEntity(), { id: 'outbox-1' })];
+    const queryBuilder = {
+      where: jest.fn().mockReturnThis(),
+      andWhere: jest.fn().mockReturnThis(),
+      orderBy: jest.fn().mockReturnThis(),
+      addOrderBy: jest.fn().mockReturnThis(),
+      skip: jest.fn().mockReturnThis(),
+      take: jest.fn().mockReturnThis(),
+      clone: jest.fn().mockReturnThis(),
+      getCount: jest.fn().mockResolvedValue(21),
+      getMany: jest.fn().mockResolvedValue(rows),
+    };
+    (harness.repositoryMock.createQueryBuilder as jest.Mock).mockReturnValue(queryBuilder);
+
+    const page = await harness.sut.findUndeliveredPage(harness.manager, 'org-1', {
+      page: 2,
+      limit: 10,
+    });
+
+    expect(queryBuilder.where).toHaveBeenCalledWith('outbox.status = :status', {
+      status: WebhookOutboxStatus.ERROR,
+    });
+    expect(queryBuilder.andWhere).toHaveBeenCalledWith('outbox.organizationId = :organizationId', {
+      organizationId: 'org-1',
+    });
+    expect(queryBuilder.orderBy).toHaveBeenCalledWith(
+      'outbox.lastAttemptedAt',
+      'DESC',
+      'NULLS LAST',
+    );
+    expect(queryBuilder.addOrderBy).toHaveBeenCalledWith('outbox.id', 'ASC');
+    expect(queryBuilder.skip).toHaveBeenCalledWith(10);
+    expect(page).toEqual({ items: rows, total: 21, page: 2, limit: 10, totalPages: 3 });
+
+    queryBuilder.andWhere.mockClear();
+    await harness.sut.findUndeliveredPage(harness.manager, null, { page: 1, limit: 10 });
+
+    expect(queryBuilder.andWhere).not.toHaveBeenCalled();
   });
 });

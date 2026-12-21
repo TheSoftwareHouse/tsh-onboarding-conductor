@@ -32,6 +32,12 @@ import { WebhookService } from './webhook.service';
     ClientWebhookUrlResolver,
     RetryService,
   ],
-  exports: [WebhookRepository, WebhookService, WebhookQueueService, ClientWebhookUrlResolver],
+  exports: [
+    WebhookRepository,
+    WebhookService,
+    WebhookQueueService,
+    HttpDeliveryService,
+    ClientWebhookUrlResolver,
+  ],
 })
 export class WebhookModule {}

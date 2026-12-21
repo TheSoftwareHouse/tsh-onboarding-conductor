@@ -2914,6 +2914,32 @@ Claiming is a single conditional `UPDATE … WHERE status = 'PENDING' … RETURN
 cannot both claim a row. On failure `finalizeFailedClaimFromSending` either schedules the next
 attempt with exponential backoff or terminalizes to `ERROR` once `attempts >= max_attempts`.
 
+### Undelivered notifications and resend
+
+[0079](decisions/0079-list-and-resend-undelivered-notifications.md). **Undelivered** is
+`status = 'ERROR'`: the last of five attempts failed, or `RetryService.expireStaleLeases` abandoned a
+stale `SENDING` lease. No status is added. Migration `0023` adds two columns to
+`client_webhook_outbox`: `event_id` (uuid, `NOT NULL`, unique, copied from `payload.event.id` by
+`createPending`) and `last_attempted_at` (set to the database clock by every claim, so it is the
+start of the latest attempt). The partial index `idx_client_webhook_outbox_undelivered` serves the
+list.
+
+`HttpDeliveryService.resend` makes exactly one attempt. `claimUndeliveredForResend` moves the row
+`ERROR → SENDING` with `attempts + 1` in one statement, and a lost claim returns `null`. The send is
+the unchanged `deliverHttp`, so it carries the same `webhook-id`, a fresh `webhook-timestamp` and a
+new signature. Success takes the `markDelivered` path. Failure calls `markResendFailed`
+(`SENDING → ERROR`, `next_delivery_at = null`), not `finalizeFailedClaimFromSending`, which would
+return a row with `attempts < max_attempts` to automatic retry. The outcome is returned, not thrown:
+a failed delivery is a normal answer to a resend request. The per-attempt
+`webhook.outbound_delivery_*` audit rows are kept.
+
+`UndeliveredNotificationsService` (`src/undelivered-notifications/`) lists, resends one and resends
+all. Resend-all takes the 100 most recent `ERROR` rows of the organisation (`RESEND_ALL_LIMIT`, one
+page, so one request stays well inside HTTP timeouts when the receiver is down) and resends them with the
+concurrency of `WEBHOOK_OUTBOX_QUEUE_CONCURRENCY`, through `runBoundedConcurrently`
+(`src/webhook/run-bounded-concurrently.ts`, shared with `RetryService`). A row whose claim a
+concurrent resend won counts as neither attempted nor delivered. The routes are in §11.
+
 Two mechanisms drive work:
 
 - **`WebhookQueueService`** — BullMQ over Redis, jobs are pure wake-ups (`{outboxId}`, `attempts: 1`).
@@ -3067,6 +3093,15 @@ and `signing_secret.rotated` (the admin), each with entry type `success` and fil
 the others (`SIGNING_SECRET_ACTIONS`, `filterSigningSecretMetadata`) and written by
 `AuditService.logSigningSecret` in its own transaction after the secret write commits. Metadata holds
 `previousExpiresAt` only, never a secret, signature or envelope.
+
+A resend of an undelivered notification (§6) records `webhook.outbound_resend_requested` with entry type
+`success`, filed under resource type `client_webhook_outbox` with `resourceId` the outbox row's id,
+one row per notification resent, including each one in "resend all". The family is allowlisted
+(`WEBHOOK_RESEND_ACTIONS`) and written by `AuditService.logWebhookResend` in its own transaction after
+the attempt. The actor is the operator, the API key (actor type `api_key`, `actorId` the key id,
+`apiKeyName` in metadata) or anonymous when consumer auth is off. Metadata allows `eventId`,
+`eventType`, `onboardingId`, `delivered`, `apiKeyName` and `bulk`, never a payload, header or
+signature.
 
 A runtime connector selection (§2) records `workflow.connector_selected` on a `PUT` and
 `workflow.connector_selection_cleared` on a `DELETE` of `/v1/admin/workflows/:workflowId/steps/:stepName/connector`,
@@ -4061,6 +4096,7 @@ organization plugin's access control:
 | `business`      | `read`                               |
 | `apiKey`        | `create`, `read`, `update`, `delete` |
 | `signingSecret` | `read`, `write`                      |
+| `notification`  | `read`, `resend`                     |
 
 | Role                   | Holds                                                                                                                                                                                                                                     |
 | ---------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -4075,6 +4111,22 @@ value; `POST reveal` (`signingSecret:read`) returns `secret` and `previousExpire
 `signing_secret.revealed`; `POST rotate` (`signingSecret:write`) returns the dates and writes
 `signing_secret.rotated`. `admin` holds both permissions, `manager` neither, and a superadmin passes
 like on every `@AdminRoute`.
+
+**Undelivered notification routes** (`src/undelivered-notifications/`, ADR 0079). The integrator routes
+take the organisation API key (`@ConsumerRoute()`, tag `notifications`) and act on the key's
+organisation: `GET /v1/notifications/undelivered?page&limit` and
+`POST /v1/notifications/undelivered/{eventId}/resend`. The admin routes (tag `adminNotifications`) act
+on the default organisation (ADR 0065): `GET /v1/admin/notifications/undelivered` (`notification:read`),
+`POST /v1/admin/notifications/undelivered/{eventId}/resend` and
+`POST /v1/admin/notifications/undelivered/resend`, the last being "resend all" (both
+`notification:resend`). "Resend all" has no integrator route. `{eventId}` is the event ID from
+`webhook-id`, validated as a UUID. A resend answers `200 { eventId, delivered, lastAttemptedAt }`,
+and `delivered: false` is still `200`. Resend-all answers `{ attempted, delivered, stillUndelivered }`.
+`404 UNDELIVERED_NOTIFICATION_NOT_FOUND` covers an unknown event ID, another organisation's
+notification, one already delivered and one being sent right now. `admin` holds `notification:read`
+and `notification:resend`, `manager` neither, and a superadmin passes like on every `@AdminRoute`.
+The list exposes the event ID, type, onboarding id, attempt count and last attempt, never the payload
+or the endpoint URL.
 
 There is no `owner`: one `admin` role carries better-auth's creator rules (`creatorRole: 'admin'`), so
 only an admin grants, changes or invites that role and every organization keeps at least one. No role
@@ -4482,6 +4534,14 @@ with a Copy button; the value lives only in component state, never in the query 
 storage. **Rotate** (`signingSecret:write`) asks for confirmation in a dialog, and "Previous secret
 still valid until …" shows while a rotation window is open
 ([0078](decisions/0078-signed-outbound-notifications.md)).
+
+The **Undelivered notifications** page (`/notifications`, `src/app/notifications/`, `src/api/notifications/`)
+sits behind `notification:read`. It follows the API keys page: a table of event ID, type, onboarding
+(linked to its details), last attempt and attempts. **Resend** on a row (`notification:resend`)
+shows a success or error toast and refreshes the list. **Resend all** (`notification:resend`, hidden
+when the list is empty) opens a confirmation dialog, then shows a toast "N of M delivered", in success
+style only when all were delivered, and refreshes the list, which then holds exactly the notifications
+still undelivered ([0079](decisions/0079-list-and-resend-undelivered-notifications.md)).
 
 Every engine read and write fails with one class, `ApiError` (`src/services/api/api-error.ts`),
 registered as TanStack Query's `defaultError`

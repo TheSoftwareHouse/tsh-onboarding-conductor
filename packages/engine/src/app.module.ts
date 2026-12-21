@@ -11,6 +11,7 @@ import { HealthModule } from './health/health.module';
 import { OnboardingsModule } from './onboardings/onboardings.module';
 import { OrganizationSettingsModule } from './organization-settings/organization-settings.module';
 import { SigningSecretsModule } from './signing-secrets/signing-secrets.module';
+import { UndeliveredNotificationsModule } from './undelivered-notifications/undelivered-notifications.module';
 
 @Module({
   imports: [
@@ -42,6 +43,7 @@ import { SigningSecretsModule } from './signing-secrets/signing-secrets.module';
     OnboardingsModule,
     OrganizationSettingsModule,
     SigningSecretsModule,
+    UndeliveredNotificationsModule,
   ],
 })
 export class AppModule {}

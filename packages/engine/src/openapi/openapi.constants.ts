@@ -48,6 +48,15 @@ export const API_TAGS = {
       'of its organization. ' +
       'With `ADMIN_AUTH_ENABLED=false` the key is not checked outside production.',
   },
+  notifications: {
+    name: 'Notifications',
+    description:
+      "The organization's undelivered notifications, the ones the Conductor gave up delivering: " +
+      "list them and resend one. These routes are for the consumer's backend, never a browser: " +
+      `send the organization's API key in \`${CONSUMER_API_KEY_HEADER}\`. A notification is ` +
+      'reachable only with the key of its organization. ' +
+      'With `ADMIN_AUTH_ENABLED=false` the key is not checked outside production.',
+  },
   manualReview: {
     name: 'Admin: manual review',
     description:
@@ -95,6 +104,12 @@ export const API_TAGS = {
       "The secret that signs the organization's outbound notifications: read its metadata, " +
       'reveal its value and rotate it. Revealing and rotating are audited. Requires an ' +
       'operator session.',
+  },
+  adminNotifications: {
+    name: 'Admin: notifications',
+    description:
+      'The notifications the Conductor gave up delivering: list them, resend one and resend ' +
+      'all. Each attempt is audited. Requires an operator session.',
   },
   adminBusinesses: {
     name: 'Admin: businesses',

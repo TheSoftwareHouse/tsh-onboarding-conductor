@@ -36,7 +36,7 @@ describe('admin permissions', () => {
     );
   });
 
-  it.each(['connector', 'encryption', 'audit', 'apiKey', 'signingSecret'])(
+  it.each(['connector', 'encryption', 'audit', 'apiKey', 'signingSecret', 'notification'])(
     'withholds %s from manager',
     (resource) => {
       expect(held('manager').filter((permission) => permission.startsWith(`${resource}:`))).toEqual(
@@ -44,6 +44,13 @@ describe('admin permissions', () => {
       );
     },
   );
+
+  it('lets admin read and resend notifications but not manager', () => {
+    expect(held('admin')).toEqual(
+      expect.arrayContaining(['notification:read', 'notification:resend']),
+    );
+    expect(held('manager')).not.toContain('notification:read');
+  });
 
   it('lets manager read settings but not write them, and admin do both', () => {
     expect(held('manager')).toContain('settings:read');
