@@ -54,4 +54,20 @@ describe('OrganizationsRepository', () => {
 
     await expect(sut.getDefaultId(manager)).rejects.toBeInstanceOf(DefaultOrganizationMissingError);
   });
+
+  it('lists every organization id, oldest first', async () => {
+    const find = jest.fn().mockResolvedValue([{ id: 'oldest' }, { id: 'newer' }]);
+    const manager = {
+      getRepository: jest.fn().mockReturnValue({ find }),
+    } as unknown as EntityManager;
+
+    await expect(new OrganizationsRepository().listIds(manager)).resolves.toEqual([
+      'oldest',
+      'newer',
+    ]);
+    expect(find).toHaveBeenCalledWith({
+      select: { id: true },
+      order: { createdAt: 'ASC', id: 'ASC' },
+    });
+  });
 });

@@ -468,12 +468,13 @@ onboarding holds against them are rows in `onboarding_agreements`; and the whole
 At runtime the declaration drives five things:
 
 - **Start.** `OnboardingsService.start` collects every declared key
-  (`Workflow.getDeclaredAgreementKeys`), resolves each to the family's highest published
-  version, and writes a `pending` link per family inside the transaction that creates the
+  (`Workflow.getDeclaredAgreementKeys`), resolves each, in the organization of the consumer's API key,
+  to the family's highest published version, and writes a `pending` link per family inside the transaction that creates the
   onboarding. A declared key with no published version is an operator's configuration gap rather
   than a user error, so the start fails with `503 AGREEMENT_NOT_PUBLISHED` and no onboarding is
-  created — the same reading, and the same status, as `CONNECTOR_NOT_CONFIGURED`.
-- **Submit.** After a successful transition, every declaration bound to the applied step
+  created — the same reading, and the same status, as `CONNECTOR_NOT_CONFIGURED`. Nothing seeds
+  agreements: a new organization answers it for every file workflow until it publishes its own.
+- **Submit.** After a successful transition, in the onboarding's organization, every declaration bound to the applied step
   (`Workflow.findStepAgreements`) whose `acceptedWhen` field reads `true` in the post-transition
   context is recorded as accepted, in the
   same transaction as the state write. The version recorded is the family's **latest published**
@@ -488,8 +489,8 @@ At runtime the declaration drives five things:
   `AgreementsModule` and its webhook → onboardings ring. `AgreementsModule` imports the same module.
 - **Boot.** After startup `AgreementsService.onApplicationBootstrap` logs one warning per key a published workflow declares
   with no published version, in the form
-  `AGREEMENT_NOT_PUBLISHED key=<key> workflows=<id1,id2>: onboarding starts of these workflows fail until a version is published`.
-  It never refuses the boot, and a failure of the check is logged at `error`.
+  `AGREEMENT_NOT_PUBLISHED organization=<id> key=<key> workflows=<id1,id2>: onboarding starts of these workflows fail until a version is published`,
+  once per organization, because agreements belong to one. It never refuses the boot, and a failure of the check is logged at `error`.
 - **Nothing else.** A declaration does not gate the step, block a transition, or reach the
   `/state` descriptor. An onboarding owing a new version still progresses.
 
@@ -677,8 +678,9 @@ later start the same way, and the migration inserts no rows. The first write ups
 `GET /v1/admin/organization/settings` (`settings:read`) answers `{ localRecord }`.
 `PATCH /v1/admin/organization/settings` (`settings:write`) takes `{ localRecord }`, required and
 validated against the two values (`400 VALIDATION_ERROR` otherwise), and answers the stored
-settings. Both act on the default organization through `OrganizationsRepository.getDefaultId`, as
-the customers routes do, until the current organization exists (0054). A `PATCH` that holds the
+settings. Both act on the session's current organization, as every admin route does
+([0077](decisions/0077-keys-and-file-workflows-belong-to-each-organisation.md), "Admin requests act on
+the current organization" in §9). A `PATCH` that holds the
 value the organization already has writes nothing and no audit row; a change writes one
 `organization.settings_changed` row after the write commits (§8). The `PATCH` takes a
 per-organization advisory lock (`pg_advisory_xact_lock`, key prefixed `organization-settings:`)
@@ -1068,7 +1070,7 @@ One further startup invariant crosses document boundaries and sits outside that 
 `config.sourceKey`, throwing `DuplicateWorkflowSourceKeyError` when two different workflow
 documents declare the same value — the same key repeated within one document, across steps or
 connectors, is legal and does not trigger it. It is generic over connector id, no adapter is
-special-cased, and it exists because `sourceKey` is how an operator names one workflow's
+special-cased, runs once per organization (the workflow files exist in each, §9), and it exists because `sourceKey` is how an operator names one workflow's
 deployment-specific connector configuration (`sumsub_kyc`'s or `veriff_kyc`'s, for two — §4) for correlation outside
 the engine; two documents silently sharing one would make that correlation ambiguous. Stored `draft`
 rows are left out of that sweep and out of the dry run's uniqueness check, so a draft may share a
@@ -1270,7 +1272,7 @@ no such exception, its revision 1 declaring the field. Every invariant in
 step-by-step document's own rules rather than to a weaker set written for them.
 
 They share `config.sourceKey`. The engine enforces uniqueness of a source key per **workflow id**
-rather than per revision (`WorkflowRegistryService.assertUniqueSourceKeys`), which is the rule
+rather than per revision, and within one organization (`WorkflowRegistryService.assertUniqueSourceKeys`), which is the rule
 saying the key belongs to the product: two revisions of one onboarding must not split its traffic
 at the provider. Starting an onboarding without naming a version therefore picks revision 2, and an
 onboarding already in flight stays on the revision it was created with.
@@ -3256,10 +3258,10 @@ so a version is a row rather than half of a composite key — decision record
 | `organization_settings`         | `organization_id` TEXT primary key (FK to `auth."organization"`, `ON DELETE RESTRICT`), `local_record` TEXT NOT NULL DEFAULT `'full'` with a `CHECK` limiting it to `full` and `essentials`, `updated_at`. No row means `full` (§2, Organization settings)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
 | `otp_challenges`                | one live code per `(onboarding_id, channel)` (`UNIQUE`): `code_hash` (hex SHA-256 of salt and code — never the code), `code_salt`, `expires_at`, `attempts`, `send_count`, timestamps; `onboarding_id` FK `fk_otp_challenges_onboarding` `ON DELETE CASCADE`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
 | `connectors`                    | `id` primary key, `type` (the class it belongs to), `settings jsonb` (plaintext — confidentiality at rest is the database's), `updated_at`, `updated_by`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
-| `workflows`                     | the identity row: uuid `workflow_id` primary key, `key` unique (the document's `id`), nullable `name` (the root `name` of the highest stored version that declares one), `scope` (`built-in` \| `fixtures` \| `users`, fixed by the file that created the family), timestamps. No `version`, `status` or `definition` — those live below, `organization_id` (same)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
+| `workflows`                     | the identity row: uuid `workflow_id` primary key, `key` (the document's `id`) unique per organization (`uq_workflows_organization_key`), nullable `name` (the root `name` of the highest stored version that declares one), `scope` (`built-in` \| `fixtures` \| `users`, fixed by the file that created the family), timestamps. No `version`, `status` or `definition` — those live below, `organization_id` (same)                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
 | `workflow_versions`             | one row per revision: uuid `workflow_version_id` primary key, `workflow_id` FK, `version`, `status` (default `published`), `definition` json, timestamps; `UNIQUE (workflow_id, version)`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
 | `workflow_connector_selections` | the operator's connector choice per workflow version and step: composite PK `(workflow_id, version, step_name)`, `version` checked `> 0`, `workflow_id` FK to `workflows` (`ON DELETE CASCADE`, `fk_workflow_connector_selections_workflow`), `connector_id` (checked against `^[a-z0-9_]+$`), `updated_at`, `updated_by`. `step_name` is not a foreign key — it names a step inside the versions' JSON                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
-| `agreements`                    | the family row: uuid `id` primary key, `key` unique, `type`, `current_version_id` FK, `created_at`. No `name`, `organization_id` (same)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
+| `agreements`                    | the family row: uuid `id` primary key, `key` unique per organization (`uq_agreements_organization_key`), `type`, `current_version_id` FK, `created_at`. No `name`, `organization_id` (same)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
 | `agreement_versions`            | one row per published version: uuid `agreement_version_id` primary key, `agreement_id` FK, `version`, `published_at`, `created_at`; `UNIQUE (agreement_id, version)`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
 | `onboarding_agreements`         | the links: composite PK `(onboarding_id, agreement_version_id)`, `status` (`pending` \| `accepted`), `accepted_at`, `created_at`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
 | `encryption_keys`               | history of data keys that have wrapped `onboardings.context` and the `audit_log` payloads: `id`, `wrapped_key`, `kek_fingerprint` (the master key that wrapped it; null before migration `0016`), `created_at`, `created_by`, `activated_at`, `deleted_at`, `rotation_interval` — `deleted_at IS NULL` marks the single active key, enforced by a partial unique index, and carries the automatic-rotation schedule                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
@@ -3325,8 +3327,8 @@ through their parent and have no column. The migration seeds one organization, `
 organisation` with slug `default`, only when `auth."organization"` is empty; otherwise it adopts the
 oldest and backfills every existing row to it. The default organization is always the oldest by
 `("createdAt", id)`, read through `OrganizationsRepository.getDefaultId` over `OrganizationEntity`.
-`workflows.repository` and `agreements.repository` set `organization_id` to the default
-organization. `OnboardingsService.start` sets it to the organization of the consumer's API key
+The workflows and agreements repositories set `organization_id` from the organization an admin
+request acts on (§9). `OnboardingsService.start` sets it to the organization of the consumer's API key
 ([0074](decisions/0074-consumer-routes-require-the-organisation-api-key.md)), and to the default
 organization only when no key was checked (`ADMIN_AUTH_ENABLED=false`). The migration also
 adds a nullable, unused `"parentId"` to `auth."organization"`, a self-reference with
@@ -3552,6 +3554,41 @@ rest until Story 4.7. **Losing `ENCRYPTION_KEY` makes every wrapped data key, an
 row any of them ever encrypted, unrecoverable** — there is no escrow, and destroying a retired
 key's material once it protects zero rows is a deliberate follow-up, not something this version
 does.
+
+### Admin requests act on the current organization
+
+Every admin route that reads or writes organization-owned data acts on the session's active
+organization ([0077](decisions/0077-keys-and-file-workflows-belong-to-each-organisation.md)).
+The `@AdminOrganization()` parameter decorator (`src/auth/admin-organization.decorator.ts`)
+resolves it to `request.adminSession.activeOrganizationId`, and to `OrganizationsRepository.getDefaultId`
+when the session has none (a superadmin with no organization selected) or `ADMIN_AUTH_ENABLED=false`
+sets no session. Controllers pass it to their services as `organizationId`; a module using the
+decorator imports `OrganizationsModule`. The workflows, agreements, onboardings, customers,
+businesses and organization-settings controllers use it. A superadmin sees one organization at a time.
+
+- **Another organization's record is an unknown one.** The same `404` and body, and the same audit
+  behavior, as an id that does not exist (`WORKFLOW_NOT_FOUND`, `ONBOARDING_NOT_FOUND`,
+  `CUSTOMER_NOT_FOUND`). A `409` key conflict can only come from the caller's own organization.
+- **Keys are unique per organization.** Migration `0021_organization_scoped_keys` replaces
+  `uq_workflows_key` and `uq_agreements_key` with `UNIQUE (organization_id, key)`, so two
+  organizations can both hold `eea-kyc`. Its `down` refuses while a key repeats across organizations.
+  Every lookup by key takes the organization; a lookup that already holds an onboarding resolves the
+  definition by `workflow_version_id`.
+- **Workflow files exist in every organization.** At boot the registry publishes the built-in,
+  fixtures and users files into every row of `auth."organization"`, and
+  `WorkflowRegistryService.publishFilesInto(organizationId)` does the same for one organization.
+  better-auth's `afterCreateOrganization` hook calls it for an organization created later through
+  `OrganizationCreatedListeners` and `OrganizationFilesListener`. The hook runs after the organization
+  commits, so a failure is logged as `ORGANIZATION_CREATED_LISTENER_FAILED` and the creation stands;
+  the next boot repairs it.
+- **Agreements are not seeded.** A file workflow in a new organization answers
+  `503 AGREEMENT_NOT_PUBLISHED` on start until that organization publishes the families it declares (§2,
+  Agreements).
+- **Consumer routes** resolve the workflow and its agreements in the API key's organization (the default
+  one with `ADMIN_AUTH_ENABLED=false`); a submit reads agreements in the onboarding's organization.
+- **Still global.** The audit log (Story 8.4), connectors, connector settings, encryption keys and the
+  webhook outbox ([0054](decisions/0054-engine-data-belongs-to-an-organization.md)). The MCP is not
+  built yet; it will sit on this admin API.
 
 ---
 

@@ -22,7 +22,7 @@ import { AgreementVersionEntity } from './agreement-version.entity';
  * `POST /v1/admin/agreements` and cannot go stale the way a workflow revision's `status` can.
  */
 @Entity({ name: 'agreements' })
-@Index('uq_agreements_key', ['key'], { unique: true })
+@Index('uq_agreements_organization_key', ['organizationId', 'key'], { unique: true })
 export class AgreementEntity {
   @PrimaryColumn({ type: 'uuid' })
   id!: string;

@@ -45,6 +45,12 @@ export const DRAFT_FAMILY_SCOPE: WorkflowScope = 'users';
 /** The one advisory-lock key every publish takes, hashed by Postgres, so publishes run one at a time. */
 const PUBLISH_ADVISORY_LOCK_KEY = 'workflow:publish';
 
+/** The family filter of the scope-wide reads: every organisation unless one is named. */
+const scopeFilter = (scopes: readonly WorkflowScope[], organizationId?: string) => ({
+  scope: In([...scopes]),
+  ...(organizationId === undefined ? {} : { organizationId }),
+});
+
 const revisionKey = (workflowId: string, version: number): string => `${workflowId}@${version}`;
 
 /** A workflow family as the draft writes see it: its uuid, its key and the scope it lives in. */
@@ -87,11 +93,12 @@ interface AdminWorkflowRawRow {
 
 /** The `WHERE` predicate shared by the page query and its count, so the two never diverge. */
 const buildAdminWorkflowsPredicate = (
+  organizationId: string,
   scopes: readonly WorkflowScope[],
   filters: ListAdminWorkflowsQueryDto,
 ): [predicate: string, parameters: unknown[]] => {
-  const parameters: unknown[] = [scopes];
-  const conditions = ['w.scope = ANY($1::varchar[])'];
+  const parameters: unknown[] = [scopes, organizationId];
+  const conditions = ['w.scope = ANY($1::varchar[])', 'w.organization_id = $2'];
 
   if (filters.search !== undefined) {
     parameters.push(`%${escapeLikeValue(filters.search)}%`);
@@ -145,8 +152,8 @@ export class WorkflowsRepository {
   constructor(private readonly organizationsRepository: OrganizationsRepository) {}
 
   /**
-   * Publishes file-sourced revisions into the two tables, in one transaction. The identity row is
-   * upserted first, keyed by `key`: a key seen for the first time is given a freshly generated uuid
+   * Publishes file-sourced revisions into the two tables for one organisation, in one transaction.
+   * The identity row is upserted first, keyed by `(organizationId, key)`: a key seen for the first time is given a freshly generated uuid
    * and the scope of the file that declares it, and a key that already has a row keeps the
    * `workflow_id` and the scope it already has, so every revision of it keeps pointing at the same
    * parent. A family belongs to one scope, so a file whose scope is not the stored family's is
@@ -161,6 +168,7 @@ export class WorkflowsRepository {
    */
   async publishFromFiles(
     manager: EntityManager,
+    organizationId: string,
     files: readonly WorkflowFile[],
   ): Promise<PublishFromFilesResult> {
     if (files.length === 0) {
@@ -169,7 +177,7 @@ export class WorkflowsRepository {
 
     return manager.transaction(async (transaction) => {
       const skipped: WorkflowFile[] = [];
-      const identityByKey = await this.upsertIdentities(transaction, files);
+      const identityByKey = await this.upsertIdentities(transaction, organizationId, files);
 
       for (const file of files) {
         const identity = getIdentity(identityByKey, file.workflowId);
@@ -212,11 +220,20 @@ export class WorkflowsRepository {
     });
   }
 
-  /** The family stored under `key` in any scope, or `null` when no revision ever created it. */
-  async findFamily(manager: EntityManager, key: string): Promise<WorkflowFamily | null> {
+  /** Every organisation id, for the boot sweep that publishes the files into each. */
+  listOrganizationIds(manager: EntityManager): Promise<string[]> {
+    return this.organizationsRepository.listIds(manager);
+  }
+
+  /** The organisation's family stored under `key` in any scope, or `null` when none was ever created. */
+  async findFamily(
+    manager: EntityManager,
+    organizationId: string,
+    key: string,
+  ): Promise<WorkflowFamily | null> {
     const [row] = await manager.query<WorkflowIdentityRow[]>(
-      `SELECT workflow_id, key, scope FROM workflows WHERE key = $1`,
-      [key],
+      `SELECT workflow_id, key, scope FROM workflows WHERE organization_id = $1 AND key = $2`,
+      [organizationId, key],
     );
 
     return row === undefined
@@ -231,12 +248,13 @@ export class WorkflowsRepository {
    */
   async insertDraft(
     manager: EntityManager,
+    organizationId: string,
     key: string,
     version: number,
     definition: Record<string, unknown>,
     name?: string,
   ): Promise<WorkflowVersionEntity> {
-    const workflowId = await this.ensureFamily(manager, key, name);
+    const workflowId = await this.ensureFamily(manager, organizationId, key, name);
     const workflowVersionId = generateUuidV7();
 
     await manager.query(
@@ -255,13 +273,14 @@ export class WorkflowsRepository {
    */
   async updateDraft(
     manager: EntityManager,
+    organizationId: string,
     workflowVersionId: string,
     key: string,
     version: number,
     definition: Record<string, unknown>,
     name?: string,
   ): Promise<WorkflowVersionEntity | null> {
-    const workflowId = await this.ensureFamily(manager, key, name);
+    const workflowId = await this.ensureFamily(manager, organizationId, key, name);
 
     await manager.query(
       `UPDATE workflow_versions
@@ -276,6 +295,7 @@ export class WorkflowsRepository {
   /** Row-locks one revision until the transaction ends; a writer that finds it gone reads null next. */
   async lockRevision(
     manager: EntityManager,
+    organizationId: string,
     scopes: readonly WorkflowScope[],
     key: string,
     version: number,
@@ -283,9 +303,9 @@ export class WorkflowsRepository {
     await manager.query(
       `SELECT 1 FROM workflow_versions v
          JOIN workflows w ON w.workflow_id = v.workflow_id
-        WHERE w.key = $1 AND w.scope = ANY($2) AND v.version = $3
+        WHERE w.organization_id = $1 AND w.key = $2 AND w.scope = ANY($3) AND v.version = $4
           FOR UPDATE OF v`,
-      [key, [...scopes], version],
+      [organizationId, key, [...scopes], version],
     );
   }
 
@@ -357,9 +377,10 @@ export class WorkflowsRepository {
   async findAll(
     manager: EntityManager,
     scopes: readonly WorkflowScope[],
+    organizationId?: string,
   ): Promise<WorkflowVersionEntity[]> {
     return manager.getRepository(WorkflowVersionEntity).find({
-      where: { workflow: { scope: In([...scopes]) } },
+      where: { workflow: scopeFilter(scopes, organizationId) },
       relations: { workflow: true },
       order: { workflow: { key: 'ASC' }, version: 'ASC' },
     });
@@ -369,10 +390,11 @@ export class WorkflowsRepository {
   async findDraftAndPublished(
     manager: EntityManager,
     scopes: readonly WorkflowScope[],
+    organizationId?: string,
   ): Promise<WorkflowVersionEntity[]> {
     return manager.getRepository(WorkflowVersionEntity).find({
       where: {
-        workflow: { scope: In([...scopes]) },
+        workflow: scopeFilter(scopes, organizationId),
         status: In([DRAFT_WORKFLOW_STATUS, PUBLISHED_WORKFLOW_STATUS]),
       },
       relations: { workflow: true },
@@ -386,12 +408,13 @@ export class WorkflowsRepository {
    */
   async findRevision(
     manager: EntityManager,
+    organizationId: string,
     scopes: readonly WorkflowScope[],
     key: string,
     version: number,
   ): Promise<WorkflowVersionEntity | null> {
     return manager.getRepository(WorkflowVersionEntity).findOne({
-      where: { workflow: { key, scope: In([...scopes]) }, version },
+      where: { workflow: { organizationId, key, scope: In([...scopes]) }, version },
       relations: { workflow: true },
     });
   }
@@ -399,11 +422,12 @@ export class WorkflowsRepository {
   /** Every stored version of one family, drafts and retired included, oldest first, with its definition. */
   async findRevisions(
     manager: EntityManager,
+    organizationId: string,
     scopes: readonly WorkflowScope[],
     key: string,
   ): Promise<WorkflowVersionEntity[]> {
     return manager.getRepository(WorkflowVersionEntity).find({
-      where: { workflow: { key, scope: In([...scopes]) } },
+      where: { workflow: { organizationId, key, scope: In([...scopes]) } },
       relations: { workflow: true },
       order: { version: 'ASC' },
     });
@@ -412,11 +436,15 @@ export class WorkflowsRepository {
   /** The revision an unpinned start resolves to: the highest published one. */
   async findLatestPublished(
     manager: EntityManager,
+    organizationId: string,
     scopes: readonly WorkflowScope[],
     key: string,
   ): Promise<WorkflowVersionEntity | null> {
     return manager.getRepository(WorkflowVersionEntity).findOne({
-      where: { workflow: { key, scope: In([...scopes]) }, status: PUBLISHED_WORKFLOW_STATUS },
+      where: {
+        workflow: { organizationId, key, scope: In([...scopes]) },
+        status: PUBLISHED_WORKFLOW_STATUS,
+      },
       relations: { workflow: true },
       order: { version: 'DESC' },
     });
@@ -428,23 +456,25 @@ export class WorkflowsRepository {
    */
   async countRevisions(
     manager: EntityManager,
+    organizationId: string,
     scopes: readonly WorkflowScope[],
     key: string,
   ): Promise<number> {
     return manager.getRepository(WorkflowVersionEntity).count({
-      where: { workflow: { key, scope: In([...scopes]) } },
+      where: { workflow: { organizationId, key, scope: In([...scopes]) } },
     });
   }
 
   /** Every stored version of the family, newest first, without loading the definitions. */
   async listVersions(
     manager: EntityManager,
+    organizationId: string,
     scopes: readonly WorkflowScope[],
     key: string,
   ): Promise<WorkflowVersionEntity[]> {
     return manager.getRepository(WorkflowVersionEntity).find({
       select: { version: true, status: true, createdAt: true, updatedAt: true },
-      where: { workflow: { key, scope: In([...scopes]) } },
+      where: { workflow: { organizationId, key, scope: In([...scopes]) } },
       order: { version: 'DESC' },
     });
   }
@@ -453,9 +483,10 @@ export class WorkflowsRepository {
   async findPublished(
     manager: EntityManager,
     scopes: readonly WorkflowScope[],
+    organizationId?: string,
   ): Promise<WorkflowVersionEntity[]> {
     return manager.getRepository(WorkflowVersionEntity).find({
-      where: { workflow: { scope: In([...scopes]) }, status: PUBLISHED_WORKFLOW_STATUS },
+      where: { workflow: scopeFilter(scopes, organizationId), status: PUBLISHED_WORKFLOW_STATUS },
       relations: { workflow: true },
       order: { workflow: { key: 'ASC' }, version: 'ASC' },
     });
@@ -480,14 +511,19 @@ export class WorkflowsRepository {
     });
   }
 
-  /** One page of workflow families in the given scopes, with their computed counts. */
+  /** One page of the organisation's workflow families in the given scopes, with their computed counts. */
   async listForAdmin(
     manager: EntityManager,
+    organizationId: string,
     scopes: readonly WorkflowScope[],
     filters: ListAdminWorkflowsQueryDto,
   ): Promise<PaginatedResult<AdminWorkflowListRow>> {
     const { page, limit } = resolvePaginationWindow(filters);
-    const [predicate, predicateParameters] = buildAdminWorkflowsPredicate(scopes, filters);
+    const [predicate, predicateParameters] = buildAdminWorkflowsPredicate(
+      organizationId,
+      scopes,
+      filters,
+    );
 
     const [{ total }] = await manager.query<{ total: string }[]>(
       `SELECT count(*) AS total FROM workflows w WHERE ${predicate}`,
@@ -540,6 +576,7 @@ export class WorkflowsRepository {
 
   private async upsertIdentities(
     manager: EntityManager,
+    organizationId: string,
     files: readonly WorkflowFile[],
   ): Promise<Map<string, WorkflowIdentityRow>> {
     // The first file declaring a key sets the scope a new family is created with; the loader has
@@ -552,7 +589,6 @@ export class WorkflowsRepository {
       }
     }
 
-    const organizationId = await this.organizationsRepository.getDefaultId(manager);
     const organizationIndex = scopeByKey.size * 3 + 1;
     const parameters: unknown[] = [];
     const rows = [...scopeByKey].map(([key, scope]) => {
@@ -566,7 +602,7 @@ export class WorkflowsRepository {
     await manager.query(
       `INSERT INTO workflows (workflow_id, key, scope, organization_id)
        VALUES ${rows.join(', ')}
-       ON CONFLICT ON CONSTRAINT uq_workflows_key DO NOTHING`,
+       ON CONFLICT ON CONSTRAINT uq_workflows_organization_key DO NOTHING`,
       parameters,
     );
 
@@ -575,25 +611,26 @@ export class WorkflowsRepository {
     // way to learn which id — the candidate or the pre-existing one — is the row's real parent,
     // and which scope the family actually belongs to.
     const identityRows = await manager.query<WorkflowIdentityRow[]>(
-      `SELECT workflow_id, key, scope FROM workflows WHERE key = ANY($1::varchar[])`,
-      [[...scopeByKey.keys()]],
+      `SELECT workflow_id, key, scope FROM workflows
+        WHERE organization_id = $1 AND key = ANY($2::varchar[])`,
+      [organizationId, [...scopeByKey.keys()]],
     );
 
     return new Map(identityRows.map((row) => [row.key, row]));
   }
 
-  /** The uuid of the family under `key`, created in `users` scope with `name` when it is new. */
+  /** The uuid of the organisation's family under `key`, created in `users` scope with `name` when it is new. */
   private async ensureFamily(
     manager: EntityManager,
+    organizationId: string,
     key: string,
     name: string | undefined,
   ): Promise<string> {
-    const organizationId = await this.organizationsRepository.getDefaultId(manager);
     // The no-op update row-locks an existing family, so a concurrent delete of it lands first and the insert retries.
     const [family] = await manager.query<Pick<WorkflowIdentityRow, 'workflow_id'>[]>(
       `INSERT INTO workflows (workflow_id, key, scope, name, organization_id)
        VALUES ($1, $2, $3, $4, $5)
-       ON CONFLICT ON CONSTRAINT uq_workflows_key DO UPDATE SET key = EXCLUDED.key
+       ON CONFLICT ON CONSTRAINT uq_workflows_organization_key DO UPDATE SET key = EXCLUDED.key
        RETURNING workflow_id`,
       [generateUuidV7(), key, DRAFT_FAMILY_SCOPE, name ?? null, organizationId],
     );

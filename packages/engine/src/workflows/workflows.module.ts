@@ -9,6 +9,7 @@ import { OrganizationsModule } from '../organizations/organizations.module';
 import { WorkflowConnectorSelectionEntity } from './entity/workflow-connector-selection.entity';
 import { WorkflowEntity } from './entity/workflow.entity';
 import { WorkflowVersionEntity } from './entity/workflow-version.entity';
+import { OrganizationFilesListener } from './organization-files.listener';
 import { StepTypesController } from './step-types.controller';
 import { WorkflowDraftsService } from './workflow-drafts.service';
 import { WorkflowCompilationService } from './workflow-compilation.service';
@@ -42,6 +43,7 @@ import { WorkflowsController } from './workflows.controller';
     WorkflowConnectorSelectionService,
     WorkflowCompilationService,
     WorkflowDraftsService,
+    OrganizationFilesListener,
   ],
   exports: [WorkflowRegistryService],
 })

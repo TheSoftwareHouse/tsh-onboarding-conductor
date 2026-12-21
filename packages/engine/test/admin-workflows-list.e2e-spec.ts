@@ -49,7 +49,7 @@ describe('Admin workflows list (e2e)', () => {
       `UPDATE workflow_versions wv
           SET status = $1
          FROM workflows w
-        WHERE w.workflow_id = wv.workflow_id AND w.key = $2 AND wv.version = $3`,
+        WHERE w.workflow_id = wv.workflow_id AND w.key = $2 AND w.organization_id = (SELECT id FROM auth."organization" ORDER BY "createdAt", id LIMIT 1) AND wv.version = $3`,
       [status, workflowId, version],
     );
   };

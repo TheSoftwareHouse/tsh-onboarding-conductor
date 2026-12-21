@@ -4,7 +4,7 @@
 - **Date:** 2026-09-18
 - **Tags:** persistence, workflows, agreements, typeorm, migrations
 - **Supersedes:** —
-- **Superseded by:** [0029](0029-workflow-label-and-immutable-versions.md), for the document-name decision only; [0059](0059-agreements-unlinked-from-workflows.md), its choice to keep `agreements.workflow_id` declared for future scoping only
+- **Superseded by:** [0029](0029-workflow-label-and-immutable-versions.md), for the document-name decision only; [0059](0059-agreements-unlinked-from-workflows.md), its choice to keep `agreements.workflow_id` declared for future scoping only; [0077](0077-keys-and-file-workflows-belong-to-each-organisation.md), its `agreements.key UNIQUE` only
 
 ## Decision
 

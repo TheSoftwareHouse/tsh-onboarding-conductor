@@ -15,6 +15,7 @@ const compilationService = {} as unknown as WorkflowCompilationService;
 const draftsService = {} as unknown as WorkflowDraftsService;
 
 const OPERATOR = 'operator-oid';
+const ORGANIZATION_ID = 'org-1';
 
 // Likewise the selection service: only the two write handlers reach it.
 const selectionService = {} as unknown as WorkflowConnectorSelectionService;
@@ -45,9 +46,10 @@ describe('WorkflowsController', () => {
     await expect(
       new WorkflowsController(registry, compilationService, draftsService, selectionService).get(
         'manual-review',
+        ORGANIZATION_ID,
       ),
     ).resolves.toBe(definition);
-    expect(registry.describeForAdmin).toHaveBeenCalledWith('manual-review');
+    expect(registry.describeForAdmin).toHaveBeenCalledWith(ORGANIZATION_ID, 'manual-review');
   });
 
   it('lets an unknown workflow surface as the registry own not-found', async () => {
@@ -56,6 +58,7 @@ describe('WorkflowsController', () => {
     await expect(
       new WorkflowsController(registry, compilationService, draftsService, selectionService).get(
         'nope',
+        ORGANIZATION_ID,
       ),
     ).rejects.toThrow(WorkflowNotFoundException);
   });
@@ -69,12 +72,9 @@ describe('WorkflowsController', () => {
         compilationService,
         draftsService,
         selectionService,
-      ).getVersion({
-        workflowId: 'manual-review',
-        version: 2,
-      }),
+      ).getVersion({ workflowId: 'manual-review', version: 2 }, ORGANIZATION_ID),
     ).resolves.toBe(definition);
-    expect(registry.describeForAdmin).toHaveBeenCalledWith('manual-review', 2);
+    expect(registry.describeForAdmin).toHaveBeenCalledWith(ORGANIZATION_ID, 'manual-review', 2);
   });
 
   it('reports a version the registry does not hold as a miss rather than a server fault', async () => {
@@ -86,10 +86,7 @@ describe('WorkflowsController', () => {
         compilationService,
         draftsService,
         selectionService,
-      ).getVersion({
-        workflowId: 'manual-review',
-        version: 2,
-      }),
+      ).getVersion({ workflowId: 'manual-review', version: 2 }, ORGANIZATION_ID),
     ).rejects.toThrow(WorkflowNotFoundException);
   });
 
@@ -103,10 +100,7 @@ describe('WorkflowsController', () => {
         compilationService,
         draftsService,
         selectionService,
-      ).getVersion({
-        workflowId: 'manual-review',
-        version: 1,
-      }),
+      ).getVersion({ workflowId: 'manual-review', version: 1 }, ORGANIZATION_ID),
     ).rejects.toBe(cause);
   });
 
@@ -122,9 +116,9 @@ describe('WorkflowsController', () => {
         compilationService,
         draftsService,
         selectionService,
-      ).listVersions('manual-review'),
+      ).listVersions('manual-review', ORGANIZATION_ID),
     ).resolves.toBe(versions);
-    expect(registry.listVersionsForAdmin).toHaveBeenCalledWith('manual-review');
+    expect(registry.listVersionsForAdmin).toHaveBeenCalledWith(ORGANIZATION_ID, 'manual-review');
   });
 
   it('hands the query straight to the registry and returns its envelope', async () => {
@@ -140,9 +134,25 @@ describe('WorkflowsController', () => {
     await expect(
       new WorkflowsController(registry, compilationService, draftsService, selectionService).list(
         query,
+        ORGANIZATION_ID,
       ),
     ).resolves.toBe(envelope);
-    expect(registry.listForAdmin).toHaveBeenCalledWith(query);
+    expect(registry.listForAdmin).toHaveBeenCalledWith(ORGANIZATION_ID, query);
+  });
+
+  it('compiles the document in the caller organisation', async () => {
+    const compile = jest.fn().mockResolvedValue({ steps: [] });
+    const { registry } = createRegistry();
+    const document = { id: 'flow', version: 1 };
+
+    await new WorkflowsController(
+      registry,
+      { compile } as unknown as WorkflowCompilationService,
+      draftsService,
+      selectionService,
+    ).compile(document, ORGANIZATION_ID);
+
+    expect(compile).toHaveBeenCalledWith(ORGANIZATION_ID, document);
   });
 
   describe('connector selection', () => {
@@ -167,9 +177,11 @@ describe('WorkflowsController', () => {
           'submit_kyc',
           { connectorId: 'veriff_kyc', scope: 'version', version: 2 },
           operatorRequest,
+          ORGANIZATION_ID,
         ),
       ).resolves.toBe(projection);
       expect(service.select).toHaveBeenCalledWith(
+        ORGANIZATION_ID,
         'eu-b2c',
         'submit_kyc',
         'veriff_kyc',
@@ -193,9 +205,11 @@ describe('WorkflowsController', () => {
         'submit_kyc',
         { connectorId: 'veriff_kyc', scope: 'all' },
         {} as AdminAuthenticatedRequest,
+        ORGANIZATION_ID,
       );
 
       expect(service.select).toHaveBeenCalledWith(
+        ORGANIZATION_ID,
         'eu-b2c',
         'submit_kyc',
         'veriff_kyc',
@@ -220,9 +234,11 @@ describe('WorkflowsController', () => {
           'submit_kyc',
           { scope: 'version', version: 1 },
           operatorRequest,
+          ORGANIZATION_ID,
         ),
       ).resolves.toBeUndefined();
       expect(service.clear).toHaveBeenCalledWith(
+        ORGANIZATION_ID,
         'eu-b2c',
         'submit_kyc',
         { scope: 'version', version: 1 },
@@ -261,43 +277,50 @@ describe('WorkflowsController', () => {
       const { controller, service, request } = createDraftController();
       const document = { id: 'flow', version: 1 };
 
-      await expect(controller.create(document, request)).resolves.toEqual({ workflowId: 'flow' });
-      expect(service.create).toHaveBeenCalledWith(document, OPERATOR);
+      await expect(controller.create(document, request, ORGANIZATION_ID)).resolves.toEqual({
+        workflowId: 'flow',
+      });
+      expect(service.create).toHaveBeenCalledWith(ORGANIZATION_ID, document, OPERATOR);
     });
 
     it('reads the document of the addressed version', async () => {
       const { controller, service } = createDraftController();
 
-      await controller.getVersionDocument({ workflowId: 'flow', version: 2 });
+      await controller.getVersionDocument({ workflowId: 'flow', version: 2 }, ORGANIZATION_ID);
 
-      expect(service.getDocument).toHaveBeenCalledWith('flow', 2);
+      expect(service.getDocument).toHaveBeenCalledWith(ORGANIZATION_ID, 'flow', 2);
     });
 
     it('hands the address, the document and the operator to update', async () => {
       const { controller, service, request } = createDraftController();
       const document = { id: 'flow', version: 2 };
 
-      await controller.update({ workflowId: 'flow', version: 1 }, document, request);
+      await controller.update(
+        { workflowId: 'flow', version: 1 },
+        document,
+        request,
+        ORGANIZATION_ID,
+      );
 
-      expect(service.update).toHaveBeenCalledWith('flow', 1, document, OPERATOR);
+      expect(service.update).toHaveBeenCalledWith(ORGANIZATION_ID, 'flow', 1, document, OPERATOR);
     });
 
     it('hands the address and the operator to publish', async () => {
       const { controller, service, request } = createDraftController();
 
       await expect(
-        controller.publish({ workflowId: 'flow', version: 2 }, request),
+        controller.publish({ workflowId: 'flow', version: 2 }, request, ORGANIZATION_ID),
       ).resolves.toEqual({ workflowId: 'flow', status: 'published' });
-      expect(service.publish).toHaveBeenCalledWith('flow', 2, OPERATOR);
+      expect(service.publish).toHaveBeenCalledWith(ORGANIZATION_ID, 'flow', 2, OPERATOR);
     });
 
     it('hands the address and the operator to remove', async () => {
       const { controller, service, request } = createDraftController();
 
       await expect(
-        controller.remove({ workflowId: 'flow', version: 1 }, request),
+        controller.remove({ workflowId: 'flow', version: 1 }, request, ORGANIZATION_ID),
       ).resolves.toBeUndefined();
-      expect(service.remove).toHaveBeenCalledWith('flow', 1, OPERATOR);
+      expect(service.remove).toHaveBeenCalledWith(ORGANIZATION_ID, 'flow', 1, OPERATOR);
     });
   });
 });

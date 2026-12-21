@@ -1,6 +1,7 @@
 import { Logger } from '@nestjs/common';
 import { DataSource, EntityManager } from 'typeorm';
 import { AuditService } from '../audit/audit.service';
+import { OrganizationsRepository } from '../organizations/organizations.repository';
 import { OnboardingAgreementsRepository } from '../onboardings/onboarding-agreements.repository';
 import { WorkflowRegistryService } from '../workflows/workflow-registry.service';
 import { AgreementKeyCatalog } from './agreement-key-catalog';
@@ -15,6 +16,7 @@ import { AgreementVersionMismatchException } from './errors/agreement-version-mi
 
 const KEY = 'eu-b2c-terms';
 const OPERATOR = 'operator-oid';
+const ORGANIZATION = 'organization-1';
 const ONBOARDING_A = '01912345-6789-7abc-8def-0123456789a1';
 
 const createAgreement = (
@@ -73,6 +75,10 @@ function createSut() {
     logAgreement: jest.fn(),
   } as unknown as jest.Mocked<AuditService>;
 
+  const organizationsRepository = {
+    listIds: jest.fn().mockResolvedValue([ORGANIZATION]),
+  } as unknown as jest.Mocked<OrganizationsRepository>;
+
   const agreementKeyCatalog = new AgreementKeyCatalog(agreementsRepository);
 
   return {
@@ -82,6 +88,7 @@ function createSut() {
     onboardingAgreementsRepository,
     workflowRegistryService,
     auditService,
+    organizationsRepository,
     sut: new AgreementsService(
       dataSource,
       agreementsRepository,
@@ -89,6 +96,7 @@ function createSut() {
       workflowRegistryService,
       auditService,
       agreementKeyCatalog,
+      organizationsRepository,
     ),
   };
 }
@@ -112,13 +120,37 @@ describe('AgreementsService', () => {
 
       await context.sut.onApplicationBootstrap();
 
-      expect(context.agreementsRepository.findLatestForKeys).toHaveBeenCalledWith(context.manager, [
-        'gone',
-        KEY,
-      ]);
+      expect(context.agreementsRepository.findLatestForKeys).toHaveBeenCalledWith(
+        context.manager,
+        ORGANIZATION,
+        ['gone', KEY],
+      );
+      expect(context.workflowRegistryService.listDeclaredAgreementKeys).toHaveBeenCalledWith(
+        ORGANIZATION,
+      );
       expect(warn).toHaveBeenCalledTimes(1);
       expect(warn).toHaveBeenCalledWith(
-        'AGREEMENT_NOT_PUBLISHED key=gone workflows=wf-a,wf-b: onboarding starts of these workflows fail until a version is published',
+        'AGREEMENT_NOT_PUBLISHED organization=organization-1 key=gone workflows=wf-a,wf-b: onboarding starts of these workflows fail until a version is published',
+      );
+    });
+
+    it('checks each organization on its own', async () => {
+      const context = createSut();
+      const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation();
+      context.organizationsRepository.listIds.mockResolvedValue(['org-a', 'org-b']);
+      context.workflowRegistryService.listDeclaredAgreementKeys = jest
+        .fn()
+        .mockResolvedValue(declare([[KEY, ['wf-a']]]));
+      context.agreementsRepository.findLatestForKeys.mockImplementation(
+        async (_manager, organizationId) =>
+          organizationId === 'org-a' ? new Map([[KEY, createAgreement(1)]]) : new Map(),
+      );
+
+      await context.sut.onApplicationBootstrap();
+
+      expect(warn).toHaveBeenCalledTimes(1);
+      expect(warn).toHaveBeenCalledWith(
+        expect.stringContaining('organization=org-b key=eu-b2c-terms'),
       );
     });
 
@@ -159,11 +191,12 @@ describe('AgreementsService', () => {
       const published = createAgreement(2);
       context.agreementsRepository.createNextVersion.mockResolvedValue(published);
 
-      const result = await context.sut.publish(KEY, 'terms_and_conditions', OPERATOR);
+      const result = await context.sut.publish(ORGANIZATION, KEY, 'terms_and_conditions', OPERATOR);
 
       expect(result).toBe(published);
       expect(context.agreementsRepository.createNextVersion).toHaveBeenCalledWith(
         context.manager,
+        ORGANIZATION,
         KEY,
         'terms_and_conditions',
         undefined,
@@ -181,7 +214,7 @@ describe('AgreementsService', () => {
       const context = createSut();
       context.agreementsRepository.createNextVersion.mockResolvedValue(createAgreement(2));
 
-      await context.sut.publish(KEY, 'terms_and_conditions', OPERATOR);
+      await context.sut.publish(ORGANIZATION, KEY, 'terms_and_conditions', OPERATOR);
 
       expect(context.onboardingAgreementsRepository.createPendingLinks).not.toHaveBeenCalled();
       expect(context.onboardingAgreementsRepository.findSummaries).not.toHaveBeenCalled();
@@ -193,9 +226,9 @@ describe('AgreementsService', () => {
         new AgreementTypeMismatchException(KEY, 'terms_and_conditions', 'privacy_notice'),
       );
 
-      await expect(context.sut.publish(KEY, 'privacy_notice', OPERATOR)).rejects.toThrow(
-        AgreementTypeMismatchException,
-      );
+      await expect(
+        context.sut.publish(ORGANIZATION, KEY, 'privacy_notice', OPERATOR),
+      ).rejects.toThrow(AgreementTypeMismatchException);
 
       expect(context.auditService.logAgreement).not.toHaveBeenCalled();
     });
@@ -206,12 +239,13 @@ describe('AgreementsService', () => {
         new AgreementVersionMismatchException(KEY, 1, 2),
       );
 
-      await expect(context.sut.publish(KEY, 'terms_and_conditions', OPERATOR, 1)).rejects.toThrow(
-        AgreementVersionMismatchException,
-      );
+      await expect(
+        context.sut.publish(ORGANIZATION, KEY, 'terms_and_conditions', OPERATOR, 1),
+      ).rejects.toThrow(AgreementVersionMismatchException);
 
       expect(context.agreementsRepository.createNextVersion).toHaveBeenCalledWith(
         context.manager,
+        ORGANIZATION,
         KEY,
         'terms_and_conditions',
         1,
@@ -224,7 +258,7 @@ describe('AgreementsService', () => {
       const published = createAgreement(1);
       context.agreementsRepository.createNextVersion.mockResolvedValue(published);
 
-      const result = await context.sut.publish(KEY, 'terms_and_conditions', OPERATOR);
+      const result = await context.sut.publish(ORGANIZATION, KEY, 'terms_and_conditions', OPERATOR);
 
       expect(result).toBe(published);
     });
@@ -235,9 +269,9 @@ describe('AgreementsService', () => {
         createUniqueViolation('uq_agreement_versions_agreement_version'),
       );
 
-      await expect(context.sut.publish(KEY, 'terms_and_conditions', OPERATOR)).rejects.toThrow(
-        AgreementVersionConflictException,
-      );
+      await expect(
+        context.sut.publish(ORGANIZATION, KEY, 'terms_and_conditions', OPERATOR),
+      ).rejects.toThrow(AgreementVersionConflictException);
       expect(context.auditService.logAgreement).not.toHaveBeenCalled();
     });
 
@@ -246,9 +280,9 @@ describe('AgreementsService', () => {
       const failure = createUniqueViolation('uq_something_else');
       context.agreementsRepository.createNextVersion.mockRejectedValue(failure);
 
-      await expect(context.sut.publish(KEY, 'terms_and_conditions', OPERATOR)).rejects.toBe(
-        failure,
-      );
+      await expect(
+        context.sut.publish(ORGANIZATION, KEY, 'terms_and_conditions', OPERATOR),
+      ).rejects.toBe(failure);
     });
   });
 
@@ -281,11 +315,16 @@ describe('AgreementsService', () => {
         ]),
       );
 
-      const result = await context.sut.listFamilies({ search: 'eu' });
+      const result = await context.sut.listFamilies(ORGANIZATION, { search: 'eu' });
 
-      expect(context.agreementsRepository.listFamilies).toHaveBeenCalledWith(context.manager, {
-        search: 'eu',
-      });
+      expect(context.agreementsRepository.listFamilies).toHaveBeenCalledWith(
+        context.manager,
+        ORGANIZATION,
+        { search: 'eu' },
+      );
+      expect(context.workflowRegistryService.listAgreementReferences).toHaveBeenCalledWith(
+        ORGANIZATION,
+      );
       expect(result.items.map((item) => item.usedByCount)).toEqual([2, 0]);
       expect(result.total).toBe(2);
     });
@@ -309,7 +348,7 @@ describe('AgreementsService', () => {
         totalPages: 1,
       });
 
-      const result = await context.sut.listVersions(KEY, { page: 1, limit: 20 });
+      const result = await context.sut.listVersions(ORGANIZATION, KEY, { page: 1, limit: 20 });
 
       expect(context.agreementsRepository.listVersions).toHaveBeenCalledWith(
         context.manager,
@@ -319,11 +358,28 @@ describe('AgreementsService', () => {
       expect(result.items.map((item) => item.current)).toEqual([true, false]);
     });
 
+    it('answers a family of another organization like an unknown one', async () => {
+      const context = createSut();
+      context.agreementsRepository.findFamilyByKey.mockImplementation(
+        async (_manager, organizationId) =>
+          organizationId === 'org-owner' ? new AgreementEntity() : undefined,
+      );
+
+      await expect(context.sut.listVersions('org-other', KEY, {})).rejects.toThrow(
+        AgreementFamilyNotFoundException,
+      );
+      expect(context.agreementsRepository.findFamilyByKey).toHaveBeenCalledWith(
+        context.manager,
+        'org-other',
+        KEY,
+      );
+    });
+
     it('refuses a key that names no family', async () => {
       const context = createSut();
       context.agreementsRepository.findFamilyByKey.mockResolvedValue(undefined);
 
-      await expect(context.sut.listVersions('missing', {})).rejects.toThrow(
+      await expect(context.sut.listVersions(ORGANIZATION, 'missing', {})).rejects.toThrow(
         AgreementFamilyNotFoundException,
       );
     });
@@ -343,7 +399,7 @@ describe('AgreementsService', () => {
         new Map([[KEY, references]]),
       );
 
-      const result = await context.sut.listWorkflows(KEY, { page: 2, limit: 2 });
+      const result = await context.sut.listWorkflows(ORGANIZATION, KEY, { page: 2, limit: 2 });
 
       expect(result.items.map((item) => item.workflowId)).toEqual(['c']);
       expect(result).toMatchObject({ total: 3, page: 2, limit: 2, totalPages: 2 });
@@ -353,7 +409,7 @@ describe('AgreementsService', () => {
       const context = createSut();
       context.agreementsRepository.findFamilyByKey.mockResolvedValue(new AgreementEntity());
 
-      const result = await context.sut.listWorkflows(KEY, {});
+      const result = await context.sut.listWorkflows(ORGANIZATION, KEY, {});
 
       expect(result).toMatchObject({ items: [], total: 0, totalPages: 0 });
     });
@@ -362,7 +418,7 @@ describe('AgreementsService', () => {
       const context = createSut();
       context.agreementsRepository.findFamilyByKey.mockResolvedValue(undefined);
 
-      await expect(context.sut.listWorkflows('missing', {})).rejects.toThrow(
+      await expect(context.sut.listWorkflows(ORGANIZATION, 'missing', {})).rejects.toThrow(
         AgreementFamilyNotFoundException,
       );
     });
@@ -374,10 +430,14 @@ describe('AgreementsService', () => {
       const latest = new Map([[KEY, createAgreement(2)]]);
       context.agreementsRepository.findLatestForKeys.mockResolvedValue(latest);
 
-      await expect(context.sut.findLatestForKeys(context.manager, [KEY])).resolves.toBe(latest);
-      expect(context.agreementsRepository.findLatestForKeys).toHaveBeenCalledWith(context.manager, [
-        KEY,
-      ]);
+      await expect(
+        context.sut.findLatestForKeys(context.manager, ORGANIZATION, [KEY]),
+      ).resolves.toBe(latest);
+      expect(context.agreementsRepository.findLatestForKeys).toHaveBeenCalledWith(
+        context.manager,
+        ORGANIZATION,
+        [KEY],
+      );
     });
   });
 

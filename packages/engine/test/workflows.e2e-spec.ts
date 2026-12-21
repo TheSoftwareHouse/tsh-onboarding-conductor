@@ -136,6 +136,7 @@ describe('Workflow store (e2e)', () => {
     usersDir = mkdtempSync(path.join(tmpdir(), 'engine-workflow-store-'));
     writeUserWorkflow('v1.workflow.json', 1, 'Workflow Store E2E v1');
 
+    process.env.ADMIN_AUTH_ENABLED = 'false';
     // Pinned because the CORS suites in this process set an origin of their own.
     process.env.ADMIN_PANEL_ORIGIN = 'http://localhost:5173';
     // Sibling suites in this process point this at a live server of their own, so it is reset

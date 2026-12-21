@@ -4,6 +4,8 @@ import { OnboardingEntity } from './entity/onboarding.entity';
 import { ListAdminOnboardingsQueryDto } from './dto/list-admin-onboardings.query.dto';
 import { OnboardingsRepository } from './onboardings.repository';
 
+const ORGANIZATION_ID = 'organization-1';
+
 describe('OnboardingsRepository', () => {
   /** Every chaining method returns the builder itself, so a call chain reads back off one mock. */
   const createQueryBuilderMock = () => {
@@ -71,7 +73,7 @@ describe('OnboardingsRepository', () => {
         if (method === 'findById') {
           await harness.sut.findById(harness.manager, 'onboarding-1');
         } else {
-          await harness.sut.findForAdmin(harness.manager, createQuery());
+          await harness.sut.findForAdmin(harness.manager, ORGANIZATION_ID, createQuery());
         }
 
         expect(harness.queryBuilder.leftJoinAndMapOne).toHaveBeenCalledWith(
@@ -102,7 +104,11 @@ describe('OnboardingsRepository', () => {
     it('filters on a bound parameter, never on the value spliced into the condition', async () => {
       const harness = createHarness();
 
-      await harness.sut.findForAdmin(harness.manager, createQuery({ agreementStatus: 'outdated' }));
+      await harness.sut.findForAdmin(
+        harness.manager,
+        ORGANIZATION_ID,
+        createQuery({ agreementStatus: 'outdated' }),
+      );
 
       const statusFilter = findStatusFilter(harness.queryBuilder);
 
@@ -119,6 +125,7 @@ describe('OnboardingsRepository', () => {
 
       await harness.sut.findForAdmin(
         harness.manager,
+        ORGANIZATION_ID,
         createQuery({ agreementStatus: 'not_accepted' }),
       );
 
@@ -128,7 +135,11 @@ describe('OnboardingsRepository', () => {
     it('leaves the filter off entirely when the query names no status', async () => {
       const harness = createHarness();
 
-      await harness.sut.findForAdmin(harness.manager, createQuery({ status: 'approved' }));
+      await harness.sut.findForAdmin(
+        harness.manager,
+        ORGANIZATION_ID,
+        createQuery({ status: 'approved' }),
+      );
 
       expect(findStatusFilter(harness.queryBuilder)).toBeUndefined();
     });
@@ -143,7 +154,11 @@ describe('OnboardingsRepository', () => {
     it('narrows to the customer with a bound parameter', async () => {
       const harness = createHarness();
 
-      await harness.sut.findForAdmin(harness.manager, createQuery({ customerId: 'customer-1' }));
+      await harness.sut.findForAdmin(
+        harness.manager,
+        ORGANIZATION_ID,
+        createQuery({ customerId: 'customer-1' }),
+      );
 
       expect(customerFilterCalls(harness.queryBuilder)).toEqual([
         ['onboarding.customerId = :customerId', { customerId: 'customer-1' }],
@@ -153,7 +168,11 @@ describe('OnboardingsRepository', () => {
     it('leaves the filter off when the query names no customer', async () => {
       const harness = createHarness();
 
-      await harness.sut.findForAdmin(harness.manager, createQuery({ status: 'approved' }));
+      await harness.sut.findForAdmin(
+        harness.manager,
+        ORGANIZATION_ID,
+        createQuery({ status: 'approved' }),
+      );
 
       expect(customerFilterCalls(harness.queryBuilder)).toEqual([]);
     });
@@ -170,6 +189,7 @@ describe('OnboardingsRepository', () => {
 
       await harness.sut.findForAdmin(
         harness.manager,
+        ORGANIZATION_ID,
         createQuery({ workflowId: 'passport-check' }),
       );
 
@@ -182,7 +202,11 @@ describe('OnboardingsRepository', () => {
     it('filters on the joined workflow version for the workflowVersion query parameter', async () => {
       const harness = createHarness();
 
-      await harness.sut.findForAdmin(harness.manager, createQuery({ workflowVersion: 7 }));
+      await harness.sut.findForAdmin(
+        harness.manager,
+        ORGANIZATION_ID,
+        createQuery({ workflowVersion: 7 }),
+      );
 
       const filter = findAndWhere(harness.queryBuilder, 'workflowVersion.version');
 
@@ -198,7 +222,13 @@ describe('OnboardingsRepository', () => {
     it('adds no cursor clause on the first batch', async () => {
       const harness = createHarness();
 
-      await harness.sut.findAdminExportBatch(harness.manager, createQuery(), null, 500);
+      await harness.sut.findAdminExportBatch(
+        harness.manager,
+        ORGANIZATION_ID,
+        createQuery(),
+        null,
+        500,
+      );
 
       expect(findCursor(harness.queryBuilder)).toBeUndefined();
       expect(harness.queryBuilder.limit).toHaveBeenCalledWith(500);
@@ -208,7 +238,13 @@ describe('OnboardingsRepository', () => {
     it('binds the last id as a keyset cursor when afterId is set', async () => {
       const harness = createHarness();
 
-      await harness.sut.findAdminExportBatch(harness.manager, createQuery(), 'onboarding-9', 500);
+      await harness.sut.findAdminExportBatch(
+        harness.manager,
+        ORGANIZATION_ID,
+        createQuery(),
+        'onboarding-9',
+        500,
+      );
 
       const cursor = findCursor(harness.queryBuilder);
 
@@ -221,6 +257,7 @@ describe('OnboardingsRepository', () => {
 
       await harness.sut.findAdminExportBatch(
         harness.manager,
+        ORGANIZATION_ID,
         createQuery({ workflowId: 'passport-check', status: 'approved' }),
         null,
         500,
@@ -248,6 +285,7 @@ describe('OnboardingsRepository', () => {
 
       const result = await harness.sut.findAdminExportBatch(
         harness.manager,
+        ORGANIZATION_ID,
         createQuery(),
         null,
         500,
@@ -273,6 +311,7 @@ describe('OnboardingsRepository', () => {
 
       await harness.sut.findAdminExportBatch(
         harness.manager,
+        ORGANIZATION_ID,
         createQuery({ agreementStatus: 'outdated' }),
         null,
         500,
@@ -291,9 +330,55 @@ describe('OnboardingsRepository', () => {
     it('skips the status lookup for an empty batch', async () => {
       const harness = createHarness();
 
-      await harness.sut.findAdminExportBatch(harness.manager, createQuery(), null, 500);
+      await harness.sut.findAdminExportBatch(
+        harness.manager,
+        ORGANIZATION_ID,
+        createQuery(),
+        null,
+        500,
+      );
 
       expect(harness.repositoryMock.find).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('the organization condition', () => {
+    const organizationFilter = (queryBuilder: ReturnType<typeof createQueryBuilderMock>) =>
+      queryBuilder.andWhere.mock.calls.filter(([condition]) =>
+        String(condition).includes('onboarding.organizationId'),
+      );
+
+    it.each([['findForAdmin'], ['findAdminExportBatch'], ['findWorkflowVersionsForAdmin']])(
+      'narrows %s to the organization with a bound parameter',
+      async (method) => {
+        const harness = createHarness();
+        const query = createQuery();
+
+        if (method === 'findForAdmin') {
+          await harness.sut.findForAdmin(harness.manager, ORGANIZATION_ID, query);
+        } else if (method === 'findAdminExportBatch') {
+          await harness.sut.findAdminExportBatch(harness.manager, ORGANIZATION_ID, query, null, 5);
+        } else {
+          await harness.sut.findWorkflowVersionsForAdmin(harness.manager, ORGANIZATION_ID, query);
+        }
+
+        expect(organizationFilter(harness.queryBuilder)).toEqual([
+          ['onboarding.organizationId = :organizationId', { organizationId: ORGANIZATION_ID }],
+        ]);
+      },
+    );
+
+    it('narrows findByIdInOrganization to the id and the organization', async () => {
+      const harness = createHarness();
+
+      await harness.sut.findByIdInOrganization(harness.manager, ORGANIZATION_ID, 'onboarding-1');
+
+      expect(harness.queryBuilder.where).toHaveBeenCalledWith('onboarding.id = :id', {
+        id: 'onboarding-1',
+      });
+      expect(organizationFilter(harness.queryBuilder)).toEqual([
+        ['onboarding.organizationId = :organizationId', { organizationId: ORGANIZATION_ID }],
+      ]);
     });
   });
 
@@ -302,11 +387,12 @@ describe('OnboardingsRepository', () => {
       const harness = createHarness();
 
       harness.queryBuilder.getRawMany.mockResolvedValue([
-        { workflowKey: 'passport-check', version: '2' },
+        { workflowVersionId: 'version-2', workflowKey: 'passport-check', version: '2' },
       ]);
 
       const result = await harness.sut.findWorkflowVersionsForAdmin(
         harness.manager,
+        ORGANIZATION_ID,
         createQuery({ workflowId: 'passport-check' }),
       );
 
@@ -314,13 +400,19 @@ describe('OnboardingsRepository', () => {
         workflowId: 'passport-check',
       });
       expect(harness.queryBuilder.distinct).toHaveBeenCalledWith(true);
-      expect(result).toEqual([{ workflowKey: 'passport-check', version: 2 }]);
+      expect(result).toEqual([
+        { workflowVersionId: 'version-2', workflowKey: 'passport-check', version: 2 },
+      ]);
     });
 
     it('does not join the agreement-status view without an agreement-status filter', async () => {
       const harness = createHarness();
 
-      await harness.sut.findWorkflowVersionsForAdmin(harness.manager, createQuery());
+      await harness.sut.findWorkflowVersionsForAdmin(
+        harness.manager,
+        ORGANIZATION_ID,
+        createQuery(),
+      );
 
       expect(harness.queryBuilder.leftJoinAndMapOne).not.toHaveBeenCalled();
     });
@@ -330,6 +422,7 @@ describe('OnboardingsRepository', () => {
 
       await harness.sut.findWorkflowVersionsForAdmin(
         harness.manager,
+        ORGANIZATION_ID,
         createQuery({ agreementStatus: 'outdated' }),
       );
 

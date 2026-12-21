@@ -60,7 +60,8 @@ const createStoredRevision = (
   ...overrides,
 });
 
-const DEFAULT_ORGANIZATION_ID = 'default-organization';
+const ORGANIZATION_ID = 'organization-a';
+const OTHER_ORGANIZATION_ID = 'organization-b';
 
 describe('WorkflowsRepository', () => {
   const createHarness = (
@@ -68,7 +69,7 @@ describe('WorkflowsRepository', () => {
     storedRevisions: StoredRevisionRow[] = [],
   ) => {
     const organizationsRepository = {
-      getDefaultId: jest.fn().mockResolvedValue(DEFAULT_ORGANIZATION_ID),
+      listIds: jest.fn().mockResolvedValue([ORGANIZATION_ID, OTHER_ORGANIZATION_ID]),
     } as unknown as jest.Mocked<OrganizationsRepository>;
     const entityRepositoryMock = {
       find: jest.fn().mockResolvedValue([]),
@@ -117,7 +118,7 @@ describe('WorkflowsRepository', () => {
     it('skips the database entirely when no file was discovered', async () => {
       const harness = createHarness();
 
-      await harness.sut.publishFromFiles(harness.manager, []);
+      await harness.sut.publishFromFiles(harness.manager, ORGANIZATION_ID, []);
 
       expect(harness.manager.transaction).not.toHaveBeenCalled();
       expect(harness.manager.query).not.toHaveBeenCalled();
@@ -126,7 +127,7 @@ describe('WorkflowsRepository', () => {
     it('runs the whole publish inside one transaction', async () => {
       const harness = createHarness([identity('wf-base', 'base', 'fixtures')]);
 
-      await harness.sut.publishFromFiles(harness.manager, [
+      await harness.sut.publishFromFiles(harness.manager, ORGANIZATION_ID, [
         createWorkflowFile('base', 1, 'fixtures'),
       ]);
 
@@ -144,7 +145,7 @@ describe('WorkflowsRepository', () => {
         identity('wf-custom', 'custom', 'users'),
       ]);
 
-      await harness.sut.publishFromFiles(harness.manager, [
+      await harness.sut.publishFromFiles(harness.manager, ORGANIZATION_ID, [
         createWorkflowFile('base', 1, 'fixtures'),
         createWorkflowFile('custom', 4, 'users'),
       ]);
@@ -156,7 +157,9 @@ describe('WorkflowsRepository', () => {
         'INSERT INTO workflows (workflow_id, key, scope, organization_id)',
       );
       expect(identities[0]).toContain('($1, $2, $3, $7), ($4, $5, $6, $7)');
-      expect(identities[0]).toContain('ON CONFLICT ON CONSTRAINT uq_workflows_key DO NOTHING');
+      expect(identities[0]).toContain(
+        'ON CONFLICT ON CONSTRAINT uq_workflows_organization_key DO NOTHING',
+      );
       expect(identities[1]).toEqual([
         'candidate-base',
         'base',
@@ -164,12 +167,12 @@ describe('WorkflowsRepository', () => {
         'candidate-custom',
         'custom',
         'users',
-        DEFAULT_ORGANIZATION_ID,
+        ORGANIZATION_ID,
       ]);
-      expect(harness.organizationsRepository.getDefaultId).toHaveBeenCalledTimes(1);
 
       expect(identityRead[0]).toContain('SELECT workflow_id, key, scope FROM workflows');
-      expect(identityRead[1]).toEqual([['base', 'custom']]);
+      expect(identityRead[0]).toContain('organization_id = $1 AND key = ANY($2::varchar[])');
+      expect(identityRead[1]).toEqual([ORGANIZATION_ID, ['base', 'custom']]);
 
       expect(revisionRead[0]).toContain('SELECT workflow_id, version, status, definition');
       expect(revisionRead[0]).not.toContain('scope');
@@ -203,7 +206,7 @@ describe('WorkflowsRepository', () => {
       // behind when the key already had a parent.
       const harness = createHarness([identity('existing-wf-base', 'base', 'fixtures')]);
 
-      await harness.sut.publishFromFiles(harness.manager, [
+      await harness.sut.publishFromFiles(harness.manager, ORGANIZATION_ID, [
         createWorkflowFile('base', 1, 'fixtures'),
         createWorkflowFile('base', 2, 'fixtures'),
       ]);
@@ -211,12 +214,7 @@ describe('WorkflowsRepository', () => {
       const [identities] = harness.sqlCalls();
       expect(identities[0]).toContain('($1, $2, $3, $4)');
       expect(identities[0]).not.toContain('$5');
-      expect(identities[1]).toEqual([
-        'candidate-base',
-        'base',
-        'fixtures',
-        DEFAULT_ORGANIZATION_ID,
-      ]);
+      expect(identities[1]).toEqual(['candidate-base', 'base', 'fixtures', ORGANIZATION_ID]);
 
       expect(harness.findSql('INSERT INTO workflow_versions')![1]).toEqual([
         'version-base-1',
@@ -235,7 +233,7 @@ describe('WorkflowsRepository', () => {
     it('never rewrites a revision that is already stored, its status included', async () => {
       const harness = createHarness([identity('wf-base', 'base', 'fixtures')]);
 
-      await harness.sut.publishFromFiles(harness.manager, [
+      await harness.sut.publishFromFiles(harness.manager, ORGANIZATION_ID, [
         createWorkflowFile('base', 1, 'fixtures'),
       ]);
 
@@ -250,10 +248,12 @@ describe('WorkflowsRepository', () => {
       const file = createWorkflowFile('base', 2, 'users');
       const harness = createHarness([identity('wf-base', 'base', 'fixtures')]);
 
-      await expect(harness.sut.publishFromFiles(harness.manager, [file])).rejects.toThrow(
-        WorkflowScopeConflictError,
-      );
-      await expect(harness.sut.publishFromFiles(harness.manager, [file])).rejects.toMatchObject({
+      await expect(
+        harness.sut.publishFromFiles(harness.manager, ORGANIZATION_ID, [file]),
+      ).rejects.toThrow(WorkflowScopeConflictError);
+      await expect(
+        harness.sut.publishFromFiles(harness.manager, ORGANIZATION_ID, [file]),
+      ).rejects.toMatchObject({
         workflowId: 'base',
         scope: 'users',
         filePath: file.filePath,
@@ -263,9 +263,9 @@ describe('WorkflowsRepository', () => {
           `Workflow "base" is stored under the "fixtures" scope, but ${file.filePath} declares it under the "users" scope`,
         ),
       });
-      await expect(harness.sut.publishFromFiles(harness.manager, [file])).rejects.toThrow(
-        'workflows/users/eu-b2c-individual-kyc-eea-local.workflow.json',
-      );
+      await expect(
+        harness.sut.publishFromFiles(harness.manager, ORGANIZATION_ID, [file]),
+      ).rejects.toThrow('workflows/users/eu-b2c-individual-kyc-eea-local.workflow.json');
       expect(harness.findSql('FROM workflow_versions')).toBeUndefined();
       expect(harness.findSql('INSERT INTO workflow_versions')).toBeUndefined();
     });
@@ -277,9 +277,9 @@ describe('WorkflowsRepository', () => {
         [createStoredRevision(file, 'wf-base')],
       );
 
-      await expect(harness.sut.publishFromFiles(harness.manager, [file])).rejects.toThrow(
-        WorkflowScopeConflictError,
-      );
+      await expect(
+        harness.sut.publishFromFiles(harness.manager, ORGANIZATION_ID, [file]),
+      ).rejects.toThrow(WorkflowScopeConflictError);
     });
 
     it('leaves a stored revision alone when the file still matches it', async () => {
@@ -289,7 +289,7 @@ describe('WorkflowsRepository', () => {
         [createStoredRevision(file, 'wf-base')],
       );
 
-      await harness.sut.publishFromFiles(harness.manager, [file]);
+      await harness.sut.publishFromFiles(harness.manager, ORGANIZATION_ID, [file]);
 
       expect(harness.findSql('INSERT INTO workflow_versions')).toBeUndefined();
       expect(harness.findSql('UPDATE workflows')).toBeUndefined();
@@ -302,7 +302,7 @@ describe('WorkflowsRepository', () => {
         [createStoredRevision(file, 'wf-base', { definition: '{ "id": "base",\n "version": 1 }' })],
       );
 
-      await harness.sut.publishFromFiles(harness.manager, [file]);
+      await harness.sut.publishFromFiles(harness.manager, ORGANIZATION_ID, [file]);
 
       expect(harness.findSql('INSERT INTO workflow_versions')).toBeUndefined();
     });
@@ -318,10 +318,12 @@ describe('WorkflowsRepository', () => {
         ],
       );
 
-      await expect(harness.sut.publishFromFiles(harness.manager, [file])).rejects.toThrow(
-        WorkflowVersionConflictError,
-      );
-      await expect(harness.sut.publishFromFiles(harness.manager, [file])).rejects.toMatchObject({
+      await expect(
+        harness.sut.publishFromFiles(harness.manager, ORGANIZATION_ID, [file]),
+      ).rejects.toThrow(WorkflowVersionConflictError);
+      await expect(
+        harness.sut.publishFromFiles(harness.manager, ORGANIZATION_ID, [file]),
+      ).rejects.toMatchObject({
         workflowId: 'base',
         version: 1,
         filePath: file.filePath,
@@ -342,7 +344,7 @@ describe('WorkflowsRepository', () => {
         [createStoredRevision(stored, 'wf-base')],
       );
 
-      await harness.sut.publishFromFiles(harness.manager, [
+      await harness.sut.publishFromFiles(harness.manager, ORGANIZATION_ID, [
         stored,
         createWorkflowFile('base', 2, 'fixtures'),
       ]);
@@ -364,7 +366,7 @@ describe('WorkflowsRepository', () => {
         identity('wf-custom', 'custom', 'users'),
       ]);
 
-      await harness.sut.publishFromFiles(harness.manager, [
+      await harness.sut.publishFromFiles(harness.manager, ORGANIZATION_ID, [
         createWorkflowFile('base', 2, 'fixtures', 'Base, revised'),
         createWorkflowFile('base', 1, 'fixtures', 'Base'),
         createWorkflowFile('base', 3, 'fixtures'),
@@ -381,7 +383,7 @@ describe('WorkflowsRepository', () => {
     it('leaves the label alone when no stored file declares a name', async () => {
       const harness = createHarness([identity('wf-base', 'base', 'fixtures')]);
 
-      await harness.sut.publishFromFiles(harness.manager, [
+      await harness.sut.publishFromFiles(harness.manager, ORGANIZATION_ID, [
         createWorkflowFile('base', 1, 'fixtures'),
       ]);
 
@@ -395,7 +397,7 @@ describe('WorkflowsRepository', () => {
         [createStoredRevision(stored, 'wf-base')],
       );
 
-      await harness.sut.publishFromFiles(harness.manager, [
+      await harness.sut.publishFromFiles(harness.manager, ORGANIZATION_ID, [
         createWorkflowFile('base', 1, 'fixtures', 'Base'),
         stored,
       ]);
@@ -416,7 +418,7 @@ describe('WorkflowsRepository', () => {
         ],
       );
 
-      const result = await harness.sut.publishFromFiles(harness.manager, [file]);
+      const result = await harness.sut.publishFromFiles(harness.manager, ORGANIZATION_ID, [file]);
 
       expect(result).toEqual({ skipped: [file] });
       expect(harness.findSql('INSERT INTO workflow_versions')).toBeUndefined();
@@ -427,9 +429,13 @@ describe('WorkflowsRepository', () => {
       const harness = createHarness([identity('wf-base', 'base', 'fixtures')]);
 
       await expect(
-        harness.sut.publishFromFiles(harness.manager, [createWorkflowFile('base', 1, 'fixtures')]),
+        harness.sut.publishFromFiles(harness.manager, ORGANIZATION_ID, [
+          createWorkflowFile('base', 1, 'fixtures'),
+        ]),
       ).resolves.toEqual({ skipped: [] });
-      await expect(harness.sut.publishFromFiles(harness.manager, [])).resolves.toEqual({
+      await expect(
+        harness.sut.publishFromFiles(harness.manager, ORGANIZATION_ID, []),
+      ).resolves.toEqual({
         skipped: [],
       });
     });
@@ -444,7 +450,7 @@ describe('WorkflowsRepository', () => {
         [createStoredRevision(colliding, 'wf-base', { status: DRAFT_WORKFLOW_STATUS })],
       );
 
-      const result = await harness.sut.publishFromFiles(harness.manager, [
+      const result = await harness.sut.publishFromFiles(harness.manager, ORGANIZATION_ID, [
         colliding,
         createWorkflowFile('base', 2, 'users'),
       ]);
@@ -474,8 +480,45 @@ describe('WorkflowsRepository', () => {
       );
 
       await expect(
-        harness.sut.publishFromFiles(harness.manager, [draftFile, published]),
+        harness.sut.publishFromFiles(harness.manager, ORGANIZATION_ID, [draftFile, published]),
       ).rejects.toBeInstanceOf(WorkflowVersionConflictError);
+    });
+
+    it('keeps the same key apart per organisation: the family is upserted and re-read under the organisation named', async () => {
+      const harness = createHarness([identity('wf-base-b', 'base', 'fixtures')]);
+
+      await harness.sut.publishFromFiles(harness.manager, OTHER_ORGANIZATION_ID, [
+        createWorkflowFile('base', 1, 'fixtures'),
+      ]);
+
+      const [, identityParameters] = harness.findSql('INSERT INTO workflows')!;
+      const [, identityReadParameters] = harness.findSql('organization_id = $1 AND key = ANY')!;
+      expect(identityParameters[identityParameters.length - 1]).toBe(OTHER_ORGANIZATION_ID);
+      expect(identityReadParameters).toEqual([OTHER_ORGANIZATION_ID, ['base']]);
+      const [, versionParameters] = harness.findSql('INSERT INTO workflow_versions')!;
+      expect(versionParameters[1]).toBe('wf-base-b');
+    });
+
+    it('does not let a draft stored in one organisation skip the same version in another', async () => {
+      const file = createWorkflowFile('base', 1, 'fixtures');
+      const draftHere = createHarness(
+        [identity('wf-base-a', 'base', 'fixtures')],
+        [createStoredRevision(file, 'wf-base-a', { status: DRAFT_WORKFLOW_STATUS })],
+      );
+      const freshThere = createHarness([identity('wf-base-b', 'base', 'fixtures')]);
+
+      const skippedHere = await draftHere.sut.publishFromFiles(draftHere.manager, ORGANIZATION_ID, [
+        file,
+      ]);
+      const skippedThere = await freshThere.sut.publishFromFiles(
+        freshThere.manager,
+        OTHER_ORGANIZATION_ID,
+        [file],
+      );
+
+      expect(skippedHere.skipped).toEqual([file]);
+      expect(skippedThere.skipped).toEqual([]);
+      expect(freshThere.findSql('INSERT INTO workflow_versions')).toBeDefined();
     });
 
     it('does not let a stored draft at a higher version block the label of a new file', async () => {
@@ -485,7 +528,7 @@ describe('WorkflowsRepository', () => {
         [createStoredRevision(draft, 'wf-base', { status: DRAFT_WORKFLOW_STATUS })],
       );
 
-      await harness.sut.publishFromFiles(harness.manager, [
+      await harness.sut.publishFromFiles(harness.manager, ORGANIZATION_ID, [
         createWorkflowFile('base', 2, 'users', 'Base, revised'),
       ]);
 
@@ -501,35 +544,40 @@ describe('WorkflowsRepository', () => {
       const found = createHarness([identity('wf-flow', 'flow', 'fixtures')]);
       const missing = createHarness();
 
-      await expect(found.sut.findFamily(found.manager, 'flow')).resolves.toEqual({
+      await expect(found.sut.findFamily(found.manager, ORGANIZATION_ID, 'flow')).resolves.toEqual({
         workflowId: 'wf-flow',
         key: 'flow',
         scope: 'fixtures',
       });
-      await expect(missing.sut.findFamily(missing.manager, 'flow')).resolves.toBeNull();
-      expect(found.findSql('WHERE key = $1')![1]).toEqual(['flow']);
+      await expect(
+        missing.sut.findFamily(missing.manager, ORGANIZATION_ID, 'flow'),
+      ).resolves.toBeNull();
+      expect(found.findSql('organization_id = $1 AND key = $2')![1]).toEqual([
+        ORGANIZATION_ID,
+        'flow',
+      ]);
     });
 
     it('creates a new family in users scope with its label, then inserts the draft', async () => {
       mockGenerateUuidV7.mockReturnValueOnce('new-family').mockReturnValueOnce('new-version');
       const harness = createHarness([identity('new-family', 'flow', 'users')]);
 
-      const stored = await harness.sut.insertDraft(harness.manager, 'flow', 2, document, 'Flow');
+      const stored = await harness.sut.insertDraft(
+        harness.manager,
+        ORGANIZATION_ID,
+        'flow',
+        2,
+        document,
+        'Flow',
+      );
 
       const [familySql, familyParameters] = harness.findSql('INSERT INTO workflows')!;
       expect(familySql).toContain(
-        'ON CONFLICT ON CONSTRAINT uq_workflows_key DO UPDATE SET key = EXCLUDED.key',
+        'ON CONFLICT ON CONSTRAINT uq_workflows_organization_key DO UPDATE SET key = EXCLUDED.key',
       );
       expect(familySql).toContain('RETURNING workflow_id');
       expect(familySql).toContain('(workflow_id, key, scope, name, organization_id)');
-      expect(familyParameters).toEqual([
-        'new-family',
-        'flow',
-        'users',
-        'Flow',
-        DEFAULT_ORGANIZATION_ID,
-      ]);
-      expect(harness.organizationsRepository.getDefaultId).toHaveBeenCalledTimes(1);
+      expect(familyParameters).toEqual(['new-family', 'flow', 'users', 'Flow', ORGANIZATION_ID]);
       const [versionSql, versionParameters] = harness.findSql('INSERT INTO workflow_versions')!;
       expect(versionSql).toContain('$5::json');
       expect(versionParameters).toEqual([
@@ -549,7 +597,14 @@ describe('WorkflowsRepository', () => {
     it('writes the label only through the family insert, which leaves an existing family as it is', async () => {
       const harness = createHarness([identity('wf-flow', 'flow', 'users')]);
 
-      await harness.sut.insertDraft(harness.manager, 'flow', 2, document, 'Renamed label');
+      await harness.sut.insertDraft(
+        harness.manager,
+        ORGANIZATION_ID,
+        'flow',
+        2,
+        document,
+        'Renamed label',
+      );
 
       expect(harness.findSql('INSERT INTO workflows')![0]).toContain(
         'DO UPDATE SET key = EXCLUDED.key',
@@ -562,7 +617,7 @@ describe('WorkflowsRepository', () => {
     it('stores a null label when the draft declares none', async () => {
       const harness = createHarness([identity('wf-flow', 'flow', 'users')]);
 
-      await harness.sut.insertDraft(harness.manager, 'flow', 2, document);
+      await harness.sut.insertDraft(harness.manager, ORGANIZATION_ID, 'flow', 2, document);
 
       expect(harness.findSql('INSERT INTO workflows')![1][3]).toBeNull();
     });
@@ -576,15 +631,23 @@ describe('WorkflowsRepository', () => {
           : Promise.resolve([identity('wf-flow', 'flow', 'users')]),
       );
 
-      await expect(harness.sut.insertDraft(harness.manager, 'flow', 2, document)).rejects.toBe(
-        violation,
-      );
+      await expect(
+        harness.sut.insertDraft(harness.manager, ORGANIZATION_ID, 'flow', 2, document),
+      ).rejects.toBe(violation);
     });
 
     it('updates only a draft row, moving it to the target family and refreshing updated_at', async () => {
       const harness = createHarness([identity('wf-target', 'target', 'users')]);
 
-      await harness.sut.updateDraft(harness.manager, 'v-1', 'target', 3, document, 'Target');
+      await harness.sut.updateDraft(
+        harness.manager,
+        ORGANIZATION_ID,
+        'v-1',
+        'target',
+        3,
+        document,
+        'Target',
+      );
 
       const [updateSql, updateParameters] = harness.findSql('UPDATE workflow_versions')!;
       expect(updateSql).toContain('updated_at = now()');
@@ -637,11 +700,12 @@ describe('WorkflowsRepository', () => {
     it('row-locks only the revision when asked to lock it', async () => {
       const harness = createHarness();
 
-      await harness.sut.lockRevision(harness.manager, ['users'], 'base', 2);
+      await harness.sut.lockRevision(harness.manager, ORGANIZATION_ID, ['users'], 'base', 2);
 
       const [sql, parameters] = harness.findSql('FOR UPDATE OF v')!;
       expect(sql).toContain('FROM workflow_versions v');
-      expect(parameters).toEqual(['base', ['users'], 2]);
+      expect(sql).toContain('w.organization_id = $1 AND w.key = $2');
+      expect(parameters).toEqual([ORGANIZATION_ID, 'base', ['users'], 2]);
     });
 
     it('takes the publish advisory lock with a bound key', async () => {
@@ -714,6 +778,31 @@ describe('WorkflowsRepository', () => {
     });
   });
 
+  it('narrows a scope-wide read to one organisation only when one is named', async () => {
+    const harness = createHarness();
+
+    await harness.sut.findPublished(harness.manager, ['users'], OTHER_ORGANIZATION_ID);
+
+    expect(harness.entityRepositoryMock.find).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: {
+          workflow: { scope: In(['users']), organizationId: OTHER_ORGANIZATION_ID },
+          status: 'published',
+        },
+      }),
+    );
+  });
+
+  it('lists every organisation id through the organisations repository', async () => {
+    const harness = createHarness();
+
+    await expect(harness.sut.listOrganizationIds(harness.manager)).resolves.toEqual([
+      ORGANIZATION_ID,
+      OTHER_ORGANIZATION_ID,
+    ]);
+    expect(harness.organizationsRepository.listIds).toHaveBeenCalledWith(harness.manager);
+  });
+
   it('reads only draft and published revisions, ordered by workflow key then version', async () => {
     const harness = createHarness();
 
@@ -729,10 +818,13 @@ describe('WorkflowsRepository', () => {
   it('resolves a pinned revision by its workflow key whatever its status', async () => {
     const harness = createHarness();
 
-    await harness.sut.findRevision(harness.manager, ['users'], 'base', 3);
+    await harness.sut.findRevision(harness.manager, ORGANIZATION_ID, ['users'], 'base', 3);
 
     expect(harness.entityRepositoryMock.findOne).toHaveBeenCalledWith({
-      where: { workflow: { key: 'base', scope: In(['users']) }, version: 3 },
+      where: {
+        workflow: { organizationId: ORGANIZATION_ID, key: 'base', scope: In(['users']) },
+        version: 3,
+      },
       relations: { workflow: true },
     });
   });
@@ -740,10 +832,10 @@ describe('WorkflowsRepository', () => {
   it('reads every revision of one family, definitions included, oldest first', async () => {
     const harness = createHarness();
 
-    await harness.sut.findRevisions(harness.manager, ['users'], 'base');
+    await harness.sut.findRevisions(harness.manager, ORGANIZATION_ID, ['users'], 'base');
 
     expect(harness.entityRepositoryMock.find).toHaveBeenCalledWith({
-      where: { workflow: { key: 'base', scope: In(['users']) } },
+      where: { workflow: { organizationId: ORGANIZATION_ID, key: 'base', scope: In(['users']) } },
       relations: { workflow: true },
       order: { version: 'ASC' },
     });
@@ -752,10 +844,13 @@ describe('WorkflowsRepository', () => {
   it('resolves an unpinned lookup to the highest published revision', async () => {
     const harness = createHarness();
 
-    await harness.sut.findLatestPublished(harness.manager, ['users'], 'base');
+    await harness.sut.findLatestPublished(harness.manager, ORGANIZATION_ID, ['users'], 'base');
 
     expect(harness.entityRepositoryMock.findOne).toHaveBeenCalledWith({
-      where: { workflow: { key: 'base', scope: In(['users']) }, status: 'published' },
+      where: {
+        workflow: { organizationId: ORGANIZATION_ID, key: 'base', scope: In(['users']) },
+        status: 'published',
+      },
       relations: { workflow: true },
       order: { version: 'DESC' },
     });
@@ -764,10 +859,10 @@ describe('WorkflowsRepository', () => {
   it('counts every revision of a key regardless of status', async () => {
     const harness = createHarness();
 
-    await harness.sut.countRevisions(harness.manager, ['users'], 'base');
+    await harness.sut.countRevisions(harness.manager, ORGANIZATION_ID, ['users'], 'base');
 
     expect(harness.entityRepositoryMock.count).toHaveBeenCalledWith({
-      where: { workflow: { key: 'base', scope: In(['users']) } },
+      where: { workflow: { organizationId: ORGANIZATION_ID, key: 'base', scope: In(['users']) } },
     });
   });
 
@@ -796,11 +891,11 @@ describe('WorkflowsRepository', () => {
     it('selects only the version columns, newest first, within the scopes', async () => {
       const { sut, manager, entityRepositoryMock } = createHarness();
 
-      await sut.listVersions(manager, ['users'], 'base');
+      await sut.listVersions(manager, ORGANIZATION_ID, ['users'], 'base');
 
       expect(entityRepositoryMock.find).toHaveBeenCalledWith({
         select: { version: true, status: true, createdAt: true, updatedAt: true },
-        where: { workflow: { key: 'base', scope: In(['users']) } },
+        where: { workflow: { organizationId: ORGANIZATION_ID, key: 'base', scope: In(['users']) } },
         order: { version: 'DESC' },
       });
     });
@@ -823,29 +918,30 @@ describe('WorkflowsRepository', () => {
     it('runs the total count and the page query against the same filters', async () => {
       const harness = createListHarness([]);
 
-      await harness.sut.listForAdmin(harness.manager, ['built-in', 'users'], {
+      await harness.sut.listForAdmin(harness.manager, ORGANIZATION_ID, ['built-in', 'users'], {
         page: 1,
         limit: 20,
       } as ListAdminWorkflowsQueryDto);
 
       const [totalSql, totalParameters] = harness.query.mock.calls[0];
       expect(totalSql).toContain(
-        'SELECT count(*) AS total FROM workflows w WHERE w.scope = ANY($1::varchar[])',
+        'SELECT count(*) AS total FROM workflows w WHERE w.scope = ANY($1::varchar[]) AND w.organization_id = $2',
       );
-      expect(totalParameters).toEqual([['built-in', 'users']]);
+      expect(totalParameters).toEqual([['built-in', 'users'], ORGANIZATION_ID]);
 
       const [pageSql, pageParameters] = harness.query.mock.calls[1];
       expect(pageSql).toContain('GROUP BY w.workflow_id');
       expect(pageSql).toContain('ORDER BY w.key ASC');
-      expect(pageSql).toContain('MAX(CASE WHEN wv.status = $2 THEN wv.version END)');
-      expect(pageSql).toContain('FILTER (WHERE wv.status = $3)');
-      expect(pageSql).toContain('LIMIT $4 OFFSET $5');
+      expect(pageSql).toContain('MAX(CASE WHEN wv.status = $3 THEN wv.version END)');
+      expect(pageSql).toContain('FILTER (WHERE wv.status = $4)');
+      expect(pageSql).toContain('LIMIT $5 OFFSET $6');
       expect(pageSql).toMatch(
         /ON o\.workflow_version_id = wv\.workflow_version_id AND o\.completed_at IS NULL/,
       );
       expect(pageSql).not.toContain('definition');
       expect(pageParameters).toEqual([
         ['built-in', 'users'],
+        ORGANIZATION_ID,
         PUBLISHED_WORKFLOW_STATUS,
         DRAFT_WORKFLOW_STATUS,
         20,
@@ -856,21 +952,21 @@ describe('WorkflowsRepository', () => {
     it('escapes LIKE wildcards in the search text before wrapping it', async () => {
       const harness = createListHarness([]);
 
-      await harness.sut.listForAdmin(harness.manager, ['users'], {
+      await harness.sut.listForAdmin(harness.manager, ORGANIZATION_ID, ['users'], {
         page: 1,
         limit: 20,
         search: 'a%b',
       } as ListAdminWorkflowsQueryDto);
 
       const [totalSql, totalParameters] = harness.query.mock.calls[0];
-      expect(totalSql).toContain("(w.key ILIKE $2 ESCAPE '\\' OR w.name ILIKE $2 ESCAPE '\\')");
-      expect(totalParameters).toEqual([['users'], '%a\\%b%']);
+      expect(totalSql).toContain("(w.key ILIKE $3 ESCAPE '\\' OR w.name ILIKE $3 ESCAPE '\\')");
+      expect(totalParameters).toEqual([['users'], ORGANIZATION_ID, '%a\\%b%']);
     });
 
     it('applies the scope filter and narrows on hasDraft only when it is true', async () => {
       const harness = createListHarness([]);
 
-      await harness.sut.listForAdmin(harness.manager, ['users'], {
+      await harness.sut.listForAdmin(harness.manager, ORGANIZATION_ID, ['users'], {
         page: 1,
         limit: 20,
         scope: 'users',
@@ -878,17 +974,17 @@ describe('WorkflowsRepository', () => {
       } as ListAdminWorkflowsQueryDto);
 
       const [totalSql, totalParameters] = harness.query.mock.calls[0];
-      expect(totalSql).toContain('w.scope = $2');
+      expect(totalSql).toContain('w.scope = $3');
       expect(totalSql).toContain(
-        'EXISTS (SELECT 1 FROM workflow_versions dv WHERE dv.workflow_id = w.workflow_id AND dv.status = $3)',
+        'EXISTS (SELECT 1 FROM workflow_versions dv WHERE dv.workflow_id = w.workflow_id AND dv.status = $4)',
       );
-      expect(totalParameters).toEqual([['users'], 'users', DRAFT_WORKFLOW_STATUS]);
+      expect(totalParameters).toEqual([['users'], ORGANIZATION_ID, 'users', DRAFT_WORKFLOW_STATUS]);
     });
 
     it('ignores hasDraft when it is false', async () => {
       const harness = createListHarness([]);
 
-      await harness.sut.listForAdmin(harness.manager, ['users'], {
+      await harness.sut.listForAdmin(harness.manager, ORGANIZATION_ID, ['users'], {
         page: 1,
         limit: 20,
         hasDraft: false,
@@ -912,10 +1008,15 @@ describe('WorkflowsRepository', () => {
       };
       const harness = createListHarness([rawRow], 7);
 
-      const result = await harness.sut.listForAdmin(harness.manager, ['fixtures'], {
-        page: 2,
-        limit: 1,
-      } as ListAdminWorkflowsQueryDto);
+      const result = await harness.sut.listForAdmin(
+        harness.manager,
+        ORGANIZATION_ID,
+        ['fixtures'],
+        {
+          page: 2,
+          limit: 1,
+        } as ListAdminWorkflowsQueryDto,
+      );
 
       expect(result).toEqual({
         items: [

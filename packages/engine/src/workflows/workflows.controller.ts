@@ -19,6 +19,7 @@ import {
   ApiParam,
   ApiTags,
 } from '@nestjs/swagger';
+import { AdminOrganization } from '../auth/admin-organization.decorator';
 import { AdminRoute } from '../auth/admin-route.decorator';
 import { resolveOperatorId, type AdminAuthenticatedRequest } from '../auth/admin-session.guard';
 import { ApiErrorResponses, VALIDATION_ERROR } from '../openapi/api-error-responses.decorator';
@@ -139,8 +140,9 @@ export class WorkflowsController {
   )
   async compile(
     @Body(new RawWorkflowDocumentPipe()) document: unknown,
+    @AdminOrganization() organizationId: string,
   ): Promise<WorkflowCompilationResponseDto> {
-    return this.workflowCompilationService.compile(document);
+    return this.workflowCompilationService.compile(organizationId, document);
   }
 
   @Post('/')
@@ -168,8 +170,13 @@ export class WorkflowsController {
   create(
     @Body(new RawWorkflowDocumentPipe()) document: unknown,
     @Req() request: AdminAuthenticatedRequest,
+    @AdminOrganization() organizationId: string,
   ): Promise<AdminWorkflowDraftResponseDto> {
-    return this.workflowDraftsService.create(document, resolveOperatorId(request.adminSession));
+    return this.workflowDraftsService.create(
+      organizationId,
+      document,
+      resolveOperatorId(request.adminSession),
+    );
   }
 
   @Get('/')
@@ -186,8 +193,11 @@ export class WorkflowsController {
     description: 'One page of workflow summaries.',
   })
   @ApiErrorResponses(VALIDATION_ERROR)
-  list(@Query() query: ListAdminWorkflowsQueryDto): Promise<ListAdminWorkflowsResponseDto> {
-    return this.workflowRegistryService.listForAdmin(query);
+  list(
+    @Query() query: ListAdminWorkflowsQueryDto,
+    @AdminOrganization() organizationId: string,
+  ): Promise<ListAdminWorkflowsResponseDto> {
+    return this.workflowRegistryService.listForAdmin(organizationId, query);
   }
 
   @Get(':workflowId')
@@ -208,8 +218,11 @@ export class WorkflowsController {
   })
   @ApiOkResponse({ type: WorkflowDefinitionResponseDto, description: 'The workflow definition.' })
   @ApiErrorResponses(WorkflowNotFoundException)
-  get(@Param('workflowId') workflowId: string): Promise<WorkflowDefinitionResponseDto> {
-    return this.workflowRegistryService.describeForAdmin(workflowId);
+  get(
+    @Param('workflowId') workflowId: string,
+    @AdminOrganization() organizationId: string,
+  ): Promise<WorkflowDefinitionResponseDto> {
+    return this.workflowRegistryService.describeForAdmin(organizationId, workflowId);
   }
 
   @Get(':workflowId/versions')
@@ -233,8 +246,9 @@ export class WorkflowsController {
   @ApiErrorResponses(WorkflowNotFoundException)
   listVersions(
     @Param('workflowId') workflowId: string,
+    @AdminOrganization() organizationId: string,
   ): Promise<ListAdminWorkflowVersionsResponseDto> {
-    return this.workflowRegistryService.listVersionsForAdmin(workflowId);
+    return this.workflowRegistryService.listVersionsForAdmin(organizationId, workflowId);
   }
 
   @Get(':workflowId/versions/:version')
@@ -268,9 +282,14 @@ export class WorkflowsController {
   )
   async getVersion(
     @Param() { workflowId, version }: WorkflowVersionParamsDto,
+    @AdminOrganization() organizationId: string,
   ): Promise<WorkflowDefinitionResponseDto> {
     try {
-      return await this.workflowRegistryService.describeForAdmin(workflowId, version);
+      return await this.workflowRegistryService.describeForAdmin(
+        organizationId,
+        workflowId,
+        version,
+      );
     } catch (cause) {
       // A version with no stored revision is a 404 miss; any other invalid workflow stays a fault.
       throw cause instanceof WorkflowRevisionNotFoundError
@@ -297,8 +316,9 @@ export class WorkflowsController {
   @ApiErrorResponses(VALIDATION_ERROR, WorkflowNotFoundException)
   getVersionDocument(
     @Param() { workflowId, version }: WorkflowVersionParamsDto,
+    @AdminOrganization() organizationId: string,
   ): Promise<AdminWorkflowVersionDocumentResponseDto> {
-    return this.workflowDraftsService.getDocument(workflowId, version);
+    return this.workflowDraftsService.getDocument(organizationId, workflowId, version);
   }
 
   @Put(':workflowId/versions/:version')
@@ -334,8 +354,10 @@ export class WorkflowsController {
     @Param() { workflowId, version }: WorkflowVersionParamsDto,
     @Body(new RawWorkflowDocumentPipe()) document: unknown,
     @Req() request: AdminAuthenticatedRequest,
+    @AdminOrganization() organizationId: string,
   ): Promise<AdminWorkflowDraftResponseDto> {
     return this.workflowDraftsService.update(
+      organizationId,
       workflowId,
       version,
       document,
@@ -380,8 +402,10 @@ export class WorkflowsController {
   publish(
     @Param() { workflowId, version }: WorkflowVersionParamsDto,
     @Req() request: AdminAuthenticatedRequest,
+    @AdminOrganization() organizationId: string,
   ): Promise<AdminWorkflowPublicationResponseDto> {
     return this.workflowDraftsService.publish(
+      organizationId,
       workflowId,
       version,
       resolveOperatorId(request.adminSession),
@@ -410,8 +434,10 @@ export class WorkflowsController {
   remove(
     @Param() { workflowId, version }: WorkflowVersionParamsDto,
     @Req() request: AdminAuthenticatedRequest,
+    @AdminOrganization() organizationId: string,
   ): Promise<void> {
     return this.workflowDraftsService.remove(
+      organizationId,
       workflowId,
       version,
       resolveOperatorId(request.adminSession),
@@ -461,8 +487,10 @@ export class WorkflowsController {
     @Param('stepName') stepName: string,
     @Body() dto: SelectWorkflowConnectorRequestDto,
     @Req() request: AdminAuthenticatedRequest,
+    @AdminOrganization() organizationId: string,
   ): Promise<WorkflowStepConnectorWithFallbacksResponseDto> {
     return this.workflowConnectorSelectionService.select(
+      organizationId,
       workflowId,
       stepName,
       dto.connectorId,
@@ -506,8 +534,10 @@ export class WorkflowsController {
     @Param('stepName') stepName: string,
     @Query() query: ClearWorkflowConnectorQueryDto,
     @Req() request: AdminAuthenticatedRequest,
+    @AdminOrganization() organizationId: string,
   ): Promise<void> {
     await this.workflowConnectorSelectionService.clear(
+      organizationId,
       workflowId,
       stepName,
       toSelectionTarget(query),

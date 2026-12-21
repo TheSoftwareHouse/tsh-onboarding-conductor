@@ -2,7 +2,6 @@ import { DataSource, EntityManager } from 'typeorm';
 import { AuditService } from '../audit/audit.service';
 import { CustomerExternalIdTakenException } from '../onboardings/errors/customer-external-id-taken.exception';
 import { CustomerNotFoundException } from '../onboardings/errors/customer-not-found.exception';
-import { OrganizationsRepository } from '../organizations/organizations.repository';
 import type { OnboardingEntity } from '../onboardings/entity/onboarding.entity';
 import { WorkflowNotFoundException } from '../workflows/errors/workflow-not-found.exception';
 import { WorkflowRegistryService } from '../workflows/workflow-registry.service';
@@ -45,15 +44,12 @@ function createSut() {
     ),
     rewriteOpenOnboardingsExternalId: jest.fn().mockResolvedValue(0),
   } as unknown as jest.Mocked<CustomersRepository>;
-  const organizationsRepository = {
-    getDefaultId: jest.fn().mockResolvedValue(ORGANIZATION_ID),
-  } as unknown as jest.Mocked<OrganizationsRepository>;
   const auditService = {
     logCustomer: jest.fn(),
     logCustomerDataRead: jest.fn().mockResolvedValue(undefined),
   } as unknown as jest.Mocked<AuditService>;
   const workflowRegistryService = {
-    getDefinitionForAdmin: jest.fn(),
+    getDefinitionByVersionId: jest.fn(),
   } as unknown as jest.Mocked<WorkflowRegistryService>;
 
   return {
@@ -64,7 +60,6 @@ function createSut() {
     sut: new CustomersService(
       dataSource,
       customersRepository,
-      organizationsRepository,
       auditService,
       workflowRegistryService,
     ),
@@ -78,7 +73,7 @@ describe('CustomersService', () => {
       const customer = createCustomer('X');
       customersRepository.findById.mockResolvedValue(customer);
 
-      await expect(sut.get(CUSTOMER_ID)).resolves.toBe(customer);
+      await expect(sut.get(ORGANIZATION_ID, CUSTOMER_ID)).resolves.toBe(customer);
       expect(customersRepository.findById).toHaveBeenCalledWith(
         manager,
         ORGANIZATION_ID,
@@ -90,7 +85,9 @@ describe('CustomersService', () => {
       const { sut, customersRepository } = createSut();
       customersRepository.findById.mockResolvedValue(null);
 
-      await expect(sut.get(CUSTOMER_ID)).rejects.toBeInstanceOf(CustomerNotFoundException);
+      await expect(sut.get(ORGANIZATION_ID, CUSTOMER_ID)).rejects.toBeInstanceOf(
+        CustomerNotFoundException,
+      );
     });
   });
 
@@ -100,7 +97,7 @@ describe('CustomersService', () => {
       const page = { items: [], total: 0, page: 1, limit: 20, totalPages: 0 };
       customersRepository.list.mockResolvedValue(page);
 
-      await expect(sut.list({ externalId: 'X', page: 1 })).resolves.toEqual(page);
+      await expect(sut.list(ORGANIZATION_ID, { externalId: 'X', page: 1 })).resolves.toEqual(page);
       expect(customersRepository.list).toHaveBeenCalledWith(manager, ORGANIZATION_ID, {
         externalId: 'X',
         page: 1,
@@ -121,7 +118,7 @@ describe('CustomersService', () => {
       });
       customersRepository.findLatestOnboardings.mockResolvedValue(new Map([[CUSTOMER_ID, latest]]));
 
-      const result = await sut.list({});
+      const result = await sut.list(ORGANIZATION_ID, {});
 
       expect(customersRepository.findLatestOnboardings).toHaveBeenCalledWith(
         manager,
@@ -144,7 +141,7 @@ describe('CustomersService', () => {
         totalPages: 0,
       });
 
-      await sut.list({});
+      await sut.list(ORGANIZATION_ID, {});
 
       expect(customersRepository.findLatestOnboardings).toHaveBeenCalledWith(
         manager,
@@ -159,9 +156,9 @@ describe('CustomersService', () => {
       const { sut, customersRepository, auditService } = createSut();
       customersRepository.findById.mockResolvedValue(null);
 
-      await expect(sut.updateExternalId(CUSTOMER_ID, 'Y', 'op')).rejects.toBeInstanceOf(
-        CustomerNotFoundException,
-      );
+      await expect(
+        sut.updateExternalId(ORGANIZATION_ID, CUSTOMER_ID, 'Y', 'op'),
+      ).rejects.toBeInstanceOf(CustomerNotFoundException);
       expect(customersRepository.updateExternalId).not.toHaveBeenCalled();
       expect(auditService.logCustomer).not.toHaveBeenCalled();
     });
@@ -171,7 +168,9 @@ describe('CustomersService', () => {
       const customer = createCustomer('X');
       customersRepository.findById.mockResolvedValue(customer);
 
-      await expect(sut.updateExternalId(CUSTOMER_ID, 'X', 'op')).resolves.toBe(customer);
+      await expect(sut.updateExternalId(ORGANIZATION_ID, CUSTOMER_ID, 'X', 'op')).resolves.toBe(
+        customer,
+      );
       expect(customersRepository.lockExternalId).not.toHaveBeenCalled();
       expect(customersRepository.updateExternalId).not.toHaveBeenCalled();
       expect(customersRepository.rewriteOpenOnboardingsExternalId).not.toHaveBeenCalled();
@@ -182,7 +181,7 @@ describe('CustomersService', () => {
       const { sut, customersRepository, auditService } = createSut();
       customersRepository.findById.mockResolvedValue(createCustomer(null));
 
-      await sut.updateExternalId(CUSTOMER_ID, null, 'op');
+      await sut.updateExternalId(ORGANIZATION_ID, CUSTOMER_ID, null, 'op');
 
       expect(customersRepository.updateExternalId).not.toHaveBeenCalled();
       expect(auditService.logCustomer).not.toHaveBeenCalled();
@@ -192,7 +191,7 @@ describe('CustomersService', () => {
       const { sut, customersRepository, manager } = createSut();
       customersRepository.findById.mockResolvedValue(createCustomer('X'));
 
-      await sut.updateExternalId(CUSTOMER_ID, 'Y', 'op');
+      await sut.updateExternalId(ORGANIZATION_ID, CUSTOMER_ID, 'Y', 'op');
 
       expect(customersRepository.findById).toHaveBeenCalledWith(
         manager,
@@ -207,9 +206,9 @@ describe('CustomersService', () => {
       customersRepository.findById.mockResolvedValue(createCustomer('X'));
       customersRepository.isExternalIdClaimed.mockResolvedValue(true);
 
-      await expect(sut.updateExternalId(CUSTOMER_ID, 'Y', 'op')).rejects.toBeInstanceOf(
-        CustomerExternalIdTakenException,
-      );
+      await expect(
+        sut.updateExternalId(ORGANIZATION_ID, CUSTOMER_ID, 'Y', 'op'),
+      ).rejects.toBeInstanceOf(CustomerExternalIdTakenException);
       expect(customersRepository.lockExternalId).toHaveBeenCalledWith(
         manager,
         ORGANIZATION_ID,
@@ -225,9 +224,9 @@ describe('CustomersService', () => {
       customersRepository.findById.mockResolvedValue(createCustomer('X'));
       customersRepository.updateExternalId.mockRejectedValue(new CustomerExternalIdTakenError());
 
-      await expect(sut.updateExternalId(CUSTOMER_ID, 'Y', 'op')).rejects.toBeInstanceOf(
-        CustomerExternalIdTakenException,
-      );
+      await expect(
+        sut.updateExternalId(ORGANIZATION_ID, CUSTOMER_ID, 'Y', 'op'),
+      ).rejects.toBeInstanceOf(CustomerExternalIdTakenException);
       expect(auditService.logCustomer).not.toHaveBeenCalled();
     });
 
@@ -236,7 +235,7 @@ describe('CustomersService', () => {
       customersRepository.findById.mockResolvedValue(createCustomer('X'));
       customersRepository.rewriteOpenOnboardingsExternalId.mockResolvedValue(3);
 
-      const updated = await sut.updateExternalId(CUSTOMER_ID, 'Y', 'operator-oid');
+      const updated = await sut.updateExternalId(ORGANIZATION_ID, CUSTOMER_ID, 'Y', 'operator-oid');
 
       expect(updated.externalId).toBe('Y');
       expect(customersRepository.lockExternalId).toHaveBeenCalledWith(
@@ -262,7 +261,7 @@ describe('CustomersService', () => {
       customersRepository.findById.mockResolvedValue(createCustomer('X'));
       customersRepository.rewriteOpenOnboardingsExternalId.mockResolvedValue(1);
 
-      const updated = await sut.updateExternalId(CUSTOMER_ID, null, 'op');
+      const updated = await sut.updateExternalId(ORGANIZATION_ID, CUSTOMER_ID, null, 'op');
 
       expect(updated.externalId).toBeNull();
       expect(customersRepository.lockExternalId).not.toHaveBeenCalled();
@@ -290,8 +289,8 @@ describe('CustomersService', () => {
       customersRepository.findOnboardings.mockResolvedValue(onboardings as never);
       customersRepository.findAcceptedAgreements.mockResolvedValue(agreements as never);
 
-      await expect(sut.listOnboardings(CUSTOMER_ID)).resolves.toBe(onboardings);
-      await expect(sut.listAgreements(CUSTOMER_ID)).resolves.toBe(agreements);
+      await expect(sut.listOnboardings(ORGANIZATION_ID, CUSTOMER_ID)).resolves.toBe(onboardings);
+      await expect(sut.listAgreements(ORGANIZATION_ID, CUSTOMER_ID)).resolves.toBe(agreements);
       expect(customersRepository.findOnboardings).toHaveBeenCalledWith(
         manager,
         ORGANIZATION_ID,
@@ -308,10 +307,10 @@ describe('CustomersService', () => {
       const { sut, customersRepository } = createSut();
       customersRepository.findById.mockResolvedValue(null);
 
-      await expect(sut.listOnboardings(CUSTOMER_ID)).rejects.toBeInstanceOf(
+      await expect(sut.listOnboardings(ORGANIZATION_ID, CUSTOMER_ID)).rejects.toBeInstanceOf(
         CustomerNotFoundException,
       );
-      await expect(sut.listAgreements(CUSTOMER_ID)).rejects.toBeInstanceOf(
+      await expect(sut.listAgreements(ORGANIZATION_ID, CUSTOMER_ID)).rejects.toBeInstanceOf(
         CustomerNotFoundException,
       );
       expect(customersRepository.findOnboardings).not.toHaveBeenCalled();
@@ -340,6 +339,7 @@ describe('CustomersService', () => {
       return {
         id,
         context,
+        workflowVersionId: `version-${id}`,
         createdAt: new Date('2026-12-02T10:00:00.000Z'),
         localRecordDroppedAt,
         getWorkflowKey: () => workflowKey,
@@ -351,7 +351,7 @@ describe('CustomersService', () => {
       const { sut, customersRepository, auditService } = createSut();
       customersRepository.findById.mockResolvedValue(null);
 
-      await expect(sut.readData(CUSTOMER_ID, 'op-1')).rejects.toBeInstanceOf(
+      await expect(sut.readData(ORGANIZATION_ID, CUSTOMER_ID, 'op-1')).rejects.toBeInstanceOf(
         CustomerNotFoundException,
       );
       expect(customersRepository.findOnboardingsWithContext).not.toHaveBeenCalled();
@@ -366,9 +366,9 @@ describe('CustomersService', () => {
         createOnboarding('o-1', { email: 'secret@example.com' }),
         createOnboarding('o-2', { stray: 'hidden' }),
       ]);
-      workflowRegistryService.getDefinitionForAdmin.mockResolvedValue(definition(['email']));
+      workflowRegistryService.getDefinitionByVersionId.mockResolvedValue(definition(['email']));
 
-      await sut.readData(CUSTOMER_ID, 'op-1');
+      await sut.readData(ORGANIZATION_ID, CUSTOMER_ID, 'op-1');
 
       expect(auditService.logCustomerDataRead).toHaveBeenCalledTimes(1);
       expect(auditService.logCustomerDataRead).toHaveBeenCalledWith(manager, {
@@ -379,9 +379,8 @@ describe('CustomersService', () => {
       expect(JSON.stringify(auditService.logCustomerDataRead.mock.calls)).not.toContain(
         'secret@example.com',
       );
-      expect(workflowRegistryService.getDefinitionForAdmin).toHaveBeenCalledWith(
-        expect.any(String),
-        expect.any(Number),
+      expect(workflowRegistryService.getDefinitionByVersionId).toHaveBeenCalledWith(
+        'version-o-1',
         manager,
       );
     });
@@ -394,8 +393,10 @@ describe('CustomersService', () => {
       ]);
       auditService.logCustomerDataRead.mockRejectedValue(new Error('audit down'));
 
-      await expect(sut.readData(CUSTOMER_ID, 'op-1')).rejects.toThrow('audit down');
-      expect(workflowRegistryService.getDefinitionForAdmin).not.toHaveBeenCalled();
+      await expect(sut.readData(ORGANIZATION_ID, CUSTOMER_ID, 'op-1')).rejects.toThrow(
+        'audit down',
+      );
+      expect(workflowRegistryService.getDefinitionByVersionId).not.toHaveBeenCalled();
     });
 
     it('projects kept data in stored order with labels and the update time', async () => {
@@ -406,7 +407,7 @@ describe('CustomersService', () => {
         keptDataUpdatedAt: new Date('2026-12-03T10:00:00.000Z'),
       } as CustomerEntity);
 
-      const result = await sut.readData(CUSTOMER_ID, 'op-1');
+      const result = await sut.readData(ORGANIZATION_ID, CUSTOMER_ID, 'op-1');
 
       expect(result.keptData).toEqual({
         fields: [
@@ -421,7 +422,7 @@ describe('CustomersService', () => {
       const { sut, customersRepository, auditService } = createSut();
       customersRepository.findById.mockResolvedValue(createCustomer('X'));
 
-      await expect(sut.readData(CUSTOMER_ID, 'op-1')).resolves.toEqual({
+      await expect(sut.readData(ORGANIZATION_ID, CUSTOMER_ID, 'op-1')).resolves.toEqual({
         customerId: CUSTOMER_ID,
         keptData: null,
         onboardings: [],
@@ -439,11 +440,11 @@ describe('CustomersService', () => {
       customersRepository.findOnboardingsWithContext.mockResolvedValue([
         createOnboarding('o-1', { lastName: 'Doe', firstName: { a: 1 }, stray: 5 }),
       ]);
-      workflowRegistryService.getDefinitionForAdmin.mockResolvedValue(
+      workflowRegistryService.getDefinitionByVersionId.mockResolvedValue(
         definition(['firstName'], ['lastName'], ['missing'], ['skipped', false]),
       );
 
-      const result = await sut.readData(CUSTOMER_ID, 'op-1');
+      const result = await sut.readData(ORGANIZATION_ID, CUSTOMER_ID, 'op-1');
 
       expect(result.onboardings).toEqual([
         {
@@ -467,9 +468,9 @@ describe('CustomersService', () => {
       customersRepository.findOnboardingsWithContext.mockResolvedValue([
         createOnboarding('o-1', {}, 'kyc', new Date('2026-12-03T09:00:00.000Z')),
       ]);
-      workflowRegistryService.getDefinitionForAdmin.mockResolvedValue(definition(['firstName']));
+      workflowRegistryService.getDefinitionByVersionId.mockResolvedValue(definition(['firstName']));
 
-      const result = await sut.readData(CUSTOMER_ID, 'op-1');
+      const result = await sut.readData(ORGANIZATION_ID, CUSTOMER_ID, 'op-1');
 
       expect(result.onboardings[0]).toMatchObject({
         fields: [],
@@ -484,11 +485,11 @@ describe('CustomersService', () => {
       customersRepository.findOnboardingsWithContext.mockResolvedValue([
         createOnboarding('o-1', { email: 'a' }, 'retired'),
       ]);
-      workflowRegistryService.getDefinitionForAdmin.mockRejectedValue(
+      workflowRegistryService.getDefinitionByVersionId.mockRejectedValue(
         new WorkflowNotFoundException(),
       );
 
-      const result = await sut.readData(CUSTOMER_ID, 'op-1');
+      const result = await sut.readData(ORGANIZATION_ID, CUSTOMER_ID, 'op-1');
 
       expect(result.onboardings[0].fields).toEqual([]);
       expect(result.onboardings[0].otherData).toEqual({ email: 'a' });
@@ -500,9 +501,9 @@ describe('CustomersService', () => {
       customersRepository.findOnboardingsWithContext.mockResolvedValue([
         createOnboarding('o-1', { email: 'a' }),
       ]);
-      workflowRegistryService.getDefinitionForAdmin.mockRejectedValue(new Error('boom'));
+      workflowRegistryService.getDefinitionByVersionId.mockRejectedValue(new Error('boom'));
 
-      await expect(sut.readData(CUSTOMER_ID, 'op-1')).rejects.toThrow('boom');
+      await expect(sut.readData(ORGANIZATION_ID, CUSTOMER_ID, 'op-1')).rejects.toThrow('boom');
     });
   });
 });

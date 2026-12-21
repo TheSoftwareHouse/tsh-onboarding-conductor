@@ -1,5 +1,6 @@
 import { Body, Controller, Get, HttpStatus, Param, Patch, Query, Req } from '@nestjs/common';
 import { ApiOkResponse, ApiOperation, ApiParam, ApiTags } from '@nestjs/swagger';
+import { AdminOrganization } from '../auth/admin-organization.decorator';
 import { AdminRoute } from '../auth/admin-route.decorator';
 import { resolveOperatorId, type AdminAuthenticatedRequest } from '../auth/admin-session.guard';
 import { CustomerExternalIdTakenException } from '../onboardings/errors/customer-external-id-taken.exception';
@@ -54,8 +55,11 @@ export class CustomersController {
   })
   @ApiOkResponse({ type: ListCustomersResponseDto, description: 'One page of customers.' })
   @ApiErrorResponses(VALIDATION_ERROR)
-  async list(@Query() query: ListCustomersQueryDto): Promise<ListCustomersResponseDto> {
-    const result = await this.customersService.list(query);
+  async list(
+    @AdminOrganization() organizationId: string,
+    @Query() query: ListCustomersQueryDto,
+  ): Promise<ListCustomersResponseDto> {
+    const result = await this.customersService.list(organizationId, query);
 
     return {
       items: result.items.map(({ customer, latestOnboarding }) =>
@@ -77,8 +81,11 @@ export class CustomersController {
   @ApiParam({ name: 'id', format: 'uuid', description: 'The customer id.' })
   @ApiOkResponse({ type: CustomerResponseDto, description: 'The customer.' })
   @ApiErrorResponses(VALIDATION_ERROR, CustomerNotFoundException)
-  async get(@Param() { id }: CustomerIdParamsDto): Promise<CustomerResponseDto> {
-    return toCustomerResponse(await this.customersService.get(id));
+  async get(
+    @AdminOrganization() organizationId: string,
+    @Param() { id }: CustomerIdParamsDto,
+  ): Promise<CustomerResponseDto> {
+    return toCustomerResponse(await this.customersService.get(organizationId, id));
   }
 
   @Get(':id/onboardings')
@@ -97,9 +104,10 @@ export class CustomersController {
   })
   @ApiErrorResponses(VALIDATION_ERROR, CustomerNotFoundException)
   async listOnboardings(
+    @AdminOrganization() organizationId: string,
     @Param() { id }: CustomerIdParamsDto,
   ): Promise<ListCustomerOnboardingsResponseDto> {
-    const rows = await this.customersService.listOnboardings(id);
+    const rows = await this.customersService.listOnboardings(organizationId, id);
 
     return { items: rows.map(toCustomerOnboardingResponse) };
   }
@@ -122,9 +130,10 @@ export class CustomersController {
   })
   @ApiErrorResponses(VALIDATION_ERROR, CustomerNotFoundException)
   async listAgreements(
+    @AdminOrganization() organizationId: string,
     @Param() { id }: CustomerIdParamsDto,
   ): Promise<ListCustomerAgreementsResponseDto> {
-    const rows = await this.customersService.listAgreements(id);
+    const rows = await this.customersService.listAgreements(organizationId, id);
 
     return { items: rows.map(toCustomerAgreementResponse) };
   }
@@ -156,10 +165,15 @@ export class CustomersController {
     ),
   )
   async readData(
+    @AdminOrganization() organizationId: string,
     @Param() { id }: CustomerIdParamsDto,
     @Req() request: AdminAuthenticatedRequest,
   ): Promise<CustomerDataResponseDto> {
-    return this.customersService.readData(id, resolveOperatorId(request.adminSession));
+    return this.customersService.readData(
+      organizationId,
+      id,
+      resolveOperatorId(request.adminSession),
+    );
   }
 
   @Patch(':id')
@@ -178,11 +192,13 @@ export class CustomersController {
   @ApiOkResponse({ type: CustomerResponseDto, description: 'The updated customer.' })
   @ApiErrorResponses(VALIDATION_ERROR, CustomerNotFoundException, CustomerExternalIdTakenException)
   async update(
+    @AdminOrganization() organizationId: string,
     @Param() { id }: CustomerIdParamsDto,
     @Body() dto: UpdateCustomerRequestDto,
     @Req() request: AdminAuthenticatedRequest,
   ): Promise<CustomerResponseDto> {
     const customer = await this.customersService.updateExternalId(
+      organizationId,
       id,
       dto.externalId,
       resolveOperatorId(request.adminSession),

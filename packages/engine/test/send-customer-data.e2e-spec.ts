@@ -15,7 +15,12 @@ import { NestExpressApplication } from '@nestjs/platform-express';
 import { Test } from '@nestjs/testing';
 import request from 'supertest';
 import { DataSource } from 'typeorm';
-import { createOperator, deleteOperators, type Operator } from './admin-session.support';
+import {
+  createOperator,
+  deleteOperators,
+  getDefaultOrganizationId,
+  type Operator,
+} from './admin-session.support';
 import {
   CONSUMER_API_KEY_HEADER,
   createDefaultOrganizationApiKey,
@@ -563,7 +568,11 @@ describe('send-customer-data (e2e)', () => {
 
     await getApp().get(DataSource).query('DELETE FROM connectors WHERE id = $1', [CONNECTOR_ID]);
     operator = await createOperator(getApp(), { platformRole: 'superadmin', twoFactor: true });
-    orgAdmin = await createOperator(getApp(), { organizationRole: 'admin', twoFactor: true });
+    orgAdmin = await createOperator(getApp(), {
+      organizationRole: 'admin',
+      twoFactor: true,
+      activeOrganizationId: await getDefaultOrganizationId(getApp()),
+    });
     consumerKey = await createDefaultOrganizationApiKey(getApp());
 
     await http()

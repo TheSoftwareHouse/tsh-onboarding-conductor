@@ -29,6 +29,18 @@ export class OnboardingsRepository {
     return this.createReadQueryBuilder(manager).where('onboarding.id = :id', { id }).getOne();
   }
 
+  /** One onboarding of the organization; another organization's reads as absent. */
+  async findByIdInOrganization(
+    manager: EntityManager,
+    organizationId: string,
+    id: string,
+  ): Promise<OnboardingEntity | null> {
+    return this.createReadQueryBuilder(manager)
+      .where('onboarding.id = :id', { id })
+      .andWhere('onboarding.organizationId = :organizationId', { organizationId })
+      .getOne();
+  }
+
   async createInitial(
     manager: EntityManager,
     data: InitialOnboardingData,
@@ -81,11 +93,12 @@ export class OnboardingsRepository {
 
   async findForAdmin(
     manager: EntityManager,
+    organizationId: string,
     filters: ListAdminOnboardingsQueryDto,
   ): Promise<PaginatedResult<OnboardingEntity>> {
     const queryBuilder = this.createReadQueryBuilder(manager);
 
-    this.applyAdminFilters(queryBuilder, filters);
+    this.applyAdminFilters(queryBuilder, organizationId, filters);
 
     queryBuilder.orderBy('onboarding.createdAt', 'DESC').addOrderBy('onboarding.id', 'DESC');
 
@@ -94,11 +107,12 @@ export class OnboardingsRepository {
 
   async findAdminExportBatch(
     manager: EntityManager,
+    organizationId: string,
     filters: AdminOnboardingFilters,
     afterId: string | null,
     batchSize: number,
   ): Promise<OnboardingEntity[]> {
-    const queryBuilder = this.createExportQueryBuilder(manager, filters);
+    const queryBuilder = this.createExportQueryBuilder(manager, organizationId, filters);
 
     // A row deleted mid-export would leave the subquery empty and end the export early; onboardings are never deleted today.
     if (afterId !== null) {
@@ -134,22 +148,29 @@ export class OnboardingsRepository {
 
   async findWorkflowVersionsForAdmin(
     manager: EntityManager,
+    organizationId: string,
     filters: AdminOnboardingFilters,
-  ): Promise<Array<{ workflowKey: string; version: number }>> {
-    const rows = await this.createExportQueryBuilder(manager, filters)
-      .select('workflow.key', 'workflowKey')
+  ): Promise<Array<{ workflowVersionId: string; workflowKey: string; version: number }>> {
+    const rows = await this.createExportQueryBuilder(manager, organizationId, filters)
+      .select('workflowVersion.workflowVersionId', 'workflowVersionId')
+      .addSelect('workflow.key', 'workflowKey')
       .addSelect('workflowVersion.version', 'version')
       .distinct(true)
       .orderBy('workflow.key', 'ASC')
       .addOrderBy('workflowVersion.version', 'ASC')
-      .getRawMany<{ workflowKey: string; version: number | string }>();
+      .getRawMany<{ workflowVersionId: string; workflowKey: string; version: number | string }>();
 
-    return rows.map((row) => ({ workflowKey: row.workflowKey, version: Number(row.version) }));
+    return rows.map((row) => ({
+      workflowVersionId: row.workflowVersionId,
+      workflowKey: row.workflowKey,
+      version: Number(row.version),
+    }));
   }
 
   /** The export's filtered read; joined, the view aggregates every agreement row, so only its filter joins it. */
   private createExportQueryBuilder(
     manager: EntityManager,
+    organizationId: string,
     filters: AdminOnboardingFilters,
   ): SelectQueryBuilder<OnboardingEntity> {
     const queryBuilder =
@@ -157,15 +178,18 @@ export class OnboardingsRepository {
         ? this.createReadQueryBuilder(manager)
         : this.createWorkflowQueryBuilder(manager);
 
-    this.applyAdminFilters(queryBuilder, filters);
+    this.applyAdminFilters(queryBuilder, organizationId, filters);
 
     return queryBuilder;
   }
 
   private applyAdminFilters(
     queryBuilder: SelectQueryBuilder<OnboardingEntity>,
+    organizationId: string,
     filters: AdminOnboardingFilters,
   ): void {
+    queryBuilder.andWhere('onboarding.organizationId = :organizationId', { organizationId });
+
     if (filters.status !== undefined) {
       queryBuilder.andWhere('onboarding.status = :status', { status: filters.status });
     }

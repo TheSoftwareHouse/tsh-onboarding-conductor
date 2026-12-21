@@ -117,7 +117,7 @@ describe('OnboardingResultService', () => {
       }),
     };
     const workflowRegistryService = {
-      getDefinitionForAdmin: jest.fn().mockResolvedValue(definition),
+      getDefinitionByVersionId: jest.fn().mockResolvedValue(definition),
     };
     const objectStorage = {
       readObject: jest.fn(async () => {
@@ -198,7 +198,10 @@ describe('OnboardingResultService', () => {
       );
       expect(callOrder.indexOf('audit')).toBeLessThan(callOrder.indexOf('describeTransitions'));
       // On the transaction's manager: a second pool connection would deadlock concurrent reads.
-      expect(workflowRegistryService.getDefinitionForAdmin).toHaveBeenCalledWith('kyc', 3, manager);
+      expect(workflowRegistryService.getDefinitionByVersionId).toHaveBeenCalledWith(
+        'version-1',
+        manager,
+      );
     });
 
     it('answers a verified verdict without the reasons an earlier retry left in the context', async () => {
@@ -285,7 +288,7 @@ describe('OnboardingResultService', () => {
 
     it('treats every key as other data when the definition is no longer available', async () => {
       const { service, workflowRegistryService } = createService();
-      workflowRegistryService.getDefinitionForAdmin.mockRejectedValue(
+      workflowRegistryService.getDefinitionByVersionId.mockRejectedValue(
         new WorkflowNotFoundException(),
       );
 
@@ -358,7 +361,7 @@ describe('OnboardingResultService', () => {
 
       await expect(service.getResult('onboarding-1', key)).rejects.toThrow('audit unavailable');
       expect(transitions.describeTransitions).not.toHaveBeenCalled();
-      expect(workflowRegistryService.getDefinitionForAdmin).not.toHaveBeenCalled();
+      expect(workflowRegistryService.getDefinitionByVersionId).not.toHaveBeenCalled();
     });
   });
 

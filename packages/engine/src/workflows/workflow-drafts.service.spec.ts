@@ -22,6 +22,7 @@ import type { WorkflowStatus } from './workflow-status';
 import type { WorkflowsRepository } from './workflows.repository';
 
 const OPERATOR = 'operator-1';
+const ORG = 'org-1';
 const ACTIVE_SCOPES: readonly WorkflowScope[] = ['built-in', 'users'];
 const WORKFLOW_VERSION_CONSTRAINT = 'uq_workflow_versions_workflow_version';
 const ONE_DRAFT_CONSTRAINT = 'uq_workflow_versions_one_draft';
@@ -124,7 +125,7 @@ describe('WorkflowDraftsService', () => {
         createRow({ version: 2, name: 'My flow', workflowVersionId: 'new-uuid' }),
       );
 
-      await expect(service.create(document, OPERATOR)).resolves.toEqual({
+      await expect(service.create(ORG, document, OPERATOR)).resolves.toEqual({
         workflowId: 'flow',
         version: 2,
         status: 'draft',
@@ -132,7 +133,14 @@ describe('WorkflowDraftsService', () => {
         createdAt: new Date('2026-10-06T10:00:00Z'),
         updatedAt: new Date('2026-10-06T11:00:00Z'),
       });
-      expect(repository.insertDraft).toHaveBeenCalledWith(manager, 'flow', 2, document, 'My flow');
+      expect(repository.insertDraft).toHaveBeenCalledWith(
+        manager,
+        ORG,
+        'flow',
+        2,
+        document,
+        'My flow',
+      );
       expect(audit.logWorkflowDraft).toHaveBeenCalledTimes(1);
       expect(audit.logWorkflowDraft).toHaveBeenCalledWith(manager, {
         action: 'workflow_draft.created',
@@ -147,12 +155,12 @@ describe('WorkflowDraftsService', () => {
 
       repository.insertDraft.mockResolvedValue(createRow());
 
-      await service.create({ id: 'flow', version: 1, name: '' }, OPERATOR);
-      await service.create({ id: 'flow', version: 1, name: 'x'.repeat(201) }, OPERATOR);
-      await service.create({ id: 'flow', version: 1, name: 7 }, OPERATOR);
+      await service.create(ORG, { id: 'flow', version: 1, name: '' }, OPERATOR);
+      await service.create(ORG, { id: 'flow', version: 1, name: 'x'.repeat(201) }, OPERATOR);
+      await service.create(ORG, { id: 'flow', version: 1, name: 7 }, OPERATOR);
 
       for (const call of repository.insertDraft.mock.calls) {
-        expect(call[4]).toBeUndefined();
+        expect(call[5]).toBeUndefined();
       }
     });
 
@@ -169,7 +177,7 @@ describe('WorkflowDraftsService', () => {
     ])('refuses %s as WORKFLOW_INVALID', async (_label, body, path) => {
       const { service, dataSource } = createService();
 
-      const failure = await service.create(body, OPERATOR).catch((error: unknown) => error);
+      const failure = await service.create(ORG, body, OPERATOR).catch((error: unknown) => error);
 
       expect(failure).toBeInstanceOf(WorkflowInvalidException);
       expect((failure as WorkflowInvalidException).getResponse()).toMatchObject({
@@ -189,7 +197,7 @@ describe('WorkflowDraftsService', () => {
         scope: 'fixtures',
       });
 
-      await expect(service.create(document, OPERATOR)).rejects.toThrow(
+      await expect(service.create(ORG, document, OPERATOR)).rejects.toThrow(
         WorkflowScopeConflictException,
       );
       expect(repository.insertDraft).not.toHaveBeenCalled();
@@ -201,7 +209,7 @@ describe('WorkflowDraftsService', () => {
 
       repository.listVersions.mockResolvedValue([createRow({ version: 2, status: 'retired' })]);
 
-      await expect(service.create(document, OPERATOR)).rejects.toThrow(
+      await expect(service.create(ORG, document, OPERATOR)).rejects.toThrow(
         WorkflowVersionExistsException,
       );
     });
@@ -211,7 +219,9 @@ describe('WorkflowDraftsService', () => {
 
       repository.listVersions.mockResolvedValue([createRow({ version: 5, status: 'draft' })]);
 
-      const failure = await service.create(document, OPERATOR).catch((error: unknown) => error);
+      const failure = await service
+        .create(ORG, document, OPERATOR)
+        .catch((error: unknown) => error);
 
       expect(failure).toBeInstanceOf(WorkflowDraftExistsException);
       expect((failure as WorkflowDraftExistsException).getResponse()).toMatchObject({
@@ -225,7 +235,7 @@ describe('WorkflowDraftsService', () => {
 
       repository.insertDraft.mockRejectedValue(uniqueViolation(WORKFLOW_VERSION_CONSTRAINT));
 
-      await expect(service.create(document, OPERATOR)).rejects.toThrow(
+      await expect(service.create(ORG, document, OPERATOR)).rejects.toThrow(
         WorkflowVersionExistsException,
       );
     });
@@ -238,13 +248,20 @@ describe('WorkflowDraftsService', () => {
         .mockResolvedValueOnce([])
         .mockResolvedValueOnce([createRow({ version: 9 })]);
 
-      const failure = await service.create(document, OPERATOR).catch((error: unknown) => error);
+      const failure = await service
+        .create(ORG, document, OPERATOR)
+        .catch((error: unknown) => error);
 
       expect(failure).toBeInstanceOf(WorkflowDraftExistsException);
       expect((failure as WorkflowDraftExistsException).getResponse()).toMatchObject({
         draftVersion: 9,
       });
-      expect(repository.listVersions).toHaveBeenLastCalledWith(rootManager, ACTIVE_SCOPES, 'flow');
+      expect(repository.listVersions).toHaveBeenLastCalledWith(
+        rootManager,
+        ORG,
+        ACTIVE_SCOPES,
+        'flow',
+      );
     });
 
     it('lets any other failure through', async () => {
@@ -253,29 +270,50 @@ describe('WorkflowDraftsService', () => {
 
       repository.insertDraft.mockRejectedValue(failure);
 
-      await expect(service.create(document, OPERATOR)).rejects.toBe(failure);
+      await expect(service.create(ORG, document, OPERATOR)).rejects.toBe(failure);
     });
   });
 
   describe('getDocument', () => {
+    it("answers another organisation's key as not found", async () => {
+      const { service, repository } = createService();
+
+      await expect(service.getDocument('other-org', 'flow', 1)).rejects.toThrow(
+        WorkflowNotFoundException,
+      );
+      expect(repository.findRevision).toHaveBeenCalledWith(
+        rootManager,
+        'other-org',
+        ACTIVE_SCOPES,
+        'flow',
+        1,
+      );
+    });
+
     it('serves the stored document of a draft', async () => {
       const { service, repository } = createService();
       const definition = { id: 'flow', version: 1, anything: 'goes' };
 
       repository.findRevision.mockResolvedValue(createRow({ definition }));
 
-      await expect(service.getDocument('flow', 1)).resolves.toMatchObject({
+      await expect(service.getDocument(ORG, 'flow', 1)).resolves.toMatchObject({
         workflowId: 'flow',
         status: 'draft',
         document: definition,
       });
-      expect(repository.findRevision).toHaveBeenCalledWith(rootManager, ACTIVE_SCOPES, 'flow', 1);
+      expect(repository.findRevision).toHaveBeenCalledWith(
+        rootManager,
+        ORG,
+        ACTIVE_SCOPES,
+        'flow',
+        1,
+      );
     });
 
     it('answers 404 for a revision that is not stored', async () => {
       const { service } = createService();
 
-      await expect(service.getDocument('flow', 1)).rejects.toThrow(WorkflowNotFoundException);
+      await expect(service.getDocument(ORG, 'flow', 1)).rejects.toThrow(WorkflowNotFoundException);
     });
 
     it.each(['published', 'retired'] as const)(
@@ -286,7 +324,7 @@ describe('WorkflowDraftsService', () => {
 
         repository.findRevision.mockResolvedValue(createRow({ status, definition }));
 
-        await expect(service.getDocument('flow', 1)).resolves.toMatchObject({
+        await expect(service.getDocument(ORG, 'flow', 1)).resolves.toMatchObject({
           workflowId: 'flow',
           status,
           document: definition,
@@ -306,10 +344,11 @@ describe('WorkflowDraftsService', () => {
       repository.listVersions.mockResolvedValue([createRow()]);
       repository.updateDraft.mockResolvedValue(createRow());
 
-      await service.update('flow', 1, document, OPERATOR);
+      await service.update(ORG, 'flow', 1, document, OPERATOR);
 
       expect(repository.updateDraft).toHaveBeenCalledWith(
         manager,
+        ORG,
         'version-uuid',
         'flow',
         1,
@@ -335,13 +374,14 @@ describe('WorkflowDraftsService', () => {
         createRow({ key: 'renamed', version: 3, name: 'Renamed' }),
       );
 
-      await expect(service.update('flow', 1, renamed, OPERATOR)).resolves.toMatchObject({
+      await expect(service.update(ORG, 'flow', 1, renamed, OPERATOR)).resolves.toMatchObject({
         workflowId: 'renamed',
         version: 3,
         name: 'Renamed',
       });
       expect(repository.updateDraft).toHaveBeenCalledWith(
         manager,
+        ORG,
         'version-uuid',
         'renamed',
         3,
@@ -369,7 +409,7 @@ describe('WorkflowDraftsService', () => {
       repository.listVersions.mockResolvedValue([createRow()]);
       repository.updateDraft.mockResolvedValue(createRow({ version: 4 }));
 
-      await service.update('flow', 1, { id: 'flow', version: 4, steps: [] }, OPERATOR);
+      await service.update(ORG, 'flow', 1, { id: 'flow', version: 4, steps: [] }, OPERATOR);
 
       expect(repository.deleteEmptyFamily).not.toHaveBeenCalled();
       expect(audit.logWorkflowDraft).toHaveBeenCalledWith(
@@ -388,7 +428,7 @@ describe('WorkflowDraftsService', () => {
     it('answers 404 when the draft is not stored', async () => {
       const { service } = createService();
 
-      await expect(service.update('flow', 1, document, OPERATOR)).rejects.toThrow(
+      await expect(service.update(ORG, 'flow', 1, document, OPERATOR)).rejects.toThrow(
         WorkflowNotFoundException,
       );
     });
@@ -398,9 +438,9 @@ describe('WorkflowDraftsService', () => {
 
       repository.findRevision.mockResolvedValue(createRow());
       repository.updateDraft.mockResolvedValue(createRow());
-      await service.update('flow', 1, document, OPERATOR);
+      await service.update(ORG, 'flow', 1, document, OPERATOR);
 
-      expect(repository.lockRevision).toHaveBeenCalledWith(manager, ACTIVE_SCOPES, 'flow', 1);
+      expect(repository.lockRevision).toHaveBeenCalledWith(manager, ORG, ACTIVE_SCOPES, 'flow', 1);
       expect(repository.lockRevision.mock.invocationCallOrder[0]).toBeLessThan(
         repository.findRevision.mock.invocationCallOrder[0],
       );
@@ -412,7 +452,7 @@ describe('WorkflowDraftsService', () => {
       repository.findRevision.mockResolvedValue(createRow());
       repository.updateDraft.mockResolvedValue(null);
 
-      await expect(service.update('flow', 1, document, OPERATOR)).rejects.toThrow(
+      await expect(service.update(ORG, 'flow', 1, document, OPERATOR)).rejects.toThrow(
         WorkflowNotFoundException,
       );
       expect(audit.logWorkflowDraft).not.toHaveBeenCalled();
@@ -423,7 +463,7 @@ describe('WorkflowDraftsService', () => {
 
       repository.findRevision.mockResolvedValue(createRow({ status: 'published' }));
 
-      await expect(service.update('flow', 1, document, OPERATOR)).rejects.toThrow(
+      await expect(service.update(ORG, 'flow', 1, document, OPERATOR)).rejects.toThrow(
         WorkflowVersionNotDraftException,
       );
       expect(repository.updateDraft).not.toHaveBeenCalled();
@@ -436,7 +476,7 @@ describe('WorkflowDraftsService', () => {
       repository.findRevision.mockResolvedValue(createRow());
       repository.countOnboardings.mockResolvedValue(2);
 
-      await expect(service.update('flow', 1, document, OPERATOR)).rejects.toThrow(
+      await expect(service.update(ORG, 'flow', 1, document, OPERATOR)).rejects.toThrow(
         WorkflowDraftInUseException,
       );
       expect(repository.countOnboardings).toHaveBeenCalledWith(manager, 'version-uuid');
@@ -454,7 +494,7 @@ describe('WorkflowDraftsService', () => {
       });
 
       await expect(
-        service.update('flow', 1, { id: 'shipped', version: 1 }, OPERATOR),
+        service.update(ORG, 'flow', 1, { id: 'shipped', version: 1 }, OPERATOR),
       ).rejects.toThrow(WorkflowScopeConflictException);
     });
 
@@ -465,7 +505,7 @@ describe('WorkflowDraftsService', () => {
       repository.listVersions.mockResolvedValue([createRow({ key: 'other', version: 7 })]);
 
       await expect(
-        service.update('flow', 1, { id: 'other', version: 7 }, OPERATOR),
+        service.update(ORG, 'flow', 1, { id: 'other', version: 7 }, OPERATOR),
       ).rejects.toThrow(WorkflowVersionExistsException);
     });
 
@@ -476,7 +516,7 @@ describe('WorkflowDraftsService', () => {
       repository.listVersions.mockResolvedValue([createRow({ key: 'other', version: 2 })]);
 
       await expect(
-        service.update('flow', 1, { id: 'other', version: 3 }, OPERATOR),
+        service.update(ORG, 'flow', 1, { id: 'other', version: 3 }, OPERATOR),
       ).rejects.toThrow(WorkflowDraftExistsException);
     });
 
@@ -487,7 +527,7 @@ describe('WorkflowDraftsService', () => {
       repository.listVersions.mockResolvedValue([createRow()]);
       repository.updateDraft.mockRejectedValue(uniqueViolation(WORKFLOW_VERSION_CONSTRAINT));
 
-      await expect(service.update('flow', 1, document, OPERATOR)).rejects.toThrow(
+      await expect(service.update(ORG, 'flow', 1, document, OPERATOR)).rejects.toThrow(
         WorkflowVersionExistsException,
       );
     });
@@ -495,7 +535,7 @@ describe('WorkflowDraftsService', () => {
     it('validates the new document before touching the store', async () => {
       const { service, repository } = createService();
 
-      await expect(service.update('flow', 1, { id: 'flow' }, OPERATOR)).rejects.toThrow(
+      await expect(service.update(ORG, 'flow', 1, { id: 'flow' }, OPERATOR)).rejects.toThrow(
         WorkflowInvalidException,
       );
       expect(repository.findRevision).not.toHaveBeenCalled();
@@ -508,7 +548,7 @@ describe('WorkflowDraftsService', () => {
 
       repository.findRevision.mockResolvedValue(createRow({ workflowId: 'family-uuid' }));
 
-      await expect(service.remove('flow', 1, OPERATOR)).resolves.toBeUndefined();
+      await expect(service.remove(ORG, 'flow', 1, OPERATOR)).resolves.toBeUndefined();
 
       expect(repository.deleteDraft).toHaveBeenCalledWith(manager, 'version-uuid');
       expect(repository.deleteEmptyFamily).toHaveBeenCalledWith(manager, 'family-uuid');
@@ -526,8 +566,10 @@ describe('WorkflowDraftsService', () => {
 
       repository.findRevision.mockResolvedValueOnce(createRow()).mockResolvedValueOnce(null);
 
-      await service.remove('flow', 1, OPERATOR);
-      await expect(service.remove('flow', 1, OPERATOR)).rejects.toThrow(WorkflowNotFoundException);
+      await service.remove(ORG, 'flow', 1, OPERATOR);
+      await expect(service.remove(ORG, 'flow', 1, OPERATOR)).rejects.toThrow(
+        WorkflowNotFoundException,
+      );
 
       expect(repository.lockRevision).toHaveBeenCalledTimes(2);
       expect(repository.lockRevision.mock.invocationCallOrder[0]).toBeLessThan(
@@ -539,16 +581,18 @@ describe('WorkflowDraftsService', () => {
     it('answers 404, 409 and in-use without deleting', async () => {
       const { service, repository, audit } = createService();
 
-      await expect(service.remove('flow', 1, OPERATOR)).rejects.toThrow(WorkflowNotFoundException);
+      await expect(service.remove(ORG, 'flow', 1, OPERATOR)).rejects.toThrow(
+        WorkflowNotFoundException,
+      );
 
       repository.findRevision.mockResolvedValue(createRow({ status: 'retired' }));
-      await expect(service.remove('flow', 1, OPERATOR)).rejects.toThrow(
+      await expect(service.remove(ORG, 'flow', 1, OPERATOR)).rejects.toThrow(
         WorkflowVersionNotDraftException,
       );
 
       repository.findRevision.mockResolvedValue(createRow());
       repository.countOnboardings.mockResolvedValue(1);
-      await expect(service.remove('flow', 1, OPERATOR)).rejects.toThrow(
+      await expect(service.remove(ORG, 'flow', 1, OPERATOR)).rejects.toThrow(
         WorkflowDraftInUseException,
       );
 
@@ -582,7 +626,7 @@ describe('WorkflowDraftsService', () => {
       const definition = { id: 'flow', version: 3, steps: [] };
       const context = setup(createRow({ version: 3, definition }));
 
-      await expect(context.service.publish('flow', 3, OPERATOR)).resolves.toEqual({
+      await expect(context.service.publish(ORG, 'flow', 3, OPERATOR)).resolves.toEqual({
         workflowId: 'flow',
         version: 3,
         status: 'published',
@@ -590,7 +634,7 @@ describe('WorkflowDraftsService', () => {
         createdAt: new Date('2026-10-06T10:00:00Z'),
         updatedAt: new Date('2026-10-06T11:00:00Z'),
       });
-      expect(context.compilation.compile).toHaveBeenCalledWith(definition, manager);
+      expect(context.compilation.compile).toHaveBeenCalledWith(ORG, definition, manager);
       expect(context.repository.publishDraft).toHaveBeenCalledWith(manager, 'version-uuid');
       expect(context.audit.logWorkflowDraft).toHaveBeenCalledTimes(1);
       expect(context.audit.logWorkflowDraft).toHaveBeenCalledWith(manager, {
@@ -613,13 +657,15 @@ describe('WorkflowDraftsService', () => {
         declare(context, ['terms', 'privacy', 'marketing']);
         context.agreements.findUnpublished.mockResolvedValue(['privacy', 'marketing']);
 
-        const error = await context.service.publish('flow', 3, OPERATOR).catch((e: unknown) => e);
+        const error = await context.service
+          .publish(ORG, 'flow', 3, OPERATOR)
+          .catch((e: unknown) => e);
 
         expect(error).toBeInstanceOf(DraftAgreementNotPublishedException);
         expect(error).toMatchObject({
           response: { code: 'AGREEMENT_NOT_PUBLISHED', key: 'privacy' },
         });
-        expect(context.agreements.findUnpublished).toHaveBeenCalledWith(manager, [
+        expect(context.agreements.findUnpublished).toHaveBeenCalledWith(manager, ORG, [
           'terms',
           'privacy',
           'marketing',
@@ -633,7 +679,7 @@ describe('WorkflowDraftsService', () => {
         declare(context, ['terms']);
         context.agreements.findUnpublished.mockResolvedValue([]);
 
-        await expect(context.service.publish('flow', 3, OPERATOR)).resolves.toMatchObject({
+        await expect(context.service.publish(ORG, 'flow', 3, OPERATOR)).resolves.toMatchObject({
           version: 3,
         });
         expect(context.repository.publishDraft).toHaveBeenCalled();
@@ -642,7 +688,7 @@ describe('WorkflowDraftsService', () => {
       it('never queries agreements for a document declaring none', async () => {
         const context = setup();
 
-        await context.service.publish('flow', 3, OPERATOR);
+        await context.service.publish(ORG, 'flow', 3, OPERATOR);
 
         expect(context.agreements.findUnpublished).not.toHaveBeenCalled();
       });
@@ -651,7 +697,7 @@ describe('WorkflowDraftsService', () => {
     it('takes the advisory lock before the row lock', async () => {
       const { service, repository } = setup();
 
-      await service.publish('flow', 3, OPERATOR);
+      await service.publish(ORG, 'flow', 3, OPERATOR);
 
       expect(repository.lockPublishing).toHaveBeenCalledWith(manager);
       expect(repository.lockPublishing.mock.invocationCallOrder[0]).toBeLessThan(
@@ -662,12 +708,12 @@ describe('WorkflowDraftsService', () => {
     it('answers 404 and 409 NOT_DRAFT before anything else is checked', async () => {
       const context = createService();
 
-      await expect(context.service.publish('flow', 3, OPERATOR)).rejects.toThrow(
+      await expect(context.service.publish(ORG, 'flow', 3, OPERATOR)).rejects.toThrow(
         WorkflowNotFoundException,
       );
 
       context.repository.findRevision.mockResolvedValue(createRow({ status: 'published' }));
-      await expect(context.service.publish('flow', 3, OPERATOR)).rejects.toThrow(
+      await expect(context.service.publish(ORG, 'flow', 3, OPERATOR)).rejects.toThrow(
         WorkflowVersionNotDraftException,
       );
 
@@ -687,7 +733,7 @@ describe('WorkflowDraftsService', () => {
       );
 
       const failure = await context.service
-        .publish('flow', 3, OPERATOR)
+        .publish(ORG, 'flow', 3, OPERATOR)
         .catch((error: unknown) => error);
 
       expect(failure).toBeInstanceOf(WorkflowVersionNotLatestException);
@@ -708,7 +754,7 @@ describe('WorkflowDraftsService', () => {
       context.fileLoader.hasRevision.mockResolvedValue(true);
 
       const failure = await context.service
-        .publish('flow', 3, OPERATOR)
+        .publish(ORG, 'flow', 3, OPERATOR)
         .catch((error: unknown) => error);
 
       expect(context.fileLoader.hasRevision).toHaveBeenCalledWith(ACTIVE_SCOPES, 'flow', 3);
@@ -730,7 +776,9 @@ describe('WorkflowDraftsService', () => {
         createRow({ version: 2, status: 'published' }),
       );
 
-      await expect(service.publish('flow', 3, OPERATOR)).resolves.toMatchObject({ version: 3 });
+      await expect(service.publish(ORG, 'flow', 3, OPERATOR)).resolves.toMatchObject({
+        version: 3,
+      });
     });
 
     it.each([
@@ -742,7 +790,7 @@ describe('WorkflowDraftsService', () => {
 
       context.compilation.compile.mockRejectedValue(error);
 
-      await expect(context.service.publish('flow', 3, OPERATOR)).rejects.toBe(error);
+      await expect(context.service.publish(ORG, 'flow', 3, OPERATOR)).rejects.toBe(error);
       expectNothingWritten(context);
     });
 
@@ -756,7 +804,7 @@ describe('WorkflowDraftsService', () => {
         createRow({ version: 2, status: 'published' }),
       ]);
 
-      await expect(context.service.publish('flow', 3, OPERATOR)).resolves.toMatchObject({
+      await expect(context.service.publish(ORG, 'flow', 3, OPERATOR)).resolves.toMatchObject({
         name: 'New label',
       });
       expect(context.repository.relabelFamily).toHaveBeenCalledWith(
@@ -771,7 +819,7 @@ describe('WorkflowDraftsService', () => {
         createRow({ version: 3, definition: { id: 'flow', version: 3, name: '' } }),
       );
 
-      await service.publish('flow', 3, OPERATOR);
+      await service.publish(ORG, 'flow', 3, OPERATOR);
 
       expect(repository.relabelFamily).not.toHaveBeenCalled();
     });
@@ -786,7 +834,7 @@ describe('WorkflowDraftsService', () => {
         createRow({ version: 3, status: 'published' }),
       ]);
 
-      await expect(service.publish('flow', 3, OPERATOR)).resolves.toMatchObject({
+      await expect(service.publish(ORG, 'flow', 3, OPERATOR)).resolves.toMatchObject({
         name: 'Stored label',
       });
       expect(repository.relabelFamily).not.toHaveBeenCalled();

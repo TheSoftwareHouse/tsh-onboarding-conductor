@@ -245,9 +245,8 @@ export class OnboardingResultService {
     onboarding: OnboardingEntity,
   ): Promise<NormalizedWorkflowDefinition | null> {
     try {
-      return await this.workflowRegistryService.getDefinitionForAdmin(
-        onboarding.getWorkflowKey(),
-        onboarding.getWorkflowVersionNumber(),
+      return await this.workflowRegistryService.getDefinitionByVersionId(
+        onboarding.workflowVersionId,
         manager,
       );
     } catch (error: unknown) {

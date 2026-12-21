@@ -36,6 +36,9 @@ import type { WorkflowScope } from './workflow-scope';
 import type { WorkflowStatus } from './workflow-status';
 import { WorkflowsRepository } from './workflows.repository';
 
+const ORGANIZATION_ID = 'organization-a';
+const OTHER_ORGANIZATION_ID = 'organization-b';
+
 const BASE_WORKFLOW_PATH = resolve(__dirname, '../../../../workflows/fixtures/base.workflow.json');
 
 /** Steps a spec writes by hand, as the `custom` steps a document has to declare them as. */
@@ -112,17 +115,31 @@ const createWorkflowFileWithUniformSourceKey = (
   };
 };
 
+/** The default organisation keeps the bare `name@version` ids; any other is prefixed with its own id. */
+const organizationScope = (organizationId: string): string =>
+  organizationId === ORGANIZATION_ID ? '' : `${organizationId}/`;
+
+const rowKey = (organizationId: string, name: string, version: number): string =>
+  `${organizationScope(organizationId)}${name}@${version}`;
+
 const createStoredWorkflow = (
   name: string,
   version: number,
   status: WorkflowStatus,
   scope: WorkflowScope = 'users',
   label: string | null = null,
+  organizationId: string = ORGANIZATION_ID,
 ): WorkflowVersionEntity =>
   ({
-    workflowVersionId: `${name}@${version}`,
-    workflowId: `wf-${name}`,
-    workflow: { workflowId: `wf-${name}`, key: name, name: label, scope },
+    workflowVersionId: rowKey(organizationId, name, version),
+    workflowId: `${organizationScope(organizationId)}wf-${name}`,
+    workflow: {
+      workflowId: `${organizationScope(organizationId)}wf-${name}`,
+      key: name,
+      name: label,
+      scope,
+      organizationId,
+    },
     version,
     status,
     definition: createWorkflowDefinition({ id: name, version }),
@@ -141,83 +158,112 @@ class InMemoryWorkflowsRepository {
 
   constructor(storedRows: readonly WorkflowVersionEntity[] = []) {
     for (const row of storedRows) {
-      this.rows.set(this.keyOf(row.workflow.key, row.version), row);
+      this.rows.set(rowKey(row.workflow.organizationId, row.workflow.key, row.version), row);
     }
   }
 
-  publishFromFiles = jest.fn(async (_manager: unknown, files: readonly WorkflowFile[]) => {
-    const skipped: WorkflowFile[] = [];
+  organizationIds: string[] = [ORGANIZATION_ID];
 
-    for (const file of [...files].sort((left, right) => left.version - right.version)) {
-      const revisionKey = this.keyOf(file.workflowId, file.version);
+  listOrganizationIds = jest.fn(async () => this.organizationIds);
 
-      if (this.rows.has(revisionKey)) {
-        continue;
+  publishFromFiles = jest.fn(
+    async (_manager: unknown, organizationId: string, files: readonly WorkflowFile[]) => {
+      const skipped: WorkflowFile[] = [];
+
+      for (const file of [...files].sort((left, right) => left.version - right.version)) {
+        const revisionKey = rowKey(organizationId, file.workflowId, file.version);
+
+        if (this.rows.has(revisionKey)) {
+          continue;
+        }
+
+        const family = this.inOrganization(organizationId).find(
+          (row) => row.workflow.key === file.workflowId,
+        );
+        const workflowId =
+          family?.workflowId ?? `${organizationScope(organizationId)}wf-${file.workflowId}`;
+        const workflow = family?.workflow ?? {
+          workflowId,
+          key: file.workflowId,
+          name: null,
+          scope: file.scope,
+          organizationId,
+        };
+
+        if (file.name !== undefined) {
+          workflow.name = file.name;
+        }
+
+        this.rows.set(revisionKey, {
+          workflowVersionId: revisionKey,
+          workflowId,
+          workflow,
+          version: file.version,
+          status: 'published',
+          definition: file.definition,
+        } as unknown as WorkflowVersionEntity);
       }
 
-      const family = [...this.rows.values()].find((row) => row.workflow.key === file.workflowId);
-      const workflowId = family?.workflowId ?? `wf-${file.workflowId}`;
-      const workflow = family?.workflow ?? {
-        workflowId,
-        key: file.workflowId,
-        name: null,
-        scope: file.scope,
-      };
-
-      if (file.name !== undefined) {
-        workflow.name = file.name;
-      }
-
-      this.rows.set(revisionKey, {
-        workflowVersionId: revisionKey,
-        workflowId,
-        workflow,
-        version: file.version,
-        status: 'published',
-        definition: file.definition,
-      } as unknown as WorkflowVersionEntity);
-    }
-
-    return { skipped };
-  });
-
-  findAll = jest.fn(async (_manager: unknown, scopes: readonly WorkflowScope[]) =>
-    this.inScope(scopes),
+      return { skipped };
+    },
   );
 
-  findDraftAndPublished = jest.fn(async (_manager: unknown, scopes: readonly WorkflowScope[]) =>
-    this.inScope(scopes)
-      .filter((row) => row.status === 'draft' || row.status === 'published')
-      .sort(
-        (left, right) =>
-          (left.workflow.key < right.workflow.key
-            ? -1
-            : left.workflow.key > right.workflow.key
-              ? 1
-              : 0) || left.version - right.version,
-      ),
+  findAll = jest.fn(
+    async (_manager: unknown, scopes: readonly WorkflowScope[], organizationId?: string) =>
+      this.inScope(scopes, organizationId),
   );
 
-  findPublished = jest.fn(async (_manager: unknown, scopes: readonly WorkflowScope[]) =>
-    this.inScope(scopes).filter((row) => row.status === 'published'),
+  findDraftAndPublished = jest.fn(
+    async (_manager: unknown, scopes: readonly WorkflowScope[], organizationId?: string) =>
+      this.inScope(scopes, organizationId)
+        .filter((row) => row.status === 'draft' || row.status === 'published')
+        .sort(
+          (left, right) =>
+            (left.workflow.key < right.workflow.key
+              ? -1
+              : left.workflow.key > right.workflow.key
+                ? 1
+                : 0) || left.version - right.version,
+        ),
+  );
+
+  findPublished = jest.fn(
+    async (_manager: unknown, scopes: readonly WorkflowScope[], organizationId?: string) =>
+      this.inScope(scopes, organizationId).filter((row) => row.status === 'published'),
   );
 
   findRevision = jest.fn(
-    async (_manager: unknown, scopes: readonly WorkflowScope[], name: string, version: number) =>
-      this.inScope(scopes).find((row) => row.workflow.key === name && row.version === version) ??
-      null,
+    async (
+      _manager: unknown,
+      organizationId: string,
+      scopes: readonly WorkflowScope[],
+      name: string,
+      version: number,
+    ) =>
+      this.inScope(scopes, organizationId).find(
+        (row) => row.workflow.key === name && row.version === version,
+      ) ?? null,
   );
 
   findLatestPublished = jest.fn(
-    async (_manager: unknown, scopes: readonly WorkflowScope[], name: string) =>
-      this.inScope(scopes)
+    async (
+      _manager: unknown,
+      organizationId: string,
+      scopes: readonly WorkflowScope[],
+      name: string,
+    ) =>
+      this.inScope(scopes, organizationId)
         .filter((row) => row.workflow.key === name && row.status === 'published')
         .sort((left, right) => right.version - left.version)[0] ?? null,
   );
 
   countRevisions = jest.fn(
-    async (_manager: unknown, scopes: readonly WorkflowScope[], name: string) =>
-      this.inScope(scopes).filter((row) => row.workflow.key === name).length,
+    async (
+      _manager: unknown,
+      organizationId: string,
+      scopes: readonly WorkflowScope[],
+      name: string,
+    ) => this.inScope(scopes, organizationId).filter((row) => row.workflow.key === name).length,
   );
 
   countPublished = jest.fn(
@@ -231,15 +277,25 @@ class InMemoryWorkflowsRepository {
   );
 
   findRevisions = jest.fn(
-    async (_manager: unknown, scopes: readonly WorkflowScope[], name: string) =>
-      this.inScope(scopes)
+    async (
+      _manager: unknown,
+      organizationId: string,
+      scopes: readonly WorkflowScope[],
+      name: string,
+    ) =>
+      this.inScope(scopes, organizationId)
         .filter((row) => row.workflow.key === name)
         .sort((left, right) => left.version - right.version),
   );
 
   listVersions = jest.fn(
-    async (_manager: unknown, scopes: readonly WorkflowScope[], name: string) =>
-      this.inScope(scopes)
+    async (
+      _manager: unknown,
+      organizationId: string,
+      scopes: readonly WorkflowScope[],
+      name: string,
+    ) =>
+      this.inScope(scopes, organizationId)
         .filter((row) => row.workflow.key === name)
         .sort((left, right) => right.version - left.version),
   );
@@ -252,12 +308,19 @@ class InMemoryWorkflowsRepository {
     totalPages: 0,
   }));
 
-  private keyOf(name: string, version: number): string {
-    return `${name}@${version}`;
+  private inOrganization(organizationId: string): WorkflowVersionEntity[] {
+    return [...this.rows.values()].filter((row) => row.workflow.organizationId === organizationId);
   }
 
-  private inScope(scopes: readonly WorkflowScope[]): WorkflowVersionEntity[] {
-    return [...this.rows.values()].filter((row) => scopes.includes(row.workflow.scope));
+  private inScope(
+    scopes: readonly WorkflowScope[],
+    organizationId?: string,
+  ): WorkflowVersionEntity[] {
+    return [...this.rows.values()].filter(
+      (row) =>
+        scopes.includes(row.workflow.scope) &&
+        (organizationId === undefined || row.workflow.organizationId === organizationId),
+    );
   }
 }
 
@@ -351,7 +414,7 @@ describe('WorkflowRegistryService', () => {
   });
 
   it('returns a workflow domain instance for its pinned version', async () => {
-    const workflow = await service.getById('base', 1);
+    const workflow = await service.getById(ORGANIZATION_ID, 'base', 1);
 
     expect(workflow).toBeInstanceOf(Workflow);
     expect(workflow.initialize()).toEqual({
@@ -365,16 +428,174 @@ describe('WorkflowRegistryService', () => {
 
   it('publishes discovered files into the database before serving them', () => {
     expect(repository.publishFromFiles).toHaveBeenCalledTimes(1);
-    expect(repository.publishFromFiles.mock.calls[0][1]).toEqual([
+    expect(repository.publishFromFiles.mock.calls[0][1]).toBe(ORGANIZATION_ID);
+    expect(repository.publishFromFiles.mock.calls[0][2]).toEqual([
       expect.objectContaining({ workflowId: 'base', version: 1, scope: 'fixtures' }),
     ]);
+  });
+
+  describe('organisations', () => {
+    const seedTwoOrganizations = (): InMemoryWorkflowsRepository => {
+      const twoOrganizations = new InMemoryWorkflowsRepository();
+      twoOrganizations.organizationIds = [ORGANIZATION_ID, OTHER_ORGANIZATION_ID];
+
+      return twoOrganizations;
+    };
+
+    it('publishes the files into every organisation at boot', async () => {
+      const twoOrganizations = seedTwoOrganizations();
+
+      await createRegistry({
+        files: [createWorkflowFile('fixtures')],
+        repository: twoOrganizations,
+      });
+
+      expect(
+        twoOrganizations.publishFromFiles.mock.calls.map(([, organizationId]) => organizationId),
+      ).toEqual([ORGANIZATION_ID, OTHER_ORGANIZATION_ID]);
+      expect([...twoOrganizations.rows.keys()]).toEqual([
+        'base@1',
+        `${OTHER_ORGANIZATION_ID}/base@1`,
+      ]);
+    });
+
+    it('stores nothing more when the engine boots again', async () => {
+      const twoOrganizations = seedTwoOrganizations();
+      const files = [createWorkflowFile('fixtures')];
+
+      await createRegistry({ files, repository: twoOrganizations });
+      const afterFirstBoot = [...twoOrganizations.rows.keys()];
+      await createRegistry({ files, repository: twoOrganizations });
+
+      expect([...twoOrganizations.rows.keys()]).toEqual(afterFirstBoot);
+    });
+
+    it('keeps the same key apart: each organisation resolves its own family, a foreign key is not found', async () => {
+      const twoOrganizations = seedTwoOrganizations();
+      twoOrganizations.rows.set(
+        'only-b@1',
+        createStoredWorkflow('only-b', 1, 'published', 'users', null, OTHER_ORGANIZATION_ID),
+      );
+      const registry = await createRegistry({
+        files: [createWorkflowFile('fixtures')],
+        repository: twoOrganizations,
+      });
+
+      const inA = await registry.resolveForStart(ORGANIZATION_ID, 'base');
+      const inB = await registry.resolveForStart(OTHER_ORGANIZATION_ID, 'base');
+
+      expect(inA.versionId).toBe('base@1');
+      expect(inB.versionId).toBe(`${OTHER_ORGANIZATION_ID}/base@1`);
+      await expect(registry.getById(ORGANIZATION_ID, 'only-b')).rejects.toThrow(
+        WorkflowNotFoundException,
+      );
+      await expect(registry.describeForAdmin(ORGANIZATION_ID, 'only-b')).rejects.toThrow(
+        WorkflowNotFoundException,
+      );
+      await expect(registry.listVersionsForAdmin(ORGANIZATION_ID, 'only-b')).rejects.toThrow(
+        WorkflowNotFoundException,
+      );
+      await expect(registry.getById(ORGANIZATION_ID, 'only-b', 1)).rejects.toThrow(
+        WorkflowNotFoundException,
+      );
+    });
+
+    it('does not let a draft skipped in one organisation stop the file reaching the others', async () => {
+      const twoOrganizations = seedTwoOrganizations();
+      const file = createWorkflowFile('fixtures');
+      const errorSpy = jest.spyOn(Logger.prototype, 'error').mockImplementation();
+      const publish = twoOrganizations.publishFromFiles.getMockImplementation()!;
+      twoOrganizations.publishFromFiles.mockImplementation(
+        async (manager, organizationId, files) =>
+          organizationId === ORGANIZATION_ID
+            ? { skipped: [file] }
+            : publish(manager, organizationId, files),
+      );
+
+      await createRegistry({ files: [file], repository: twoOrganizations });
+
+      expect([...twoOrganizations.rows.keys()]).toEqual([`${OTHER_ORGANIZATION_ID}/base@1`]);
+      expect(errorSpy).toHaveBeenCalledWith(
+        expect.stringContaining(`organization ${ORGANIZATION_ID}`),
+      );
+      errorSpy.mockRestore();
+    });
+
+    it('publishes the files into the one organisation named, for one created after boot', async () => {
+      const twoOrganizations = seedTwoOrganizations();
+      twoOrganizations.organizationIds = [ORGANIZATION_ID];
+      const registry = await createRegistry({
+        files: [createWorkflowFile('fixtures')],
+        repository: twoOrganizations,
+      });
+      twoOrganizations.publishFromFiles.mockClear();
+
+      await registry.publishFilesInto(OTHER_ORGANIZATION_ID);
+
+      expect(twoOrganizations.publishFromFiles).toHaveBeenCalledTimes(1);
+      expect(twoOrganizations.publishFromFiles.mock.calls[0][1]).toBe(OTHER_ORGANIZATION_ID);
+      expect([...twoOrganizations.rows.keys()]).toEqual([
+        'base@1',
+        `${OTHER_ORGANIZATION_ID}/base@1`,
+      ]);
+    });
+
+    describe('sourceKey', () => {
+      const storedWithSourceKey = (
+        name: string,
+        organizationId: string,
+      ): WorkflowVersionEntity => ({
+        ...createStoredWorkflow(name, 1, 'published', 'users', null, organizationId),
+        definition: withUniformSourceKey(
+          createWorkflowDefinition({ id: name, version: 1 }),
+          'shared',
+        ),
+      });
+
+      it('is checked per organisation: two organisations may reuse a key', async () => {
+        const twoOrganizations = seedTwoOrganizations();
+        twoOrganizations.rows.set('one@1', storedWithSourceKey('one', ORGANIZATION_ID));
+        twoOrganizations.rows.set('two@1', storedWithSourceKey('two', OTHER_ORGANIZATION_ID));
+
+        await expect(
+          createRegistry({ files: [], repository: twoOrganizations }),
+        ).resolves.toBeDefined();
+      });
+
+      it('still fails the boot when two workflows of one organisation share a key', async () => {
+        const twoOrganizations = seedTwoOrganizations();
+        twoOrganizations.rows.set('one@1', storedWithSourceKey('one', ORGANIZATION_ID));
+        twoOrganizations.rows.set('two@1', storedWithSourceKey('two', ORGANIZATION_ID));
+
+        await expect(createRegistry({ files: [], repository: twoOrganizations })).rejects.toThrow(
+          DuplicateWorkflowSourceKeyError,
+        );
+      });
+
+      it("lets validateDefinition ignore another organisation's workflows", async () => {
+        const twoOrganizations = seedTwoOrganizations();
+        twoOrganizations.rows.set('one@1', storedWithSourceKey('one', ORGANIZATION_ID));
+        const registry = await createRegistry({ files: [], repository: twoOrganizations });
+        const candidate = withUniformSourceKey(
+          createWorkflowDefinition({ id: 'candidate', version: 1 }),
+          'shared',
+        );
+
+        await expect(
+          registry.validateDefinition(OTHER_ORGANIZATION_ID, candidate),
+        ).resolves.toBeDefined();
+        await expect(registry.validateDefinition(ORGANIZATION_ID, candidate)).rejects.toThrow(
+          DuplicateWorkflowSourceKeyError,
+        );
+      });
+    });
   });
 
   it('reads the database on every lookup instead of a snapshot taken at startup', async () => {
     repository.findLatestPublished.mockClear();
 
-    await service.getById('base');
-    await service.getById('base');
+    await service.getById(ORGANIZATION_ID, 'base');
+    await service.getById(ORGANIZATION_ID, 'base');
 
     expect(repository.findLatestPublished).toHaveBeenCalledTimes(2);
   });
@@ -382,26 +603,34 @@ describe('WorkflowRegistryService', () => {
   it('serves a revision added to the database after startup without restarting', async () => {
     repository.rows.set('added-later@1', createStoredWorkflow('added-later', 1, 'published'));
 
-    expect(await service.getById('added-later')).toBeInstanceOf(Workflow);
+    expect(await service.getById(ORGANIZATION_ID, 'added-later')).toBeInstanceOf(Workflow);
   });
 
   it('stops serving a revision drafted in the database after startup', async () => {
     repository.rows.get('base@1')!.status = 'draft';
 
-    await expect(service.getById('base')).rejects.toThrow(WorkflowNotFoundException);
+    await expect(service.getById(ORGANIZATION_ID, 'base')).rejects.toThrow(
+      WorkflowNotFoundException,
+    );
   });
 
   it('reads inside the transaction the caller passes', async () => {
     const manager = {} as never;
 
-    await service.getById('base', 1, manager);
+    await service.getById(ORGANIZATION_ID, 'base', 1, manager);
 
-    expect(repository.findRevision).toHaveBeenLastCalledWith(manager, expect.anything(), 'base', 1);
+    expect(repository.findRevision).toHaveBeenLastCalledWith(
+      manager,
+      ORGANIZATION_ID,
+      expect.anything(),
+      'base',
+      1,
+    );
   });
 
   describe('resolveForStart', () => {
     it('resolves the highest published revision and its own version id when unpinned', async () => {
-      const resolved = await service.resolveForStart('base');
+      const resolved = await service.resolveForStart(ORGANIZATION_ID, 'base');
 
       expect(resolved.workflow).toBeInstanceOf(Workflow);
       expect(resolved.versionId).toBe(repository.rows.get('base@1')!.workflowVersionId);
@@ -416,7 +645,7 @@ describe('WorkflowRegistryService', () => {
         repository: new InMemoryWorkflowsRepository(),
       });
 
-      const resolved = await registry.resolveForStart('versioned', 1);
+      const resolved = await registry.resolveForStart(ORGANIZATION_ID, 'versioned', 1);
 
       expect(resolved.workflow).toBeInstanceOf(Workflow);
       expect(resolved.versionId).toBe('versioned@1');
@@ -430,13 +659,15 @@ describe('WorkflowRegistryService', () => {
         ]),
       });
 
-      await expect(registry.resolveForStart('discontinued', 1)).rejects.toThrow(
+      await expect(registry.resolveForStart(ORGANIZATION_ID, 'discontinued', 1)).rejects.toThrow(
         WorkflowRetiredException,
       );
     });
 
     it('reports an unknown workflow the same way getById does', async () => {
-      await expect(service.resolveForStart('unknown')).rejects.toThrow(WorkflowNotFoundException);
+      await expect(service.resolveForStart(ORGANIZATION_ID, 'unknown')).rejects.toThrow(
+        WorkflowNotFoundException,
+      );
     });
   });
 
@@ -453,10 +684,10 @@ describe('WorkflowRegistryService', () => {
     it('refuses to start or resolve a pinned draft', async () => {
       const registry = await createDraftRegistry();
 
-      await expect(registry.resolveForStart('drafted', 2)).rejects.toThrow(
+      await expect(registry.resolveForStart(ORGANIZATION_ID, 'drafted', 2)).rejects.toThrow(
         WorkflowVersionNotPublishedException,
       );
-      await expect(registry.getById('drafted', 2)).rejects.toThrow(
+      await expect(registry.getById(ORGANIZATION_ID, 'drafted', 2)).rejects.toThrow(
         WorkflowVersionNotPublishedException,
       );
     });
@@ -486,7 +717,7 @@ describe('WorkflowRegistryService', () => {
 
       const fresh = withUniformSourceKey(createWorkflowDefinition({ id: 'fresh' }), 'fresh-key');
 
-      await expect(registry.validateDefinition(fresh)).resolves.toBeDefined();
+      await expect(registry.validateDefinition(ORGANIZATION_ID, fresh)).resolves.toBeDefined();
     });
 
     it('logs every file the publish skipped at error level', async () => {
@@ -548,7 +779,7 @@ describe('WorkflowRegistryService', () => {
 
     const registry = await createRegistry({ files: [], repository: storedOnlyRepository });
 
-    expect(await registry.getById('stored-only', 3)).toBeInstanceOf(Workflow);
+    expect(await registry.getById(ORGANIZATION_ID, 'stored-only', 3)).toBeInstanceOf(Workflow);
   });
 
   it('does not duplicate rows when startup seeding runs again', async () => {
@@ -563,7 +794,7 @@ describe('WorkflowRegistryService', () => {
       nodeEnv: 'development',
     });
 
-    expect(await registry.getById('base')).toBeInstanceOf(Workflow);
+    expect(await registry.getById(ORGANIZATION_ID, 'base')).toBeInstanceOf(Workflow);
   });
 
   it('neither stores nor serves fixture workflows on production', async () => {
@@ -575,8 +806,10 @@ describe('WorkflowRegistryService', () => {
     });
 
     expect([...productionRepository.rows.keys()]).toEqual(['custom@1']);
-    expect(await registry.getById('custom')).toBeInstanceOf(Workflow);
-    await expect(registry.getById('base')).rejects.toThrow(WorkflowNotFoundException);
+    expect(await registry.getById(ORGANIZATION_ID, 'custom')).toBeInstanceOf(Workflow);
+    await expect(registry.getById(ORGANIZATION_ID, 'base')).rejects.toThrow(
+      WorkflowNotFoundException,
+    );
   });
 
   it('hides fixture rows already stored in the database on production', async () => {
@@ -590,7 +823,9 @@ describe('WorkflowRegistryService', () => {
       repository: productionRepository,
     });
 
-    await expect(registry.getById('base')).rejects.toThrow(WorkflowNotFoundException);
+    await expect(registry.getById(ORGANIZATION_ID, 'base')).rejects.toThrow(
+      WorkflowNotFoundException,
+    );
   });
 
   describe('listDeclaredAgreementKeys', () => {
@@ -600,7 +835,7 @@ describe('WorkflowRegistryService', () => {
       repository.rows.set('retired@1', createStoredWorkflow('retired', 1, 'retired'));
       repository.rows.set('base@2', createStoredWorkflow('base', 2, 'published'));
 
-      const declared = await service.listDeclaredAgreementKeys();
+      const declared = await service.listDeclaredAgreementKeys(ORGANIZATION_ID);
 
       expect([...declared]).toEqual([['base-terms', ['base', 'other']]]);
     });
@@ -639,7 +874,7 @@ describe('WorkflowRegistryService', () => {
         ]),
       });
 
-      const references = await registry.listAgreementReferences();
+      const references = await registry.listAgreementReferences(ORGANIZATION_ID);
 
       expect([...references]).toEqual([
         [
@@ -665,7 +900,7 @@ describe('WorkflowRegistryService', () => {
           declaring('half-written', 1, 'draft', [{ key: 'terms' }]),
         ]),
       });
-      const draft = (await registry.listAgreementReferences()).get('terms');
+      const draft = (await registry.listAgreementReferences(ORGANIZATION_ID)).get('terms');
 
       expect(draft?.[0].revisions).toEqual([{ version: 1, status: 'draft', step: null }]);
     });
@@ -686,7 +921,7 @@ describe('WorkflowRegistryService', () => {
         ]),
       });
 
-      const references = await registry.listAgreementReferences();
+      const references = await registry.listAgreementReferences(ORGANIZATION_ID);
 
       expect([...references]).toEqual([
         [
@@ -711,7 +946,7 @@ describe('WorkflowRegistryService', () => {
         ]),
       });
 
-      const references = await registry.listAgreementReferences();
+      const references = await registry.listAgreementReferences(ORGANIZATION_ID);
 
       expect(references.get('terms')?.map(({ workflowId }) => workflowId)).toEqual([
         'alpha',
@@ -733,10 +968,11 @@ describe('WorkflowRegistryService', () => {
         totalPages: 1,
       });
 
-      const result = await service.listForAdmin(query);
+      const result = await service.listForAdmin(ORGANIZATION_ID, query);
 
       expect(repository.listForAdmin).toHaveBeenCalledWith(
         expect.anything(),
+        ORGANIZATION_ID,
         ['built-in', 'fixtures', 'users'],
         query,
       );
@@ -749,12 +985,41 @@ describe('WorkflowRegistryService', () => {
     it('excludes fixtures from the scopes it passes on production', async () => {
       const productionRegistry = await createRegistry({ files: [], nodeEnv: 'production' });
 
-      await productionRegistry.listForAdmin({ page: 1, limit: 20 } as never);
+      await productionRegistry.listForAdmin(ORGANIZATION_ID, { page: 1, limit: 20 } as never);
 
       expect(repository.listForAdmin).toHaveBeenCalledWith(
         expect.anything(),
+        ORGANIZATION_ID,
         ['built-in', 'users'],
         expect.anything(),
+      );
+    });
+  });
+
+  describe('getDefinitionByVersionId', () => {
+    it('returns the normalized definition of a published and of a retired version', async () => {
+      const registry = await createRegistry({
+        files: [],
+        repository: new InMemoryWorkflowsRepository([
+          createStoredWorkflow('discontinued', 1, 'retired'),
+          createStoredWorkflow('discontinued', 2, 'published'),
+        ]),
+      });
+      const rows = (registry as never as { workflowsRepository: InMemoryWorkflowsRepository })
+        .workflowsRepository.rows;
+
+      for (const version of [1, 2]) {
+        const definition = await registry.getDefinitionByVersionId(
+          rows.get(`discontinued@${version}`)!.workflowVersionId,
+        );
+
+        expect([definition.id, definition.version]).toEqual(['discontinued', version]);
+      }
+    });
+
+    it('reports not found for a missing version id', async () => {
+      await expect(service.getDefinitionByVersionId('unknown-version-id')).rejects.toThrow(
+        WorkflowNotFoundException,
       );
     });
   });
@@ -769,17 +1034,19 @@ describe('WorkflowRegistryService', () => {
         ]),
       });
 
-      const definition = await registry.getDefinitionForAdmin('discontinued', 1);
+      const definition = await registry.getDefinitionForAdmin(ORGANIZATION_ID, 'discontinued', 1);
 
       expect([definition.id, definition.version]).toEqual(['discontinued', 1]);
-      await expect(registry.getById('discontinued', 1)).rejects.toThrow(WorkflowRetiredException);
+      await expect(registry.getById(ORGANIZATION_ID, 'discontinued', 1)).rejects.toThrow(
+        WorkflowRetiredException,
+      );
     });
 
     it('reports an unknown workflow and an unknown pinned version as misses', async () => {
-      await expect(service.getDefinitionForAdmin('nope', 1)).rejects.toThrow(
+      await expect(service.getDefinitionForAdmin(ORGANIZATION_ID, 'nope', 1)).rejects.toThrow(
         WorkflowNotFoundException,
       );
-      await expect(service.getDefinitionForAdmin('base', 9)).rejects.toThrow(
+      await expect(service.getDefinitionForAdmin(ORGANIZATION_ID, 'base', 9)).rejects.toThrow(
         WorkflowRevisionNotFoundError,
       );
     });
@@ -798,11 +1065,13 @@ describe('WorkflowRegistryService', () => {
     it('returns the definition of a pinned retired revision that getById still refuses', async () => {
       const registry = await createRetiredRegistry();
 
-      await expect(registry.describeForAdmin('discontinued', 1)).resolves.toEqual(
+      await expect(registry.describeForAdmin(ORGANIZATION_ID, 'discontinued', 1)).resolves.toEqual(
         expect.objectContaining({ workflowId: 'discontinued', workflowVersion: 1 }),
       );
-      await expect(registry.getById('discontinued', 1)).rejects.toThrow(WorkflowRetiredException);
-      await expect(registry.resolveForStart('discontinued', 1)).rejects.toThrow(
+      await expect(registry.getById(ORGANIZATION_ID, 'discontinued', 1)).rejects.toThrow(
+        WorkflowRetiredException,
+      );
+      await expect(registry.resolveForStart(ORGANIZATION_ID, 'discontinued', 1)).rejects.toThrow(
         WorkflowRetiredException,
       );
     });
@@ -810,7 +1079,7 @@ describe('WorkflowRegistryService', () => {
     it('describes the highest published revision when unpinned, with its authored step types', async () => {
       const registry = await createRetiredRegistry();
 
-      const definition = await registry.describeForAdmin('discontinued');
+      const definition = await registry.describeForAdmin(ORGANIZATION_ID, 'discontinued');
 
       expect(definition.workflowVersion).toBe(2);
       expect(definition.steps.every((step) => step.source?.type === 'custom')).toBe(true);
@@ -824,10 +1093,10 @@ describe('WorkflowRegistryService', () => {
         repository: new InMemoryWorkflowsRepository([seeded]),
       });
 
-      await expect(registry.describeForAdmin('seeded', 13)).resolves.toEqual(
+      await expect(registry.describeForAdmin(ORGANIZATION_ID, 'seeded', 13)).resolves.toEqual(
         expect.objectContaining({ workflowVersion: 13 }),
       );
-      await expect(registry.describeForAdmin('seeded')).resolves.toEqual(
+      await expect(registry.describeForAdmin(ORGANIZATION_ID, 'seeded')).resolves.toEqual(
         expect.objectContaining({ workflowVersion: 13 }),
       );
     });
@@ -843,10 +1112,10 @@ describe('WorkflowRegistryService', () => {
         ]),
       });
 
-      await expect(registry.describeForAdmin('drafted', 1)).resolves.toEqual(
+      await expect(registry.describeForAdmin(ORGANIZATION_ID, 'drafted', 1)).resolves.toEqual(
         expect.objectContaining({ workflowId: 'drafted', workflowVersion: 1 }),
       );
-      await expect(registry.describeForAdmin('drafted', 2)).rejects.toThrow(
+      await expect(registry.describeForAdmin(ORGANIZATION_ID, 'drafted', 2)).rejects.toThrow(
         WorkflowInvalidException,
       );
     });
@@ -864,15 +1133,19 @@ describe('WorkflowRegistryService', () => {
         } as ConnectorExecutionPort,
       });
 
-      await expect(registry.describeForAdmin('drafted', 1)).rejects.toThrow(
+      await expect(registry.describeForAdmin(ORGANIZATION_ID, 'drafted', 1)).rejects.toThrow(
         WorkflowConnectorDeclarationInvalidException,
       );
     });
 
     it('reports an unknown workflow and an unknown pinned version as misses', async () => {
-      await expect(service.describeForAdmin('nope')).rejects.toThrow(WorkflowNotFoundException);
-      await expect(service.describeForAdmin('nope', 1)).rejects.toThrow(WorkflowNotFoundException);
-      await expect(service.describeForAdmin('base', 9)).rejects.toThrow(
+      await expect(service.describeForAdmin(ORGANIZATION_ID, 'nope')).rejects.toThrow(
+        WorkflowNotFoundException,
+      );
+      await expect(service.describeForAdmin(ORGANIZATION_ID, 'nope', 1)).rejects.toThrow(
+        WorkflowNotFoundException,
+      );
+      await expect(service.describeForAdmin(ORGANIZATION_ID, 'base', 9)).rejects.toThrow(
         WorkflowRevisionNotFoundError,
       );
     });
@@ -889,7 +1162,7 @@ describe('WorkflowRegistryService', () => {
         ]),
       });
 
-      const { items } = await registry.listVersionsForAdmin('versioned');
+      const { items } = await registry.listVersionsForAdmin(ORGANIZATION_ID, 'versioned');
 
       expect(items.map(({ version, status }) => [version, status])).toEqual([
         [3, 'draft'],
@@ -899,14 +1172,17 @@ describe('WorkflowRegistryService', () => {
     });
 
     it('reports a workflow with no stored version as not found', async () => {
-      await expect(service.listVersionsForAdmin('nope')).rejects.toThrow(WorkflowNotFoundException);
+      await expect(service.listVersionsForAdmin(ORGANIZATION_ID, 'nope')).rejects.toThrow(
+        WorkflowNotFoundException,
+      );
     });
 
     it('lists against the active scopes', async () => {
-      await service.listVersionsForAdmin('base');
+      await service.listVersionsForAdmin(ORGANIZATION_ID, 'base');
 
       expect(repository.listVersions).toHaveBeenCalledWith(
         expect.anything(),
+        ORGANIZATION_ID,
         ['built-in', 'fixtures', 'users'],
         'base',
       );
@@ -923,9 +1199,9 @@ describe('WorkflowRegistryService', () => {
       repository: new InMemoryWorkflowsRepository(),
     });
 
-    expect((await registry.getById('versioned')).version).toBe(10);
-    expect((await registry.getById('versioned', 2)).version).toBe(2);
-    expect((await registry.getById('versioned', 3)).version).toBe(3);
+    expect((await registry.getById(ORGANIZATION_ID, 'versioned')).version).toBe(10);
+    expect((await registry.getById(ORGANIZATION_ID, 'versioned', 2)).version).toBe(2);
+    expect((await registry.getById(ORGANIZATION_ID, 'versioned', 3)).version).toBe(3);
   });
 
   it('keeps serving the published version while a newer revision is still a draft', async () => {
@@ -938,8 +1214,8 @@ describe('WorkflowRegistryService', () => {
       ]),
     });
 
-    expect((await registry.getById('versioned')).version).toBe(2);
-    await expect(registry.getById('versioned', 3)).rejects.toThrow(
+    expect((await registry.getById(ORGANIZATION_ID, 'versioned')).version).toBe(2);
+    await expect(registry.getById(ORGANIZATION_ID, 'versioned', 3)).rejects.toThrow(
       WorkflowVersionNotPublishedException,
     );
   });
@@ -950,8 +1226,10 @@ describe('WorkflowRegistryService', () => {
       repository: new InMemoryWorkflowsRepository([createStoredWorkflow('drafted', 1, 'draft')]),
     });
 
-    await expect(registry.getById('drafted')).rejects.toThrow(WorkflowNotFoundException);
-    await expect(registry.getById('drafted', 1)).rejects.toThrow(
+    await expect(registry.getById(ORGANIZATION_ID, 'drafted')).rejects.toThrow(
+      WorkflowNotFoundException,
+    );
+    await expect(registry.getById(ORGANIZATION_ID, 'drafted', 1)).rejects.toThrow(
       WorkflowVersionNotPublishedException,
     );
   });
@@ -967,7 +1245,9 @@ describe('WorkflowRegistryService', () => {
     });
 
     expect(draftedRepository.rows.get('base@1')?.status).toBe('draft');
-    await expect(registry.getById('base')).rejects.toThrow(WorkflowNotFoundException);
+    await expect(registry.getById(ORGANIZATION_ID, 'base')).rejects.toThrow(
+      WorkflowNotFoundException,
+    );
   });
 
   it('leaves a revision that was retired in the database retired on the next startup', async () => {
@@ -991,8 +1271,12 @@ describe('WorkflowRegistryService', () => {
       ]),
     });
 
-    await expect(registry.getById('discontinued', 1)).rejects.toThrow(WorkflowRetiredException);
-    await expect(registry.getById('discontinued', 1)).rejects.toThrow('WORKFLOW_RETIRED');
+    await expect(registry.getById(ORGANIZATION_ID, 'discontinued', 1)).rejects.toThrow(
+      WorkflowRetiredException,
+    );
+    await expect(registry.getById(ORGANIZATION_ID, 'discontinued', 1)).rejects.toThrow(
+      'WORKFLOW_RETIRED',
+    );
   });
 
   it('refuses a retired revision that used to be the published one', async () => {
@@ -1004,8 +1288,10 @@ describe('WorkflowRegistryService', () => {
       ]),
     });
 
-    expect((await registry.getById('discontinued')).version).toBe(2);
-    await expect(registry.getById('discontinued', 1)).rejects.toThrow(WorkflowRetiredException);
+    expect((await registry.getById(ORGANIZATION_ID, 'discontinued')).version).toBe(2);
+    await expect(registry.getById(ORGANIZATION_ID, 'discontinued', 1)).rejects.toThrow(
+      WorkflowRetiredException,
+    );
   });
 
   it('reports a workflow whose every revision is retired as not found when unpinned', async () => {
@@ -1016,27 +1302,35 @@ describe('WorkflowRegistryService', () => {
       ]),
     });
 
-    await expect(registry.getById('discontinued')).rejects.toThrow(WorkflowNotFoundException);
+    await expect(registry.getById(ORGANIZATION_ID, 'discontinued')).rejects.toThrow(
+      WorkflowNotFoundException,
+    );
   });
 
   it('returns stable not-found for an unknown workflow id', async () => {
-    await expect(service.getById('unknown')).rejects.toThrow(NotFoundException);
-    await expect(service.getById('unknown')).rejects.toThrow(WorkflowNotFoundException);
-    await expect(service.getById('unknown')).rejects.toThrow('WORKFLOW_NOT_FOUND');
+    await expect(service.getById(ORGANIZATION_ID, 'unknown')).rejects.toThrow(NotFoundException);
+    await expect(service.getById(ORGANIZATION_ID, 'unknown')).rejects.toThrow(
+      WorkflowNotFoundException,
+    );
+    await expect(service.getById(ORGANIZATION_ID, 'unknown')).rejects.toThrow('WORKFLOW_NOT_FOUND');
   });
 
   it('returns stable not-found for an unknown workflow id pinned to a version', async () => {
-    await expect(service.getById('unknown', 1)).rejects.toThrow(WorkflowNotFoundException);
+    await expect(service.getById(ORGANIZATION_ID, 'unknown', 1)).rejects.toThrow(
+      WorkflowNotFoundException,
+    );
   });
 
   it('rejects a workflow version mismatch with the stable configuration error', async () => {
-    await expect(service.getById('base', 2)).rejects.toThrow(WorkflowInvalidError);
-    await expect(service.getById('base', 2)).rejects.toThrow('WORKFLOW_INVALID');
+    await expect(service.getById(ORGANIZATION_ID, 'base', 2)).rejects.toThrow(WorkflowInvalidError);
+    await expect(service.getById(ORGANIZATION_ID, 'base', 2)).rejects.toThrow('WORKFLOW_INVALID');
   });
 
   it('names the missing revision so a caller can tell it apart from a malformed definition', async () => {
-    await expect(service.getById('base', 2)).rejects.toThrow(WorkflowRevisionNotFoundError);
-    await expect(service.getById('base', 2)).rejects.toMatchObject({
+    await expect(service.getById(ORGANIZATION_ID, 'base', 2)).rejects.toThrow(
+      WorkflowRevisionNotFoundError,
+    );
+    await expect(service.getById(ORGANIZATION_ID, 'base', 2)).rejects.toMatchObject({
       workflowId: 'base',
       version: 2,
     });
@@ -1053,7 +1347,9 @@ describe('WorkflowRegistryService', () => {
     expect(warn).toHaveBeenCalledWith(
       expect.stringContaining('No published workflows are available'),
     );
-    await expect(registry.getById('base')).rejects.toThrow(WorkflowNotFoundException);
+    await expect(registry.getById(ORGANIZATION_ID, 'base')).rejects.toThrow(
+      WorkflowNotFoundException,
+    );
   });
 
   it('warns when every stored revision is retired or drafted', async () => {
@@ -1083,7 +1379,7 @@ describe('WorkflowRegistryService', () => {
       connectorExecutionPort,
       repository: new InMemoryWorkflowsRepository(),
     });
-    const workflow = await registry.getById('base', 1);
+    const workflow = await registry.getById(ORGANIZATION_ID, 'base', 1);
 
     expect(
       (workflow as unknown as { connectorExecutionPort?: ConnectorExecutionPort })
@@ -1155,9 +1451,17 @@ describe('WorkflowRegistryService', () => {
       const registry = await createRegistry({ files: [], repository });
       const manager = {} as EntityManager;
 
-      await registry.validateDefinition(createWorkflowDefinition({ id: 'fresh' }), manager);
+      await registry.validateDefinition(
+        ORGANIZATION_ID,
+        createWorkflowDefinition({ id: 'fresh' }),
+        manager,
+      );
 
-      expect(repository.findAll).toHaveBeenLastCalledWith(manager, expect.anything());
+      expect(repository.findAll).toHaveBeenLastCalledWith(
+        manager,
+        expect.anything(),
+        ORGANIZATION_ID,
+      );
     });
 
     it('fails startup when two workflow documents declare the same sourceKey', async () => {
@@ -1185,7 +1489,7 @@ describe('WorkflowRegistryService', () => {
         repository: new InMemoryWorkflowsRepository(),
       });
 
-      expect(await registry.getById('shared-key')).toBeInstanceOf(Workflow);
+      expect(await registry.getById(ORGANIZATION_ID, 'shared-key')).toBeInstanceOf(Workflow);
     });
 
     it('accepts distinct sourceKeys declared across workflow documents', async () => {
@@ -1197,8 +1501,8 @@ describe('WorkflowRegistryService', () => {
         repository: new InMemoryWorkflowsRepository(),
       });
 
-      expect(await registry.getById('doc-one')).toBeInstanceOf(Workflow);
-      expect(await registry.getById('doc-two')).toBeInstanceOf(Workflow);
+      expect(await registry.getById(ORGANIZATION_ID, 'doc-one')).toBeInstanceOf(Workflow);
+      expect(await registry.getById(ORGANIZATION_ID, 'doc-two')).toBeInstanceOf(Workflow);
     });
 
     it('ignores a connector declaration with no sourceKey', async () => {
@@ -1210,8 +1514,8 @@ describe('WorkflowRegistryService', () => {
         repository: new InMemoryWorkflowsRepository(),
       });
 
-      expect(await registry.getById('no-key-one')).toBeInstanceOf(Workflow);
-      expect(await registry.getById('no-key-two')).toBeInstanceOf(Workflow);
+      expect(await registry.getById(ORGANIZATION_ID, 'no-key-one')).toBeInstanceOf(Workflow);
+      expect(await registry.getById(ORGANIZATION_ID, 'no-key-two')).toBeInstanceOf(Workflow);
     });
 
     it('fails startup when a sourceKey collides across a primary and a fallback', async () => {
@@ -1332,9 +1636,11 @@ describe('WorkflowRegistryService', () => {
     it('applies the version selection on getById, getByVersionId and resolveForStart', async () => {
       const registry = await createSelectingRegistry();
 
-      expect(primaryId(await registry.getById('base', 1))).toBe('mock_kyc_2');
+      expect(primaryId(await registry.getById(ORGANIZATION_ID, 'base', 1))).toBe('mock_kyc_2');
       expect(primaryId(await registry.getByVersionId('base@1'))).toBe('mock_kyc_2');
-      expect(primaryId((await registry.resolveForStart('base')).workflow)).toBe('mock_kyc_2');
+      expect(primaryId((await registry.resolveForStart(ORGANIZATION_ID, 'base')).workflow)).toBe(
+        'mock_kyc_2',
+      );
     });
 
     it('reads the version selection per resolution, inside the transaction the caller passes', async () => {
@@ -1348,23 +1654,23 @@ describe('WorkflowRegistryService', () => {
       const manager = {} as never;
       selections.findByVersion.mockClear();
 
-      await registry.getById('base', 1, manager);
+      await registry.getById(ORGANIZATION_ID, 'base', 1, manager);
       selections.rows.length = 0;
 
       expect(selections.findByVersion).toHaveBeenCalledWith(manager, 'wf-base', 1);
-      expect(primaryId(await registry.getById('base', 1))).toBe('mock_kyc_1');
+      expect(primaryId(await registry.getById(ORGANIZATION_ID, 'base', 1))).toBe('mock_kyc_1');
     });
 
     it('serves the authored connector when the family has no selection', async () => {
       const registry = await createSelectingRegistry(KYC_ADAPTERS, []);
 
-      expect(primaryId(await registry.getById('base', 1))).toBe('mock_kyc_1');
+      expect(primaryId(await registry.getById(ORGANIZATION_ID, 'base', 1))).toBe('mock_kyc_1');
     });
 
     it('reports the selection and the selectable ids on describeForAdmin', async () => {
       const registry = await createSelectingRegistry([...KYC_ADAPTERS, adapterSummary('other')]);
 
-      const definition = await registry.describeForAdmin('base', 1);
+      const definition = await registry.describeForAdmin(ORGANIZATION_ID, 'base', 1);
       const connector = definition.steps[0].connectors[0];
 
       expect(connector).toEqual(
@@ -1391,7 +1697,7 @@ describe('WorkflowRegistryService', () => {
           selections: new InMemoryConnectorSelectionsRepository(rows),
         });
       const primaryOf = async (registry: WorkflowRegistryService, version: number) =>
-        (await registry.describeForAdmin('base', version)).steps[0].connectors[0];
+        (await registry.describeForAdmin(ORGANIZATION_ID, 'base', version)).steps[0].connectors[0];
 
       it('resolves a draft with no selections while a v1 row exists', async () => {
         const registry = await createVersionedRegistry([selection('mock_kyc_2')]);
@@ -1406,8 +1712,8 @@ describe('WorkflowRegistryService', () => {
       it('does not hand v1 row to v2', async () => {
         const registry = await createVersionedRegistry([selection('mock_kyc_2')]);
 
-        expect(primaryId(await registry.getById('base', 2))).toBe('mock_kyc_1');
-        expect(primaryId(await registry.getById('base', 1))).toBe('mock_kyc_2');
+        expect(primaryId(await registry.getById(ORGANIZATION_ID, 'base', 2))).toBe('mock_kyc_1');
+        expect(primaryId(await registry.getById(ORGANIZATION_ID, 'base', 1))).toBe('mock_kyc_2');
       });
 
       it('projects a retired version its own row', async () => {
@@ -1468,7 +1774,7 @@ describe('WorkflowRegistryService', () => {
       const registry = await createSelectingRegistry();
       const document = createWorkflowDefinition();
 
-      const normalized = await registry.validateDefinition(document);
+      const normalized = await registry.validateDefinition(ORGANIZATION_ID, document);
 
       expect(normalized.steps[0].connectors[0].id).toBe('mock_kyc_1');
     });
@@ -1509,7 +1815,7 @@ describe('WorkflowRegistryService', () => {
           'workflow=base version=1 step=accept_terms names connector id=removed_kyc, which is not registered',
         ),
       );
-      expect(await registry.getById('base', 1)).toBeInstanceOf(Workflow);
+      expect(await registry.getById(ORGANIZATION_ID, 'base', 1)).toBeInstanceOf(Workflow);
     });
   });
 
@@ -1571,13 +1877,13 @@ describe('WorkflowRegistryService', () => {
         'kycAttemptCount',
       ]);
 
-      expect(await registry.getById('guarded', 1)).toBeInstanceOf(Workflow);
+      expect(await registry.getById(ORGANIZATION_ID, 'guarded', 1)).toBeInstanceOf(Workflow);
     });
 
     it('does not apply to a synchronous declaration of the same adapter', async () => {
       const registry = await registryFor(kycStep([], { async: false }), ['kycOutcome']);
 
-      expect(await registry.getById('guarded', 1)).toBeInstanceOf(Workflow);
+      expect(await registry.getById(ORGANIZATION_ID, 'guarded', 1)).toBeInstanceOf(Workflow);
     });
 
     it('holds an async fallback to its own adapter fields', async () => {
@@ -1599,7 +1905,7 @@ describe('WorkflowRegistryService', () => {
         steps: kycStep([]),
       });
 
-      await expect(registry.validateDefinition(document)).rejects.toThrow(
+      await expect(registry.validateDefinition(ORGANIZATION_ID, document)).rejects.toThrow(
         'connector kyc_a emits callback field "kycOutcome" that step "kyc" does not declare',
       );
     });
@@ -1626,6 +1932,8 @@ describe('WorkflowRegistryService', () => {
       repository: new InMemoryWorkflowsRepository(),
     });
 
-    expect(await registry.getById('eu-b2c-individual-kyc-eea', 2)).toBeInstanceOf(Workflow);
+    expect(await registry.getById(ORGANIZATION_ID, 'eu-b2c-individual-kyc-eea', 2)).toBeInstanceOf(
+      Workflow,
+    );
   });
 });

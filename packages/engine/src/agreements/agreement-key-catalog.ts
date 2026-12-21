@@ -7,9 +7,13 @@ import { AgreementsRepository } from './agreements.repository';
 export class AgreementKeyCatalog {
   constructor(private readonly agreementsRepository: AgreementsRepository) {}
 
-  /** The given keys with no published version, in input order. */
-  async findUnpublished(manager: EntityManager, keys: readonly string[]): Promise<string[]> {
-    const latest = await this.agreementsRepository.findLatestForKeys(manager, keys);
+  /** The given keys with no published version in the organization, in input order. */
+  async findUnpublished(
+    manager: EntityManager,
+    organizationId: string,
+    keys: readonly string[],
+  ): Promise<string[]> {
+    const latest = await this.agreementsRepository.findLatestForKeys(manager, organizationId, keys);
 
     return keys.filter((key) => !latest.has(key));
   }

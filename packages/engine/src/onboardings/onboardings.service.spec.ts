@@ -44,9 +44,13 @@ describe('OnboardingsService', () => {
       createAdminOnboardingsPage(rows),
     );
 
-    const response = await harness.service.listForAdmin(query);
+    const response = await harness.service.listForAdmin(DEFAULT_ORGANIZATION_ID, query);
 
-    expect(harness.repository.findForAdmin).toHaveBeenCalledWith(manager, query);
+    expect(harness.repository.findForAdmin).toHaveBeenCalledWith(
+      manager,
+      DEFAULT_ORGANIZATION_ID,
+      query,
+    );
     expect(response).toEqual({
       items: [
         {
@@ -73,9 +77,11 @@ describe('OnboardingsService', () => {
   it('reads one admin summary by id, in the shape the list reports it', async () => {
     const harness = createHarness();
     const row = createOnboarding({ id: 'onboarding-1' });
-    (harness.repository.findById as jest.Mock).mockResolvedValue(row);
+    (harness.repository.findByIdInOrganization as jest.Mock).mockResolvedValue(row);
 
-    await expect(harness.service.getForAdmin('onboarding-1')).resolves.toEqual({
+    await expect(
+      harness.service.getForAdmin(DEFAULT_ORGANIZATION_ID, 'onboarding-1'),
+    ).resolves.toEqual({
       onboardingId: row.id,
       workflowId: row.getWorkflowKey(),
       workflowVersion: row.getWorkflowVersionNumber(),
@@ -91,32 +97,46 @@ describe('OnboardingsService', () => {
       agreementStatus: 'not_accepted',
       pendingConnector: null,
     });
-    expect(harness.repository.findById).toHaveBeenCalledWith(manager, 'onboarding-1');
+    expect(harness.repository.findByIdInOrganization).toHaveBeenCalledWith(
+      manager,
+      DEFAULT_ORGANIZATION_ID,
+      'onboarding-1',
+    );
   });
 
   it('reports an id that matches no onboarding as not found rather than an empty answer', async () => {
     const harness = createHarness();
-    (harness.repository.findById as jest.Mock).mockResolvedValue(null);
+    (harness.repository.findByIdInOrganization as jest.Mock).mockResolvedValue(null);
 
-    await expect(harness.service.getForAdmin('missing')).rejects.toThrow(NotFoundException);
+    await expect(harness.service.getForAdmin(DEFAULT_ORGANIZATION_ID, 'missing')).rejects.toThrow(
+      NotFoundException,
+    );
   });
 
   it('lists approved admin summaries without filters', async () => {
     const harness = createHarness();
     const query = createListAdminOnboardingsQuery({ status: 'approved' });
 
-    await harness.service.listForAdmin(query);
+    await harness.service.listForAdmin(DEFAULT_ORGANIZATION_ID, query);
 
-    expect(harness.repository.findForAdmin).toHaveBeenCalledWith(manager, query);
+    expect(harness.repository.findForAdmin).toHaveBeenCalledWith(
+      manager,
+      DEFAULT_ORGANIZATION_ID,
+      query,
+    );
   });
 
   it('passes the workflowId filter through to the repository', async () => {
     const harness = createHarness();
     const query = createListAdminOnboardingsQuery({ workflowId: 'passport-check' });
 
-    await harness.service.listForAdmin(query);
+    await harness.service.listForAdmin(DEFAULT_ORGANIZATION_ID, query);
 
-    expect(harness.repository.findForAdmin).toHaveBeenCalledWith(manager, query);
+    expect(harness.repository.findForAdmin).toHaveBeenCalledWith(
+      manager,
+      DEFAULT_ORGANIZATION_ID,
+      query,
+    );
   });
 
   it('passes both filters through to the repository', async () => {
@@ -126,27 +146,39 @@ describe('OnboardingsService', () => {
       workflowId: 'passport-check',
     });
 
-    await harness.service.listForAdmin(query);
+    await harness.service.listForAdmin(DEFAULT_ORGANIZATION_ID, query);
 
-    expect(harness.repository.findForAdmin).toHaveBeenCalledWith(manager, query);
+    expect(harness.repository.findForAdmin).toHaveBeenCalledWith(
+      manager,
+      DEFAULT_ORGANIZATION_ID,
+      query,
+    );
   });
 
   it('passes the workflowVersion filter through to the repository', async () => {
     const harness = createHarness();
     const query = createListAdminOnboardingsQuery({ workflowVersion: 7 });
 
-    await harness.service.listForAdmin(query);
+    await harness.service.listForAdmin(DEFAULT_ORGANIZATION_ID, query);
 
-    expect(harness.repository.findForAdmin).toHaveBeenCalledWith(manager, query);
+    expect(harness.repository.findForAdmin).toHaveBeenCalledWith(
+      manager,
+      DEFAULT_ORGANIZATION_ID,
+      query,
+    );
   });
 
   it('passes the currentStep filter through to the repository', async () => {
     const harness = createHarness();
     const query = createListAdminOnboardingsQuery({ currentStep: 'confirm_identity' });
 
-    await harness.service.listForAdmin(query);
+    await harness.service.listForAdmin(DEFAULT_ORGANIZATION_ID, query);
 
-    expect(harness.repository.findForAdmin).toHaveBeenCalledWith(manager, query);
+    expect(harness.repository.findForAdmin).toHaveBeenCalledWith(
+      manager,
+      DEFAULT_ORGANIZATION_ID,
+      query,
+    );
   });
 
   it('passes the onboardingId filter through to the repository', async () => {
@@ -155,19 +187,24 @@ describe('OnboardingsService', () => {
       onboardingId: '01912345-6789-7abc-8def-0123456789ab',
     });
 
-    await harness.service.listForAdmin(query);
+    await harness.service.listForAdmin(DEFAULT_ORGANIZATION_ID, query);
 
-    expect(harness.repository.findForAdmin).toHaveBeenCalledWith(manager, query);
+    expect(harness.repository.findForAdmin).toHaveBeenCalledWith(
+      manager,
+      DEFAULT_ORGANIZATION_ID,
+      query,
+    );
   });
 
   it('passes the requested page window through to the repository', async () => {
     const harness = createHarness();
     const query = createListAdminOnboardingsQuery({ page: 3, limit: 50 });
 
-    await harness.service.listForAdmin(query);
+    await harness.service.listForAdmin(DEFAULT_ORGANIZATION_ID, query);
 
     expect(harness.repository.findForAdmin).toHaveBeenCalledWith(
       manager,
+      DEFAULT_ORGANIZATION_ID,
       expect.objectContaining({ page: 3, limit: 50 }),
     );
   });
@@ -184,6 +221,7 @@ describe('OnboardingsService', () => {
     );
 
     const response = await harness.service.listForAdmin(
+      DEFAULT_ORGANIZATION_ID,
       createListAdminOnboardingsQuery({ page: 3, limit: 10 }),
     );
 
@@ -203,17 +241,22 @@ describe('OnboardingsService', () => {
       onboardingId: '01912345-6789-7abc-8def-0123456789ab',
     });
 
-    await harness.service.listForAdmin(query);
+    await harness.service.listForAdmin(DEFAULT_ORGANIZATION_ID, query);
 
-    const [managerArg, filtersArg] = (harness.repository.findForAdmin as jest.Mock).mock.calls[0];
+    const [managerArg, organizationIdArg, filtersArg] = (
+      harness.repository.findForAdmin as jest.Mock
+    ).mock.calls[0];
     expect(managerArg).toBe(manager);
+    expect(organizationIdArg).toBe(DEFAULT_ORGANIZATION_ID);
     expect(filtersArg).toBe(query);
   });
 
   it('returns an empty page when the repository returns no rows', async () => {
     const harness = createHarness();
 
-    await expect(harness.service.listForAdmin(createListAdminOnboardingsQuery())).resolves.toEqual({
+    await expect(
+      harness.service.listForAdmin(DEFAULT_ORGANIZATION_ID, createListAdminOnboardingsQuery()),
+    ).resolves.toEqual({
       items: [],
       meta: { pagination: { page: 1, limit: 20, total: 0, totalPages: 0 } },
     });
@@ -231,9 +274,9 @@ describe('OnboardingsService', () => {
         parkedAt: '2026-10-08T10:00:00.000Z',
       },
     });
-    (harness.repository.findById as jest.Mock).mockResolvedValue(row);
+    (harness.repository.findByIdInOrganization as jest.Mock).mockResolvedValue(row);
 
-    const summary = await harness.service.getForAdmin('onboarding-3');
+    const summary = await harness.service.getForAdmin(DEFAULT_ORGANIZATION_ID, 'onboarding-3');
 
     expect(summary.pendingConnector).toEqual({
       connectorId: 'veriff_kyc',
@@ -250,9 +293,9 @@ describe('OnboardingsService', () => {
       id: 'onboarding-3',
       pendingConnector: { connectorId: 'veriff_kyc', connectorName: 'kyc_step', connectorOrder: 2 },
     });
-    (harness.repository.findById as jest.Mock).mockResolvedValue(row);
+    (harness.repository.findByIdInOrganization as jest.Mock).mockResolvedValue(row);
 
-    const summary = await harness.service.getForAdmin('onboarding-3');
+    const summary = await harness.service.getForAdmin(DEFAULT_ORGANIZATION_ID, 'onboarding-3');
 
     expect(summary.pendingConnector?.parkedAt).toBeNull();
   });
@@ -270,7 +313,10 @@ describe('OnboardingsService', () => {
       createAdminOnboardingsPage([entity]),
     );
 
-    const response = await harness.service.listForAdmin(createListAdminOnboardingsQuery());
+    const response = await harness.service.listForAdmin(
+      DEFAULT_ORGANIZATION_ID,
+      createListAdminOnboardingsQuery(),
+    );
 
     expect(response).toEqual({
       items: [
@@ -304,7 +350,10 @@ describe('OnboardingsService', () => {
     const response = await harness.service.start({ workflowId: 'unused-name' }, null);
 
     expect(harness.transaction).toHaveBeenCalledTimes(1);
-    expect(harness.workflowRegistryService.resolveForStart).toHaveBeenCalledWith('unused-name');
+    expect(harness.workflowRegistryService.resolveForStart).toHaveBeenCalledWith(
+      DEFAULT_ORGANIZATION_ID,
+      'unused-name',
+    );
     expect(harness.workflow.initialize).toHaveBeenCalledWith();
     expect(harness.repository.createInitial).toHaveBeenCalledWith(
       manager,
@@ -337,6 +386,10 @@ describe('OnboardingsService', () => {
     await harness.service.start({ workflowId: 'unused-name' }, 'org_key');
 
     expect(harness.organizationsRepository.getDefaultId).not.toHaveBeenCalled();
+    expect(harness.workflowRegistryService.resolveForStart).toHaveBeenCalledWith(
+      'org_key',
+      'unused-name',
+    );
     expect(harness.repository.createInitial).toHaveBeenCalledWith(
       manager,
       expect.objectContaining({ organizationId: 'org_key' }),
@@ -369,6 +422,52 @@ describe('OnboardingsService', () => {
       'transaction:resolved',
       'notify:called',
     ]);
+  });
+
+  it('reports WORKFLOW_NOT_FOUND for a key only another organization holds', async () => {
+    const harness = createHarness({
+      workflowRegistryOverrides: {
+        resolveForStart: jest.fn().mockImplementation(async (organizationId: string) => {
+          if (organizationId !== 'org_a') {
+            throw new WorkflowNotFoundException();
+          }
+          return { workflow: createHarness().workflow, versionId: DEFAULT_WORKFLOW_VERSION_ID };
+        }),
+      },
+    });
+
+    await expect(harness.service.start({ workflowId: 'a-only' }, 'org_b')).rejects.toMatchObject({
+      response: { code: 'WORKFLOW_NOT_FOUND' },
+      status: 404,
+    });
+    expect(harness.transaction).not.toHaveBeenCalled();
+  });
+
+  it("starts the organization's own workflow and agreement versions when both hold the key", async () => {
+    const termsB = createAgreement({ id: 'agreement-terms-b', key: 'eu-b2c-terms', version: 7 });
+    const harness = createHarness({
+      workflowOverrides: {
+        getDeclaredAgreementKeys: jest.fn().mockReturnValue(['eu-b2c-terms']),
+      },
+      latestAgreements: [termsB],
+    });
+    (harness.repository.createInitial as jest.Mock).mockImplementation(async (_tx, data) => data);
+
+    await harness.service.start({ workflowId: 'shared-key' }, 'org_b');
+
+    expect(harness.workflowRegistryService.resolveForStart).toHaveBeenCalledWith(
+      'org_b',
+      'shared-key',
+    );
+    expect(harness.agreementsService.findLatestForKeys).toHaveBeenCalledWith(manager, 'org_b', [
+      'eu-b2c-terms',
+    ]);
+    expect(harness.agreementsService.linkPending).toHaveBeenCalledWith(
+      manager,
+      termsB,
+      expect.any(String),
+      'onboarding_start',
+    );
   });
 
   it('returns distinct ids for separate accepted starts', async () => {
@@ -431,10 +530,11 @@ describe('OnboardingsService', () => {
 
     const response = await harness.service.start({ workflowId: 'terms-workflow' }, null);
 
-    expect(harness.agreementsService.findLatestForKeys).toHaveBeenCalledWith(manager, [
-      'eu-b2c-terms',
-      'eu-b2c-privacy',
-    ]);
+    expect(harness.agreementsService.findLatestForKeys).toHaveBeenCalledWith(
+      manager,
+      DEFAULT_ORGANIZATION_ID,
+      ['eu-b2c-terms', 'eu-b2c-privacy'],
+    );
     expect(harness.agreementsService.linkPending).toHaveBeenNthCalledWith(
       1,
       manager,
@@ -536,6 +636,7 @@ describe('OnboardingsService', () => {
     expect(harness.workflow.findStepAgreements).toHaveBeenCalledWith('accept_terms');
     expect(harness.agreementsService.findForOnboarding).toHaveBeenCalledWith(
       manager,
+      onboarding.organizationId,
       onboarding.id,
       ['eu-b2c-terms'],
     );
@@ -611,7 +712,11 @@ describe('OnboardingsService', () => {
         },
       });
 
-      await harness.service.manualReview('onboarding-id', 'manual.approve');
+      await harness.service.manualReview(
+        DEFAULT_ORGANIZATION_ID,
+        'onboarding-id',
+        'manual.approve',
+      );
 
       expect(harness.localRecordDropService.dropIfDue).toHaveBeenCalledWith(manager, onboarding);
       expect(harness.localRecordDropService.eraseDocuments).toHaveBeenCalledWith(onboarding.id);
@@ -1900,7 +2005,11 @@ describe('OnboardingsService', () => {
       },
     });
 
-    const result = await harness.service.manualReview('onboarding-id', 'manual.approve');
+    const result = await harness.service.manualReview(
+      DEFAULT_ORGANIZATION_ID,
+      'onboarding-id',
+      'manual.approve',
+    );
 
     expect(result).toEqual({
       appliedStep: 'manual_review',
@@ -1917,7 +2026,11 @@ describe('OnboardingsService', () => {
       },
       'manual.approve',
     );
-    expect(harness.repository.findById).toHaveBeenCalledWith(manager, 'onboarding-id');
+    expect(harness.repository.findByIdInOrganization).toHaveBeenCalledWith(
+      manager,
+      DEFAULT_ORGANIZATION_ID,
+      'onboarding-id',
+    );
     expect(harness.repository.lockAndRefreshPreflight).toHaveBeenCalledWith(manager, onboarding);
     expect(harness.repository.saveLocked).toHaveBeenCalledWith(manager, onboarding);
     expect(harness.auditService.log).toHaveBeenCalledWith(
@@ -1981,9 +2094,9 @@ describe('OnboardingsService', () => {
     });
     (harness.repository.saveLocked as jest.Mock).mockRejectedValueOnce(rollbackError);
 
-    await expect(harness.service.manualReview('onboarding-id', 'manual.approve')).rejects.toBe(
-      rollbackError,
-    );
+    await expect(
+      harness.service.manualReview(DEFAULT_ORGANIZATION_ID, 'onboarding-id', 'manual.approve'),
+    ).rejects.toBe(rollbackError);
 
     expect(harness.onboardingWebhookService.notify).not.toHaveBeenCalled();
     expect(harness.onboardingWebhookService.notifyError).toHaveBeenCalledTimes(1);
@@ -2020,7 +2133,11 @@ describe('OnboardingsService', () => {
       },
     });
 
-    const result = await harness.service.manualReview('onboarding-id', 'manual.invalid');
+    const result = await harness.service.manualReview(
+      DEFAULT_ORGANIZATION_ID,
+      'onboarding-id',
+      'manual.invalid',
+    );
 
     expect(result).toEqual({
       appliedStep: 'manual_review',
@@ -2069,7 +2186,11 @@ describe('OnboardingsService', () => {
       },
     });
 
-    const result = await harness.service.manualReview('onboarding-id', 'manual.invalid');
+    const result = await harness.service.manualReview(
+      DEFAULT_ORGANIZATION_ID,
+      'onboarding-id',
+      'manual.invalid',
+    );
 
     expect(result).toEqual({
       appliedStep: 'manual_review',
@@ -2104,7 +2225,7 @@ describe('OnboardingsService', () => {
     });
 
     await expect(
-      harness.service.manualReview('onboarding-id', 'manual.reject'),
+      harness.service.manualReview(DEFAULT_ORGANIZATION_ID, 'onboarding-id', 'manual.reject'),
     ).rejects.toMatchObject({
       response: {
         code: 'MANUAL_TRANSITION_NOT_AVAILABLE',
@@ -2134,7 +2255,7 @@ describe('OnboardingsService', () => {
     });
 
     await expect(
-      harness.service.manualReview('onboarding-id', 'manual.reject'),
+      harness.service.manualReview(DEFAULT_ORGANIZATION_ID, 'onboarding-id', 'manual.reject'),
     ).rejects.toMatchObject({
       response: {
         code: 'UNKNOWN_WORKFLOW_EVALUATION',
@@ -2185,7 +2306,11 @@ describe('OnboardingsService', () => {
       },
     });
 
-    const result = await harness.service.manualReview('onboarding-id', 'manual.reject');
+    const result = await harness.service.manualReview(
+      DEFAULT_ORGANIZATION_ID,
+      'onboarding-id',
+      'manual.reject',
+    );
 
     expect(result).toEqual({
       appliedStep: 'manual_review',
@@ -2201,7 +2326,9 @@ describe('OnboardingsService', () => {
   it('audits manual-review not-found as a rejected attempt and preserves the not-found domain response', async () => {
     const harness = createHarness();
 
-    await expect(harness.service.manualReview('missing', 'manual.approve')).rejects.toMatchObject({
+    await expect(
+      harness.service.manualReview(DEFAULT_ORGANIZATION_ID, 'missing', 'manual.approve'),
+    ).rejects.toMatchObject({
       response: {
         code: 'ONBOARDING_NOT_FOUND',
         message: 'ONBOARDING_NOT_FOUND',
@@ -2217,7 +2344,7 @@ describe('OnboardingsService', () => {
     });
 
     const thrownError = await harness.service
-      .manualReview('missing', 'manual.approve')
+      .manualReview(DEFAULT_ORGANIZATION_ID, 'missing', 'manual.approve')
       .catch((caught: unknown) => caught);
     expect(isAuditRecorded(thrownError)).toBe(true);
   });
@@ -2237,7 +2364,7 @@ describe('OnboardingsService', () => {
     });
 
     await expect(
-      harness.service.manualReview('onboarding-id', 'manual.approve'),
+      harness.service.manualReview(DEFAULT_ORGANIZATION_ID, 'onboarding-id', 'manual.approve'),
     ).rejects.toMatchObject({
       response: {
         code: 'ONBOARDING_COMPLETED',
@@ -2247,7 +2374,11 @@ describe('OnboardingsService', () => {
     });
 
     expect(harness.transaction).toHaveBeenCalledTimes(1);
-    expect(harness.repository.findById).toHaveBeenCalledWith(manager, 'onboarding-id');
+    expect(harness.repository.findByIdInOrganization).toHaveBeenCalledWith(
+      manager,
+      DEFAULT_ORGANIZATION_ID,
+      'onboarding-id',
+    );
     expect(harness.repository.lockAndRefreshPreflight).toHaveBeenCalledWith(manager, onboarding);
     expect(harness.workflow.evaluateManual).not.toHaveBeenCalled();
     expect(harness.repository.saveLocked).not.toHaveBeenCalled();
@@ -2308,7 +2439,7 @@ describe('OnboardingsService', () => {
     });
 
     await expect(
-      harness.service.manualReview('onboarding-id', 'manual.reject'),
+      harness.service.manualReview(DEFAULT_ORGANIZATION_ID, 'onboarding-id', 'manual.reject'),
     ).rejects.toMatchObject({
       response: {
         code: 'MANUAL_TRANSITION_NOT_AVAILABLE',
@@ -2369,9 +2500,9 @@ describe('OnboardingsService', () => {
     const auditWriteFailure = new Error('manual rejected-attempt audit failed');
     (harness.auditService.logRejectedAttempt as jest.Mock).mockRejectedValueOnce(auditWriteFailure);
 
-    await expect(harness.service.manualReview('onboarding-id', 'manual.approve')).rejects.toBe(
-      auditWriteFailure,
-    );
+    await expect(
+      harness.service.manualReview(DEFAULT_ORGANIZATION_ID, 'onboarding-id', 'manual.approve'),
+    ).rejects.toBe(auditWriteFailure);
 
     expect(harness.onboardingWebhookService.notifyError).not.toHaveBeenCalled();
   });
@@ -2394,7 +2525,9 @@ describe('OnboardingsService', () => {
         ],
       });
 
-      await expect(harness.service.listAgreements('onboarding-1')).resolves.toEqual({
+      await expect(
+        harness.service.listAgreements(DEFAULT_ORGANIZATION_ID, 'onboarding-1'),
+      ).resolves.toEqual({
         onboardingId: 'onboarding-1',
         items: [
           expect.objectContaining({
@@ -2429,7 +2562,9 @@ describe('OnboardingsService', () => {
     it('reports an onboarding holding no link at all as an empty list rather than a not-found', async () => {
       const harness = createHarness({ onboarding: createOnboarding({ id: 'onboarding-1' }) });
 
-      await expect(harness.service.listAgreements('onboarding-1')).resolves.toEqual({
+      await expect(
+        harness.service.listAgreements(DEFAULT_ORGANIZATION_ID, 'onboarding-1'),
+      ).resolves.toEqual({
         onboardingId: 'onboarding-1',
         items: [],
       });
@@ -2437,11 +2572,13 @@ describe('OnboardingsService', () => {
 
     it('reads an onboarding with no links at all as not accepted', async () => {
       const harness = createHarness();
-      (harness.repository.findById as jest.Mock).mockResolvedValue(
+      (harness.repository.findByIdInOrganization as jest.Mock).mockResolvedValue(
         createOnboarding({ id: 'onboarding-1' }),
       );
 
-      await expect(harness.service.getForAdmin('onboarding-1')).resolves.toMatchObject({
+      await expect(
+        harness.service.getForAdmin(DEFAULT_ORGANIZATION_ID, 'onboarding-1'),
+      ).resolves.toMatchObject({
         agreementStatus: 'not_accepted',
       });
     });
@@ -2449,7 +2586,9 @@ describe('OnboardingsService', () => {
     it('refuses to list the agreements of an onboarding that does not exist', async () => {
       const harness = createHarness();
 
-      await expect(harness.service.listAgreements('missing')).rejects.toThrow(NotFoundException);
+      await expect(
+        harness.service.listAgreements(DEFAULT_ORGANIZATION_ID, 'missing'),
+      ).rejects.toThrow(NotFoundException);
       expect(harness.onboardingAgreementsRepository.findSummaries).not.toHaveBeenCalled();
     });
   });
@@ -3184,7 +3323,11 @@ describe('OnboardingsService', () => {
           return entity;
         });
 
-        await harness.service.manualReview('onboarding-id', 'manual.approve');
+        await harness.service.manualReview(
+          DEFAULT_ORGANIZATION_ID,
+          'onboarding-id',
+          'manual.approve',
+        );
 
         expect(harness.customersRepository.create).toHaveBeenCalledTimes(1);
         expect(harness.customersRepository.create).toHaveBeenCalledWith(manager, {
@@ -3198,7 +3341,11 @@ describe('OnboardingsService', () => {
       it('creates nothing when the review approves another step', async () => {
         const { onboarding, harness } = createReviewHarness('collect_profile');
 
-        await harness.service.manualReview('onboarding-id', 'manual.approve');
+        await harness.service.manualReview(
+          DEFAULT_ORGANIZATION_ID,
+          'onboarding-id',
+          'manual.approve',
+        );
 
         expect(harness.customersRepository.create).not.toHaveBeenCalled();
         expect(onboarding.customerId).toBeNull();
@@ -3209,7 +3356,11 @@ describe('OnboardingsService', () => {
           customerId: CREATED_CUSTOMER_ID,
         });
 
-        await harness.service.manualReview('onboarding-id', 'manual.approve');
+        await harness.service.manualReview(
+          DEFAULT_ORGANIZATION_ID,
+          'onboarding-id',
+          'manual.approve',
+        );
 
         expect(harness.customersRepository.create).not.toHaveBeenCalled();
       });
@@ -3219,7 +3370,7 @@ describe('OnboardingsService', () => {
         async (trigger) => {
           const { onboarding, harness } = createReviewHarness('capture_alias');
 
-          await harness.service.manualReview('onboarding-id', trigger);
+          await harness.service.manualReview(DEFAULT_ORGANIZATION_ID, 'onboarding-id', trigger);
 
           expect(harness.customersRepository.create).not.toHaveBeenCalled();
           expect(harness.customersRepository.lockExternalId).not.toHaveBeenCalled();
@@ -3234,7 +3385,7 @@ describe('OnboardingsService', () => {
         );
 
         await expect(
-          harness.service.manualReview('onboarding-id', 'manual.approve'),
+          harness.service.manualReview(DEFAULT_ORGANIZATION_ID, 'onboarding-id', 'manual.approve'),
         ).rejects.toBeInstanceOf(CustomerExternalIdTakenException);
 
         expect(harness.repository.saveLocked).not.toHaveBeenCalled();
@@ -3707,7 +3858,11 @@ describe('OnboardingsService', () => {
       it('creates the declared business when the review approves the declared step', async () => {
         const { onboarding, harness } = createReviewHarness('capture_alias');
 
-        await harness.service.manualReview('onboarding-id', 'manual.approve');
+        await harness.service.manualReview(
+          DEFAULT_ORGANIZATION_ID,
+          'onboarding-id',
+          'manual.approve',
+        );
 
         expect(harness.businessesRepository.create).toHaveBeenCalledWith(manager, {
           organizationId: DEFAULT_ORGANIZATION_ID,
@@ -3719,7 +3874,11 @@ describe('OnboardingsService', () => {
       it('creates nothing when the review approves another step', async () => {
         const { harness } = createReviewHarness('collect_profile');
 
-        await harness.service.manualReview('onboarding-id', 'manual.approve');
+        await harness.service.manualReview(
+          DEFAULT_ORGANIZATION_ID,
+          'onboarding-id',
+          'manual.approve',
+        );
 
         expect(harness.businessesRepository.create).not.toHaveBeenCalled();
       });
@@ -3729,7 +3888,7 @@ describe('OnboardingsService', () => {
         async (trigger) => {
           const { onboarding, harness } = createReviewHarness('capture_alias');
 
-          await harness.service.manualReview('onboarding-id', trigger);
+          await harness.service.manualReview(DEFAULT_ORGANIZATION_ID, 'onboarding-id', trigger);
 
           expect(harness.businessesRepository.create).not.toHaveBeenCalled();
           expect(onboarding.businessId).toBeNull();
@@ -3743,7 +3902,7 @@ describe('OnboardingsService', () => {
         );
 
         await expect(
-          harness.service.manualReview('onboarding-id', 'manual.approve'),
+          harness.service.manualReview(DEFAULT_ORGANIZATION_ID, 'onboarding-id', 'manual.approve'),
         ).rejects.toBeInstanceOf(BusinessExternalIdTakenException);
 
         expect(harness.repository.saveLocked).not.toHaveBeenCalled();
@@ -3779,7 +3938,11 @@ describe('recording the document expiry on the customer', () => {
     const essentials = { documentExpiry: expiry, acceptedAgreementKeys: ['terms'] };
     withCustomer.customersRepository.findEssentials.mockResolvedValue(essentials);
 
-    await withCustomer.service.manualReview('onboarding-id', 'manual.approve');
+    await withCustomer.service.manualReview(
+      DEFAULT_ORGANIZATION_ID,
+      'onboarding-id',
+      'manual.approve',
+    );
 
     expect(withCustomer.customersRepository.lockCustomerVerification).toHaveBeenCalledWith(
       manager,
@@ -3797,7 +3960,7 @@ describe('recording the document expiry on the customer', () => {
       },
     });
 
-    await without.service.manualReview('onboarding-id', 'manual.approve');
+    await without.service.manualReview(DEFAULT_ORGANIZATION_ID, 'onboarding-id', 'manual.approve');
 
     expect(without.customersRepository.findEssentials).not.toHaveBeenCalled();
     expect(without.customersRepository.lockCustomerVerification).not.toHaveBeenCalled();
@@ -3959,7 +4122,7 @@ describe('recording the document expiry on the customer', () => {
       },
     });
 
-    await harness.service.manualReview('onboarding-id', 'manual.approve');
+    await harness.service.manualReview(DEFAULT_ORGANIZATION_ID, 'onboarding-id', 'manual.approve');
 
     expect(harness.customersRepository.lockCustomerVerification).toHaveBeenCalledWith(
       manager,

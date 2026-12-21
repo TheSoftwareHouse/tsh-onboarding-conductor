@@ -32,9 +32,16 @@ export class OnboardingTransitionsService {
   /**
    * The chain of states one onboarding moved through, for an id the admin route was asked for.
    */
-  async listTransitions(onboardingId: string): Promise<ListOnboardingTransitionsResponseDto> {
+  async listTransitions(
+    organizationId: string,
+    onboardingId: string,
+  ): Promise<ListOnboardingTransitionsResponseDto> {
     const manager = this.dataSource.manager;
-    const onboarding = await this.onboardingsRepository.findById(manager, onboardingId);
+    const onboarding = await this.onboardingsRepository.findByIdInOrganization(
+      manager,
+      organizationId,
+      onboardingId,
+    );
 
     if (!onboarding) {
       throw new OnboardingNotFoundException();

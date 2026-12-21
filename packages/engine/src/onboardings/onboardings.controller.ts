@@ -29,6 +29,7 @@ import { AdminRoute } from '../auth/admin-route.decorator';
 import type { ConsumerApiKey } from '../auth/consumer-api-key-verifier.port';
 import { ConsumerKey, ConsumerOrganization, ConsumerRoute } from '../auth/consumer-route.decorator';
 import { resolveOperatorId, type AdminAuthenticatedRequest } from '../auth/admin-session.guard';
+import { AdminOrganization } from '../auth/admin-organization.decorator';
 import { PendingConnectorReconcileUnsupportedException } from '../connectors/errors/pending-connector-reconcile-unsupported.exception';
 import { ConnectorNotConfiguredException } from '../connectors/errors/connector-not-configured.exception';
 import { OtpDeliveryFailedException } from '../connectors/errors/otp-delivery-failed.exception';
@@ -347,10 +348,11 @@ export class OnboardingsController {
   )
   review(
     @Param(UnsupportedManualReviewActionPipe) params: { id: string; action: string },
+    @AdminOrganization() organizationId: string,
   ): Promise<ManualReviewResponseDto> {
     const trigger = `manual.${params.action as ManualReviewAction}` as const;
 
-    return this.onboardingsService.manualReview(params.id, trigger);
+    return this.onboardingsService.manualReview(organizationId, params.id, trigger);
   }
 
   @Get(':id/state')
@@ -463,8 +465,11 @@ export class OnboardingsController {
     description: 'One page of onboarding records.',
   })
   @ApiErrorResponses(VALIDATION_ERROR)
-  list(@Query() query: ListAdminOnboardingsQueryDto): Promise<ListAdminOnboardingsResponseDto> {
-    return this.onboardingsService.listForAdmin(query);
+  list(
+    @Query() query: ListAdminOnboardingsQueryDto,
+    @AdminOrganization() organizationId: string,
+  ): Promise<ListAdminOnboardingsResponseDto> {
+    return this.onboardingsService.listForAdmin(organizationId, query);
   }
 
   @Get('export')
@@ -491,8 +496,10 @@ export class OnboardingsController {
     @Query() query: ExportAdminOnboardingsQueryDto,
     @Req() request: AdminAuthenticatedRequest,
     @Res({ passthrough: true }) response: Response,
+    @AdminOrganization() organizationId: string,
   ): Promise<StreamableFile> {
     const csv = await this.onboardingsExportService.exportCsv(
+      organizationId,
       query,
       resolveOperatorId(request.adminSession),
     );
@@ -551,8 +558,11 @@ export class OnboardingsController {
     description: 'The chain of moves, oldest first.',
   })
   @ApiErrorResponses(OnboardingNotFoundException)
-  listTransitions(@Param('id') id: string): Promise<ListOnboardingTransitionsResponseDto> {
-    return this.onboardingTransitionsService.listTransitions(id);
+  listTransitions(
+    @Param('id') id: string,
+    @AdminOrganization() organizationId: string,
+  ): Promise<ListOnboardingTransitionsResponseDto> {
+    return this.onboardingTransitionsService.listTransitions(organizationId, id);
   }
 
   @Get(':id/agreements')
@@ -572,8 +582,11 @@ export class OnboardingsController {
     description: 'Every family the onboarding holds.',
   })
   @ApiErrorResponses(OnboardingNotFoundException)
-  listAgreements(@Param('id') id: string): Promise<OnboardingAgreementsResponseDto> {
-    return this.onboardingsService.listAgreements(id);
+  listAgreements(
+    @Param('id') id: string,
+    @AdminOrganization() organizationId: string,
+  ): Promise<OnboardingAgreementsResponseDto> {
+    return this.onboardingsService.listAgreements(organizationId, id);
   }
 
   // 200 rather than 201: nothing is created; the body says which of three things happened.
@@ -612,8 +625,10 @@ export class OnboardingsController {
   reconcilePendingConnector(
     @Param('id') id: string,
     @Req() request: AdminAuthenticatedRequest,
+    @AdminOrganization() organizationId: string,
   ): Promise<ReconcilePendingConnectorResponseDto> {
     return this.pendingConnectorReconcileService.reconcile(
+      organizationId,
       id,
       resolveOperatorId(request.adminSession),
     );
@@ -633,7 +648,10 @@ export class OnboardingsController {
     description: 'The onboarding record.',
   })
   @ApiErrorResponses(OnboardingNotFoundException)
-  getForAdmin(@Param('id') id: string): Promise<AdminOnboardingSummaryResponseDto> {
-    return this.onboardingsService.getForAdmin(id);
+  getForAdmin(
+    @Param('id') id: string,
+    @AdminOrganization() organizationId: string,
+  ): Promise<AdminOnboardingSummaryResponseDto> {
+    return this.onboardingsService.getForAdmin(organizationId, id);
   }
 }

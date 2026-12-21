@@ -202,7 +202,7 @@ describe('GET /v1/onboardings/export (e2e)', () => {
               (SELECT id FROM auth."organization" ORDER BY "createdAt", id LIMIT 1),
               (SELECT wv.workflow_version_id FROM workflow_versions wv
                  JOIN workflows w ON w.workflow_id = wv.workflow_id
-                WHERE w.key = $1 AND wv.version = 1),
+                WHERE w.key = $1 AND w.organization_id = (SELECT id FROM auth."organization" ORDER BY "createdAt", id LIMIT 1) AND wv.version = 1),
               CASE WHEN n % 2 = 0 THEN 'approved' ELSE 'awaiting_user' END,
               CASE WHEN n % 2 = 1 THEN 'collect_profile' END,
               jsonb_build_object('firstName', 'First ' || n, 'lastName', 'Last', 'connectorNote', 'extra'),
@@ -223,7 +223,7 @@ describe('GET /v1/onboardings/export (e2e)', () => {
                (SELECT id FROM auth."organization" ORDER BY "createdAt", id LIMIT 1),
                (SELECT wv.workflow_version_id FROM workflow_versions wv
                   JOIN workflows w ON w.workflow_id = wv.workflow_id
-                 WHERE w.key = $2 AND wv.version = 1),
+                 WHERE w.key = $2 AND w.organization_id = (SELECT id FROM auth."organization" ORDER BY "createdAt", id LIMIT 1) AND wv.version = 1),
                'awaiting_user', 'collect_profile', $3::jsonb, $4::jsonb,
                TIMESTAMPTZ '2031-03-04 05:06:08+00', TIMESTAMPTZ '2031-03-04 05:06:08+00')`,
       [
@@ -247,7 +247,7 @@ describe('GET /v1/onboardings/export (e2e)', () => {
                (SELECT id FROM auth."organization" ORDER BY "createdAt", id LIMIT 1),
                (SELECT wv.workflow_version_id FROM workflow_versions wv
                   JOIN workflows w ON w.workflow_id = wv.workflow_id
-                 WHERE w.key = $2 AND wv.version = 1),
+                 WHERE w.key = $2 AND w.organization_id = (SELECT id FROM auth."organization" ORDER BY "createdAt", id LIMIT 1) AND wv.version = 1),
                'awaiting_user', 'accept_terms', $3::jsonb,
                TIMESTAMPTZ '2031-03-04 05:06:09+00', TIMESTAMPTZ '2031-03-04 05:06:09+00')`,
       [plainRowId, BASE_WORKFLOW_ID, JSON.stringify({ email: 'plain@example.com' })],
@@ -325,7 +325,7 @@ describe('GET /v1/onboardings/export (e2e)', () => {
       `SELECT count(*) FROM onboardings o
          JOIN workflow_versions wv ON wv.workflow_version_id = o.workflow_version_id
          JOIN workflows w ON w.workflow_id = wv.workflow_id
-        WHERE w.key = $1`,
+        WHERE w.key = $1 AND w.organization_id = (SELECT id FROM auth."organization" ORDER BY "createdAt", id LIMIT 1)`,
       [SCORING_WORKFLOW_ID],
     );
     expect(exportedIds).toHaveLength(Number(sqlCount.count));
@@ -477,7 +477,7 @@ describe('GET /v1/onboardings/export (e2e)', () => {
     const failuresBefore = await countFailureRows();
 
     jest
-      .spyOn(getApp().get(WorkflowRegistryService), 'getDefinitionForAdmin')
+      .spyOn(getApp().get(WorkflowRegistryService), 'getDefinitionByVersionId')
       .mockRejectedValue(new Error('registry exploded'));
 
     await exportCsv({ workflowId: SCORING_WORKFLOW_ID }).expect(500);

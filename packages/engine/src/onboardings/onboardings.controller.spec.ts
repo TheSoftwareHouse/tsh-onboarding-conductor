@@ -12,6 +12,8 @@ import { OnboardingStateService } from './onboarding-state.service';
 import { OnboardingTransitionsService } from './onboarding-transitions.service';
 import { PendingConnectorReconcileService } from './pending-connector-reconcile.service';
 
+const ORGANIZATION_ID = 'organization-id';
+
 describe('OnboardingsController', () => {
   it('calls manualReview with the onboarding id and validated trigger from route params', async () => {
     const onboardingsService = {
@@ -34,12 +36,18 @@ describe('OnboardingsController', () => {
       {} as ApiFailureAuditFilter,
     );
 
-    await expect(controller.review({ id: 'onboarding-id', action: 'approve' })).resolves.toEqual({
+    await expect(
+      controller.review({ id: 'onboarding-id', action: 'approve' }, ORGANIZATION_ID),
+    ).resolves.toEqual({
       appliedStep: 'awaiting_manual_review',
       status: 'approved',
       currentStep: null,
     });
-    expect(onboardingsService.manualReview).toHaveBeenCalledWith('onboarding-id', 'manual.approve');
+    expect(onboardingsService.manualReview).toHaveBeenCalledWith(
+      ORGANIZATION_ID,
+      'onboarding-id',
+      'manual.approve',
+    );
   });
   it('calls getState with the onboarding id from the route param', async () => {
     const state = {
@@ -88,8 +96,8 @@ describe('OnboardingsController', () => {
       {} as ApiFailureAuditFilter,
     );
 
-    await expect(controller.getForAdmin('onboarding-id')).resolves.toBe(summary);
-    expect(onboardingsService.getForAdmin).toHaveBeenCalledWith('onboarding-id');
+    await expect(controller.getForAdmin('onboarding-id', ORGANIZATION_ID)).resolves.toBe(summary);
+    expect(onboardingsService.getForAdmin).toHaveBeenCalledWith(ORGANIZATION_ID, 'onboarding-id');
   });
 
   it('reads the transitions of the onboarding in the route param', async () => {
@@ -109,8 +117,11 @@ describe('OnboardingsController', () => {
       {} as ApiFailureAuditFilter,
     );
 
-    await expect(controller.listTransitions('onboarding-id')).resolves.toBe(trail);
-    expect(onboardingTransitionsService.listTransitions).toHaveBeenCalledWith('onboarding-id');
+    await expect(controller.listTransitions('onboarding-id', ORGANIZATION_ID)).resolves.toBe(trail);
+    expect(onboardingTransitionsService.listTransitions).toHaveBeenCalledWith(
+      ORGANIZATION_ID,
+      'onboarding-id',
+    );
   });
 
   it("reconciles the parked connector of the onboarding in the route param as the token's operator", async () => {
@@ -131,11 +142,16 @@ describe('OnboardingsController', () => {
     );
 
     await expect(
-      controller.reconcilePendingConnector('onboarding-id', {
-        adminSession: { userId: 'operator-oid' },
-      } as never),
+      controller.reconcilePendingConnector(
+        'onboarding-id',
+        {
+          adminSession: { userId: 'operator-oid' },
+        } as never,
+        ORGANIZATION_ID,
+      ),
     ).resolves.toBe(outcome);
     expect(pendingConnectorReconcileService.reconcile).toHaveBeenCalledWith(
+      ORGANIZATION_ID,
       'onboarding-id',
       'operator-oid',
     );
@@ -159,8 +175,10 @@ describe('OnboardingsController', () => {
       const listAgreements = jest.fn().mockResolvedValue(report);
       const controller = createController({ listAgreements });
 
-      await expect(controller.listAgreements('onboarding-id')).resolves.toBe(report);
-      expect(listAgreements).toHaveBeenCalledWith('onboarding-id');
+      await expect(controller.listAgreements('onboarding-id', ORGANIZATION_ID)).resolves.toBe(
+        report,
+      );
+      expect(listAgreements).toHaveBeenCalledWith(ORGANIZATION_ID, 'onboarding-id');
     });
 
     // Reading an onboarding's agreements is an operator action. Read off the metadata rather than
@@ -202,12 +220,17 @@ describe('OnboardingsController', () => {
       const setHeader = jest.fn();
       const query = Object.assign(new ExportAdminOnboardingsQueryDto(), { status: 'approved' });
 
-      const file = await controller.export(query, request, {
-        setHeader,
-        once: jest.fn(),
-      } as never);
+      const file = await controller.export(
+        query,
+        request,
+        {
+          setHeader,
+          once: jest.fn(),
+        } as never,
+        ORGANIZATION_ID,
+      );
 
-      expect(exportCsv).toHaveBeenCalledWith(query, 'operator-1');
+      expect(exportCsv).toHaveBeenCalledWith(ORGANIZATION_ID, query, 'operator-1');
       expect(setHeader).toHaveBeenCalledWith('Cache-Control', 'no-store');
       expect(file).toBeInstanceOf(StreamableFile);
       expect(file.getHeaders()).toEqual({
@@ -242,10 +265,15 @@ describe('OnboardingsController', () => {
           { recordFailure } as unknown as ApiFailureAuditFilter,
         );
         const loggerError = jest.spyOn(Logger.prototype, 'error').mockImplementation();
-        const file = await controller.export(new ExportAdminOnboardingsQueryDto(), request, {
-          setHeader: jest.fn(),
-          once: jest.fn(),
-        } as never);
+        const file = await controller.export(
+          new ExportAdminOnboardingsQueryDto(),
+          request,
+          {
+            setHeader: jest.fn(),
+            once: jest.fn(),
+          } as never,
+          ORGANIZATION_ID,
+        );
         const failure = new Promise<Error>((resolve) => file.getStream().once('error', resolve));
         file.getStream().resume();
 
@@ -353,6 +381,7 @@ describe('OnboardingsController', () => {
           new ExportAdminOnboardingsQueryDto(),
           request,
           response as never,
+          ORGANIZATION_ID,
         );
 
         return { stream: file.getStream() as Readable, close: () => onClose(), response };

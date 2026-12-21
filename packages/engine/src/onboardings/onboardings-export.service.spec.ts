@@ -10,6 +10,7 @@ import type { OnboardingsRepository } from './onboardings.repository';
 import { createOnboarding } from './testing/onboardings-service.harness';
 
 const BATCH_SIZE = 5000;
+const ORGANIZATION_ID = 'organization-id';
 const ACTOR_ID = 'operator-1';
 const manager = {} as EntityManager;
 const dataSource = { manager } as unknown as DataSource;
@@ -43,11 +44,13 @@ const createHarness = () => {
   const repository = {
     findWorkflowVersionsForAdmin: jest
       .fn()
-      .mockResolvedValue([{ workflowKey: 'passport-check', version: 3 }]),
+      .mockResolvedValue([
+        { workflowVersionId: 'version-3', workflowKey: 'passport-check', version: 3 },
+      ]),
     findAdminExportBatch: jest.fn().mockResolvedValue([]),
   };
   const registry = {
-    getDefinitionForAdmin: jest.fn().mockResolvedValue(createDefinition(['alias'])),
+    getDefinitionByVersionId: jest.fn().mockResolvedValue(createDefinition(['alias'])),
   };
   const audit = { logOnboardingsExport: jest.fn().mockResolvedValue(undefined) };
   const service = new OnboardingsExportService(
@@ -73,7 +76,7 @@ describe('OnboardingsExportService', () => {
     const harness = createHarness();
     const filters = { status: 'approved' } as never;
     const order: string[] = [];
-    harness.registry.getDefinitionForAdmin.mockImplementation(async () => {
+    harness.registry.getDefinitionByVersionId.mockImplementation(async () => {
       order.push('columns');
       return createDefinition(['alias']);
     });
@@ -81,7 +84,7 @@ describe('OnboardingsExportService', () => {
       order.push('audit');
     });
 
-    const generator = await harness.service.exportCsv(filters, ACTOR_ID);
+    const generator = await harness.service.exportCsv(ORGANIZATION_ID, filters, ACTOR_ID);
 
     expect(order).toEqual(['columns', 'audit']);
     expect(harness.audit.logOnboardingsExport).toHaveBeenCalledWith(dataSource, {
@@ -97,9 +100,9 @@ describe('OnboardingsExportService', () => {
 
   it('writes no audit row and rejects when the columns cannot be resolved', async () => {
     const harness = createHarness();
-    harness.registry.getDefinitionForAdmin.mockRejectedValue(new Error('boom'));
+    harness.registry.getDefinitionByVersionId.mockRejectedValue(new Error('boom'));
 
-    await expect(harness.service.exportCsv({}, ACTOR_ID)).rejects.toThrow('boom');
+    await expect(harness.service.exportCsv(ORGANIZATION_ID, {}, ACTOR_ID)).rejects.toThrow('boom');
     expect(harness.audit.logOnboardingsExport).not.toHaveBeenCalled();
   });
 
@@ -107,14 +110,16 @@ describe('OnboardingsExportService', () => {
     const harness = createHarness();
     harness.audit.logOnboardingsExport.mockRejectedValue(new Error('audit down'));
 
-    await expect(harness.service.exportCsv({}, ACTOR_ID)).rejects.toThrow('audit down');
+    await expect(harness.service.exportCsv(ORGANIZATION_ID, {}, ACTOR_ID)).rejects.toThrow(
+      'audit down',
+    );
     expect(harness.repository.findAdminExportBatch).not.toHaveBeenCalled();
   });
 
   it('yields only the BOM and header when nothing matches', async () => {
     const harness = createHarness();
 
-    const chunks = await collect(harness.service.exportCsv({}, ACTOR_ID));
+    const chunks = await collect(harness.service.exportCsv(ORGANIZATION_ID, {}, ACTOR_ID));
 
     expect(chunks).toEqual([`${CSV_BOM}${FIXED_HEADER},Alias,Other data\r\n`]);
     expect(harness.repository.findAdminExportBatch).toHaveBeenCalledTimes(1);
@@ -128,12 +133,13 @@ describe('OnboardingsExportService', () => {
       .mockResolvedValueOnce(rows.slice(BATCH_SIZE));
     const filters = { status: 'awaiting_user' } as never;
 
-    const chunks = await collect(harness.service.exportCsv(filters, ACTOR_ID));
+    const chunks = await collect(harness.service.exportCsv(ORGANIZATION_ID, filters, ACTOR_ID));
 
     expect(harness.repository.findAdminExportBatch).toHaveBeenCalledTimes(2);
     expect(harness.repository.findAdminExportBatch).toHaveBeenNthCalledWith(
       1,
       manager,
+      ORGANIZATION_ID,
       filters,
       null,
       BATCH_SIZE,
@@ -141,6 +147,7 @@ describe('OnboardingsExportService', () => {
     expect(harness.repository.findAdminExportBatch).toHaveBeenNthCalledWith(
       2,
       manager,
+      ORGANIZATION_ID,
       filters,
       `id-${BATCH_SIZE - 1}`,
       BATCH_SIZE,
@@ -154,10 +161,10 @@ describe('OnboardingsExportService', () => {
     ['a vanished revision', new WorkflowRevisionNotFoundError('passport-check', 3)],
   ])('gives %s no columns and keeps its context in Other data', async (_name, error) => {
     const harness = createHarness();
-    harness.registry.getDefinitionForAdmin.mockRejectedValue(error);
+    harness.registry.getDefinitionByVersionId.mockRejectedValue(error);
     harness.repository.findAdminExportBatch.mockResolvedValueOnce(createRows(1));
 
-    const chunks = await collect(harness.service.exportCsv({}, ACTOR_ID));
+    const chunks = await collect(harness.service.exportCsv(ORGANIZATION_ID, {}, ACTOR_ID));
 
     expect(chunks[0]).toBe(`${CSV_BOM}${FIXED_HEADER},Other data\r\n`);
     expect(chunks[1]).toContain('"{""alias"":""a""}"');
@@ -165,21 +172,21 @@ describe('OnboardingsExportService', () => {
 
   it('rethrows any other registry failure', async () => {
     const harness = createHarness();
-    harness.registry.getDefinitionForAdmin.mockRejectedValue(new Error('boom'));
+    harness.registry.getDefinitionByVersionId.mockRejectedValue(new Error('boom'));
 
-    await expect(harness.service.exportCsv({}, ACTOR_ID)).rejects.toThrow('boom');
+    await expect(harness.service.exportCsv(ORGANIZATION_ID, {}, ACTOR_ID)).rejects.toThrow('boom');
   });
 
   it('builds columns from a retired version the registry still serves', async () => {
     const harness = createHarness();
     harness.repository.findWorkflowVersionsForAdmin.mockResolvedValue([
-      { workflowKey: 'passport-check', version: 1 },
+      { workflowVersionId: 'version-1', workflowKey: 'passport-check', version: 1 },
     ]);
-    harness.registry.getDefinitionForAdmin.mockResolvedValue(createDefinition(['retiredField']));
+    harness.registry.getDefinitionByVersionId.mockResolvedValue(createDefinition(['retiredField']));
 
-    const chunks = await collect(harness.service.exportCsv({}, ACTOR_ID));
+    const chunks = await collect(harness.service.exportCsv(ORGANIZATION_ID, {}, ACTOR_ID));
 
-    expect(harness.registry.getDefinitionForAdmin).toHaveBeenCalledWith('passport-check', 1);
+    expect(harness.registry.getDefinitionByVersionId).toHaveBeenCalledWith('version-1');
     expect(chunks[0]).toContain('Retired field');
   });
 });

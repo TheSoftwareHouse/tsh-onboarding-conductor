@@ -1,6 +1,5 @@
 import { Injectable } from '@nestjs/common';
 import { DataSource } from 'typeorm';
-import { OrganizationsRepository } from '../organizations/organizations.repository';
 import { type PaginatedResult } from '../pagination';
 import {
   type BusinessOnboardingRow,
@@ -10,20 +9,21 @@ import {
 import { BusinessEntity } from './entity/business.entity';
 import { BusinessNotFoundException } from './errors/business-not-found.exception';
 
-/** Reading businesses, in the default organization. */
+/** Reading businesses, in one organization. */
 @Injectable()
 export class BusinessesService {
   constructor(
     private readonly dataSource: DataSource,
     private readonly businessesRepository: BusinessesRepository,
-    private readonly organizationsRepository: OrganizationsRepository,
   ) {}
 
   /** @throws BusinessNotFoundException for an unknown id and for another organization's. */
-  async get(id: string): Promise<BusinessEntity> {
-    const manager = this.dataSource.manager;
-    const organizationId = await this.organizationsRepository.getDefaultId(manager);
-    const business = await this.businessesRepository.findById(manager, organizationId, id);
+  async get(organizationId: string, id: string): Promise<BusinessEntity> {
+    const business = await this.businessesRepository.findById(
+      this.dataSource.manager,
+      organizationId,
+      id,
+    );
 
     if (business === null) {
       throw new BusinessNotFoundException();
@@ -32,17 +32,16 @@ export class BusinessesService {
     return business;
   }
 
-  async list(filters: ListBusinessesFilters): Promise<PaginatedResult<BusinessEntity>> {
-    const manager = this.dataSource.manager;
-    const organizationId = await this.organizationsRepository.getDefaultId(manager);
-
-    return this.businessesRepository.list(manager, organizationId, filters);
+  async list(
+    organizationId: string,
+    filters: ListBusinessesFilters,
+  ): Promise<PaginatedResult<BusinessEntity>> {
+    return this.businessesRepository.list(this.dataSource.manager, organizationId, filters);
   }
 
   /** @throws BusinessNotFoundException for an unknown id and for another organization's. */
-  async listOnboardings(id: string): Promise<BusinessOnboardingRow[]> {
+  async listOnboardings(organizationId: string, id: string): Promise<BusinessOnboardingRow[]> {
     const manager = this.dataSource.manager;
-    const organizationId = await this.organizationsRepository.getDefaultId(manager);
     const business = await this.businessesRepository.findById(manager, organizationId, id);
 
     if (business === null) {

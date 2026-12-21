@@ -34,7 +34,7 @@ import type { WorkflowScope } from '../workflow-scope';
  * stable parent to point at.
  */
 @Entity({ name: 'workflows' })
-@Index('uq_workflows_key', ['key'], { unique: true })
+@Index('uq_workflows_organization_key', ['organizationId', 'key'], { unique: true })
 export class WorkflowEntity {
   @PrimaryColumn({ name: 'workflow_id', type: 'uuid' })
   workflowId!: string;

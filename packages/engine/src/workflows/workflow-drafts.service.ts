@@ -58,14 +58,19 @@ export class WorkflowDraftsService {
     private readonly agreementKeyCatalog: AgreementKeyCatalog,
   ) {}
 
-  async create(document: unknown, operator: string): Promise<AdminWorkflowDraftResponseDto> {
+  async create(
+    organizationId: string,
+    document: unknown,
+    operator: string,
+  ): Promise<AdminWorkflowDraftResponseDto> {
     const { id, version, name } = this.parseIdentity(document);
 
-    const draft = await this.write(id, version, async (manager) => {
-      await this.assertTargetFree(manager, id, version);
+    const draft = await this.write(organizationId, id, version, async (manager) => {
+      await this.assertTargetFree(manager, organizationId, id, version);
 
       const created = await this.workflowsRepository.insertDraft(
         manager,
+        organizationId,
         id,
         version,
         document as Record<string, unknown>,
@@ -86,11 +91,13 @@ export class WorkflowDraftsService {
   }
 
   async getDocument(
+    organizationId: string,
     workflowId: string,
     version: number,
   ): Promise<AdminWorkflowVersionDocumentResponseDto> {
     const revision = await this.workflowsRepository.findRevision(
       this.dataSource.manager,
+      organizationId,
       this.workflowRegistryService.getActiveScopes(),
       workflowId,
       version,
@@ -104,6 +111,7 @@ export class WorkflowDraftsService {
   }
 
   async update(
+    organizationId: string,
     workflowId: string,
     version: number,
     document: unknown,
@@ -111,14 +119,15 @@ export class WorkflowDraftsService {
   ): Promise<AdminWorkflowDraftResponseDto> {
     const target = this.parseIdentity(document);
 
-    const draft = await this.write(target.id, target.version, async (manager) => {
-      const current = await this.getDraft(manager, workflowId, version, true);
+    const draft = await this.write(organizationId, target.id, target.version, async (manager) => {
+      const current = await this.getDraft(manager, organizationId, workflowId, version, true);
 
       await this.assertNotInUse(manager, current);
-      await this.assertTargetFree(manager, target.id, target.version, current);
+      await this.assertTargetFree(manager, organizationId, target.id, target.version, current);
 
       const updated = await this.workflowsRepository.updateDraft(
         manager,
+        organizationId,
         current.workflowVersionId,
         target.id,
         target.version,
@@ -153,9 +162,14 @@ export class WorkflowDraftsService {
     return this.toResponse(draft);
   }
 
-  async remove(workflowId: string, version: number, operator: string): Promise<void> {
+  async remove(
+    organizationId: string,
+    workflowId: string,
+    version: number,
+    operator: string,
+  ): Promise<void> {
     await this.dataSource.transaction(async (manager) => {
-      const current = await this.getDraft(manager, workflowId, version, true);
+      const current = await this.getDraft(manager, organizationId, workflowId, version, true);
 
       await this.assertNotInUse(manager, current);
       await this.workflowsRepository.deleteDraft(manager, current.workflowVersionId);
@@ -171,6 +185,7 @@ export class WorkflowDraftsService {
 
   /** Makes the stored draft the family's latest published version; see ADR 0040. */
   async publish(
+    organizationId: string,
     workflowId: string,
     version: number,
     operator: string,
@@ -178,9 +193,10 @@ export class WorkflowDraftsService {
     return this.dataSource.transaction(async (manager) => {
       await this.workflowsRepository.lockPublishing(manager);
 
-      const draft = await this.getDraft(manager, workflowId, version, true);
+      const draft = await this.getDraft(manager, organizationId, workflowId, version, true);
       const latest = await this.workflowsRepository.findLatestPublished(
         manager,
+        organizationId,
         this.workflowRegistryService.getActiveScopes(),
         workflowId,
       );
@@ -201,12 +217,14 @@ export class WorkflowDraftsService {
       }
 
       const { definition } = await this.workflowCompilationService.compile(
+        organizationId,
         draft.definition,
         manager,
       );
 
       await this.assertAgreementsPublished(
         manager,
+        organizationId,
         (definition.agreements ?? []).map(({ key }) => key),
       );
 
@@ -219,7 +237,7 @@ export class WorkflowDraftsService {
         throw new WorkflowNotFoundException();
       }
 
-      const label = await this.relabel(manager, draft);
+      const label = await this.relabel(manager, organizationId, draft);
 
       await this.auditService.logWorkflowDraft(manager, {
         action: 'workflow_draft.published',
@@ -235,13 +253,14 @@ export class WorkflowDraftsService {
   /** Refuses with the first declared key that has no published version, as an onboarding start does. */
   private async assertAgreementsPublished(
     manager: EntityManager,
+    organizationId: string,
     keys: readonly string[],
   ): Promise<void> {
     if (keys.length === 0) {
       return;
     }
 
-    const [missing] = await this.agreementKeyCatalog.findUnpublished(manager, keys);
+    const [missing] = await this.agreementKeyCatalog.findUnpublished(manager, organizationId, keys);
 
     if (missing !== undefined) {
       throw new DraftAgreementNotPublishedException(missing);
@@ -251,6 +270,7 @@ export class WorkflowDraftsService {
   /** Writes the document's `name` to the family unless a non-draft revision outranks this one; returns what it wrote. */
   private async relabel(
     manager: EntityManager,
+    organizationId: string,
     draft: WorkflowVersionEntity,
   ): Promise<string | undefined> {
     const { name } = this.parseIdentity(draft.definition);
@@ -259,7 +279,7 @@ export class WorkflowDraftsService {
       return undefined;
     }
 
-    const isOutranked = (await this.listFamily(manager, draft.workflow.key)).some(
+    const isOutranked = (await this.listFamily(manager, organizationId, draft.workflow.key)).some(
       (stored) => stored.status !== DRAFT_WORKFLOW_STATUS && stored.version > draft.version,
     );
 
@@ -277,6 +297,7 @@ export class WorkflowDraftsService {
    * mapping happens after the rollback, because a failed transaction answers no further queries.
    */
   private async write<TResult>(
+    organizationId: string,
     id: string,
     version: number,
     work: (manager: EntityManager) => Promise<TResult>,
@@ -289,7 +310,7 @@ export class WorkflowDraftsService {
       }
 
       if (isUniqueViolation(error, ONE_DRAFT_CONSTRAINT)) {
-        const [draft] = (await this.listFamily(this.dataSource.manager, id)).filter(
+        const [draft] = (await this.listFamily(this.dataSource.manager, organizationId, id)).filter(
           ({ status }) => status === DRAFT_WORKFLOW_STATUS,
         );
 
@@ -303,6 +324,7 @@ export class WorkflowDraftsService {
   /** The draft at `(workflowId, version)`, row-locked when `lock`: 404 when no such row is visible, 409 when it is not a draft. */
   private async getDraft(
     manager: EntityManager,
+    organizationId: string,
     workflowId: string,
     version: number,
     lock = false,
@@ -310,11 +332,18 @@ export class WorkflowDraftsService {
     const scopes = this.workflowRegistryService.getActiveScopes();
 
     if (lock) {
-      await this.workflowsRepository.lockRevision(manager, scopes, workflowId, version);
+      await this.workflowsRepository.lockRevision(
+        manager,
+        organizationId,
+        scopes,
+        workflowId,
+        version,
+      );
     }
 
     const revision = await this.workflowsRepository.findRevision(
       manager,
+      organizationId,
       scopes,
       workflowId,
       version,
@@ -343,17 +372,18 @@ export class WorkflowDraftsService {
   /** The target `(id, version)` must sit in a `users` family, be unused, and not be a second draft. */
   private async assertTargetFree(
     manager: EntityManager,
+    organizationId: string,
     id: string,
     version: number,
     moving?: WorkflowVersionEntity,
   ): Promise<void> {
-    const family = await this.workflowsRepository.findFamily(manager, id);
+    const family = await this.workflowsRepository.findFamily(manager, organizationId, id);
 
     if (family !== null && family.scope !== DRAFT_FAMILY_SCOPE) {
       throw new WorkflowScopeConflictException(id, family.scope);
     }
 
-    const others = (await this.listFamily(manager, id)).filter(
+    const others = (await this.listFamily(manager, organizationId, id)).filter(
       (stored) => stored.version !== moving?.version || id !== moving?.workflow.key,
     );
 
@@ -368,9 +398,14 @@ export class WorkflowDraftsService {
     }
   }
 
-  private listFamily(manager: EntityManager, id: string): Promise<WorkflowVersionEntity[]> {
+  private listFamily(
+    manager: EntityManager,
+    organizationId: string,
+    id: string,
+  ): Promise<WorkflowVersionEntity[]> {
     return this.workflowsRepository.listVersions(
       manager,
+      organizationId,
       this.workflowRegistryService.getActiveScopes(),
       id,
     );

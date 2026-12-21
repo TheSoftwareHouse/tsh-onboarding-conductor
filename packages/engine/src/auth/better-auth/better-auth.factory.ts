@@ -12,6 +12,7 @@ import type { AdminAccessAuditPort } from '../admin-access-audit.port';
 import type { AuthChangeAuditPort } from '../auth-change-audit.port';
 import type { AuthMailer } from '../auth-mailer';
 import { findPlatformRoleChange } from '../domain/superadmin-membership';
+import type { OrganizationCreatedListeners } from '../organization-created-listeners';
 import type { SuperadminMembershipService } from '../superadmin-membership.service';
 import { findActiveOrganizationId } from './active-organization.hook';
 import { ORGANIZATION_KEY_CONFIG_ID } from './better-auth.tokens';
@@ -27,6 +28,7 @@ import {
   syncMembershipsOrRevert,
 } from './auth-change-audit.after-hook';
 import { InFlightWork } from './in-flight-work';
+import { runOrganizationCreatedListeners } from './organization-created.hook';
 import { buildInvitationLink } from './invitation-link';
 import {
   EndpointGuardRefusal,
@@ -195,6 +197,7 @@ export async function createBetterAuth(
   memberships: SuperadminMembershipService,
   accessAudit: AdminAccessAuditPort,
   inFlight: InFlightWork,
+  organizationCreated: OrganizationCreatedListeners,
 ): Promise<BetterAuthInstance> {
   const { betterAuth, api, plugins, access, organizationAccess, apiKey } = await loadBetterAuth();
   const store = createStoreLookups(pool);
@@ -528,6 +531,8 @@ export async function createBetterAuth(
           beforeCreateInvitation: ({ invitation }) => refuseUnknownRole(invitation),
           beforeUpdateMemberRole: ({ newRole }) => refuseUnknownRole({ role: newRole }),
           beforeAddMember: ({ member }) => refuseUnknownRole(member),
+          afterCreateOrganization: ({ organization }) =>
+            runOrganizationCreatedListeners(organization.id, organizationCreated),
         },
         schema: {
           member: {

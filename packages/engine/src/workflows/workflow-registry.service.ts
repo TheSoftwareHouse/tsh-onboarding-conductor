@@ -34,7 +34,7 @@ import { WorkflowNotFoundException } from './errors/workflow-not-found.exception
 import { WorkflowRetiredException } from './errors/workflow-retired.exception';
 import { WorkflowVersionNotPublishedException } from './errors/workflow-version-not-published.exception';
 import { WorkflowRevisionNotFoundError } from './errors/workflow-revision-not-found.error';
-import { WorkflowFileLoaderService } from './workflow-file-loader.service';
+import { WorkflowFileLoaderService, type WorkflowFile } from './workflow-file-loader.service';
 import { WorkflowConnectorSelectionsRepository } from './workflow-connector-selections.repository';
 import { WORKFLOW_SCOPES, type WorkflowScope } from './workflow-scope';
 import {
@@ -45,7 +45,11 @@ import {
 } from './workflow-status';
 import { WorkflowsRepository } from './workflows.repository';
 
-type SourceKeyDeclaration = { readonly workflowId: string; readonly sourceKey: string };
+type SourceKeyDeclaration = {
+  readonly organizationId: string;
+  readonly workflowId: string;
+  readonly sourceKey: string;
+};
 
 /**
  * What an onboarding start resolves to: the workflow to run, and the uuid of the
@@ -88,7 +92,7 @@ export class WorkflowRegistryService implements OnModuleInit {
 
   /**
    * Files are only the definition source: they are validated and published into
-   * the `workflows` table once at startup. Nothing is cached from here on — the
+   * the `workflows` table, for every organisation, once at startup. Nothing is cached from here on — the
    * table is the read model, so a revision edited, drafted or retired from the
    * admin UI takes effect on the next request instead of the next deploy, and
    * every instance of the engine serves the same answer.
@@ -108,12 +112,8 @@ export class WorkflowRegistryService implements OnModuleInit {
       this.normalizeDefinition(file.definition);
     }
 
-    const { skipped } = await this.workflowsRepository.publishFromFiles(manager, files);
-
-    for (const file of skipped) {
-      this.logger.error(
-        `Skipped ${file.workflowId} v${file.version} from ${file.filePath}: that version is a draft stored in the database`,
-      );
+    for (const organizationId of await this.workflowsRepository.listOrganizationIds(manager)) {
+      await this.publishInto(manager, organizationId, files);
     }
 
     const storedWorkflows = (await this.workflowsRepository.findAll(manager, scopes)).filter(
@@ -127,7 +127,11 @@ export class WorkflowRegistryService implements OnModuleInit {
       new Workflow(definition, this.connectorExecutionPort);
 
       sourceKeyDeclarations.push(
-        ...this.collectSourceKeys(storedWorkflow.workflow.key, definition),
+        ...this.collectSourceKeys(
+          storedWorkflow.workflow.organizationId,
+          storedWorkflow.workflow.key,
+          definition,
+        ),
       );
     }
 
@@ -141,11 +145,46 @@ export class WorkflowRegistryService implements OnModuleInit {
     }
   }
 
-  /** Distinct agreement keys declared by published (non-draft, non-retired) workflows, each with the workflow ids declaring it. */
-  async listDeclaredAgreementKeys(): Promise<ReadonlyMap<string, readonly string[]>> {
+  /**
+   * Publishes the workflow files into one organisation: what the boot does for each existing one,
+   * and what an organisation created later needs, since its families are not there yet.
+   */
+  async publishFilesInto(organizationId: string): Promise<void> {
+    const files = await this.workflowFileLoaderService.load(this.getActiveScopes());
+
+    for (const file of files) {
+      this.normalizeDefinition(file.definition);
+    }
+
+    await this.publishInto(this.dataSource.manager, organizationId, files);
+  }
+
+  private async publishInto(
+    manager: EntityManager,
+    organizationId: string,
+    files: readonly WorkflowFile[],
+  ): Promise<void> {
+    const { skipped } = await this.workflowsRepository.publishFromFiles(
+      manager,
+      organizationId,
+      files,
+    );
+
+    for (const file of skipped) {
+      this.logger.error(
+        `Skipped ${file.workflowId} v${file.version} from ${file.filePath} in organization ${organizationId}: that version is a draft stored in the database`,
+      );
+    }
+  }
+
+  /** Distinct agreement keys declared by the organisation's published (non-draft, non-retired) workflows, each with the workflow ids declaring it. */
+  async listDeclaredAgreementKeys(
+    organizationId: string,
+  ): Promise<ReadonlyMap<string, readonly string[]>> {
     const storedWorkflows = await this.workflowsRepository.findPublished(
       this.dataSource.manager,
       this.getActiveScopes(),
+      organizationId,
     );
     const declaredKeys = new Map<string, string[]>();
 
@@ -164,11 +203,14 @@ export class WorkflowRegistryService implements OnModuleInit {
     return declaredKeys;
   }
 
-  /** Every draft and published revision in the active scopes declaring an agreement key, read raw so drafts count, grouped by key then workflow in workflow key order. */
-  async listAgreementReferences(): Promise<ReadonlyMap<string, readonly AgreementReference[]>> {
+  /** Every draft and published revision of the organisation in the active scopes declaring an agreement key, read raw so drafts count, grouped by key then workflow in workflow key order. */
+  async listAgreementReferences(
+    organizationId: string,
+  ): Promise<ReadonlyMap<string, readonly AgreementReference[]>> {
     const storedWorkflows = await this.workflowsRepository.findDraftAndPublished(
       this.dataSource.manager,
       this.getActiveScopes(),
+      organizationId,
     );
     const references = new Map<string, Map<string, AgreementReference>>();
 
@@ -217,11 +259,18 @@ export class WorkflowRegistryService implements OnModuleInit {
    * connection.
    */
   async resolveForStart(
+    organizationId: string,
     key: string,
     version?: number,
     manager?: EntityManager,
   ): Promise<ResolvedWorkflow> {
-    const storedVersion = await this.resolveStoredVersion(key, version, manager, false);
+    const storedVersion = await this.resolveStoredVersion(
+      organizationId,
+      key,
+      version,
+      manager,
+      false,
+    );
 
     return {
       workflow: await this.toWorkflow(storedVersion, manager),
@@ -257,6 +306,28 @@ export class WorkflowRegistryService implements OnModuleInit {
   }
 
   /**
+   * The normalized definition of the revision an onboarding stores the uuid of: `getByVersionId`
+   * without its `retired` refusal, as `getDefinitionForAdmin` serves one. Pass `manager` from
+   * inside a transaction.
+   */
+  async getDefinitionByVersionId(
+    versionId: string,
+    manager?: EntityManager,
+  ): Promise<NormalizedWorkflowDefinition> {
+    const storedVersion = await this.workflowsRepository.findVersionById(
+      manager ?? this.dataSource.manager,
+      this.getActiveScopes(),
+      versionId,
+    );
+
+    if (!storedVersion) {
+      throw new WorkflowNotFoundException();
+    }
+
+    return this.normalizeDefinition(storedVersion.definition);
+  }
+
+  /**
    * Returns the pinned revision when given one, otherwise the highest published
    * one. A pinned lookup refuses `draft` with `WorkflowVersionNotPublishedException`:
    * a draft is authored, never run. It also refuses `retired`, which is the point
@@ -267,8 +338,16 @@ export class WorkflowRegistryService implements OnModuleInit {
    * Pass `manager` to read inside a caller's transaction; without it the read
    * uses the default connection.
    */
-  async getById(key: string, version?: number, manager?: EntityManager): Promise<Workflow> {
-    return this.toWorkflow(await this.resolveStoredVersion(key, version, manager, false), manager);
+  async getById(
+    organizationId: string,
+    key: string,
+    version?: number,
+    manager?: EntityManager,
+  ): Promise<Workflow> {
+    return this.toWorkflow(
+      await this.resolveStoredVersion(organizationId, key, version, manager, false),
+      manager,
+    );
   }
 
   /**
@@ -277,11 +356,18 @@ export class WorkflowRegistryService implements OnModuleInit {
    * connection taken while the caller holds one deadlocks the pool under concurrent reads.
    */
   async getDefinitionForAdmin(
+    organizationId: string,
     key: string,
     version: number,
     manager?: EntityManager,
   ): Promise<NormalizedWorkflowDefinition> {
-    const storedVersion = await this.resolveStoredVersion(key, version, manager, true);
+    const storedVersion = await this.resolveStoredVersion(
+      organizationId,
+      key,
+      version,
+      manager,
+      true,
+    );
 
     return this.normalizeDefinition(storedVersion.definition);
   }
@@ -290,8 +376,18 @@ export class WorkflowRegistryService implements OnModuleInit {
    * The admin read of a definition: the same resolution as `getById`, except a pinned `retired` or
    * `draft` revision is served. A draft that does not compile is an authoring defect, not a 500.
    */
-  async describeForAdmin(key: string, version?: number): Promise<WorkflowDefinitionResponseDto> {
-    const storedVersion = await this.resolveStoredVersion(key, version, undefined, true);
+  async describeForAdmin(
+    organizationId: string,
+    key: string,
+    version?: number,
+  ): Promise<WorkflowDefinitionResponseDto> {
+    const storedVersion = await this.resolveStoredVersion(
+      organizationId,
+      key,
+      version,
+      undefined,
+      true,
+    );
 
     try {
       const report = compileWorkflowReport(storedVersion.definition);
@@ -299,7 +395,7 @@ export class WorkflowRegistryService implements OnModuleInit {
       const definition = (await this.toWorkflow(storedVersion)).describeDefinition(
         report.steps,
         this.createConnectorSelectionRules(),
-        await this.collectConnectorVersions(storedVersion),
+        await this.collectConnectorVersions(organizationId, storedVersion),
       );
 
       // The stored revision, which the admin writes address, even where the document's own `version` differs.
@@ -319,10 +415,14 @@ export class WorkflowRegistryService implements OnModuleInit {
     }
   }
 
-  /** Every stored version of a family in the active scopes, newest first. */
-  async listVersionsForAdmin(key: string): Promise<ListAdminWorkflowVersionsResponseDto> {
+  /** Every stored version of the organisation's family in the active scopes, newest first. */
+  async listVersionsForAdmin(
+    organizationId: string,
+    key: string,
+  ): Promise<ListAdminWorkflowVersionsResponseDto> {
     const versions = await this.workflowsRepository.listVersions(
       this.dataSource.manager,
+      organizationId,
       this.getActiveScopes(),
       key,
     );
@@ -342,9 +442,13 @@ export class WorkflowRegistryService implements OnModuleInit {
   }
 
   /** One page of the workflow catalogue for the admin list, scoped to the active scopes only. */
-  async listForAdmin(query: ListAdminWorkflowsQueryDto): Promise<ListAdminWorkflowsResponseDto> {
+  async listForAdmin(
+    organizationId: string,
+    query: ListAdminWorkflowsQueryDto,
+  ): Promise<ListAdminWorkflowsResponseDto> {
     const result = await this.workflowsRepository.listForAdmin(
       this.dataSource.manager,
+      organizationId,
       this.getActiveScopes(),
       query,
     );
@@ -358,6 +462,7 @@ export class WorkflowRegistryService implements OnModuleInit {
    * `retired` or `draft` revision.
    */
   private async resolveStoredVersion(
+    organizationId: string,
     key: string,
     version: number | undefined,
     manager: EntityManager | undefined,
@@ -369,6 +474,7 @@ export class WorkflowRegistryService implements OnModuleInit {
     if (version === undefined) {
       const latestPublished = await this.workflowsRepository.findLatestPublished(
         readManager,
+        organizationId,
         scopes,
         key,
       );
@@ -382,13 +488,14 @@ export class WorkflowRegistryService implements OnModuleInit {
 
     const storedVersion = await this.workflowsRepository.findRevision(
       readManager,
+      organizationId,
       scopes,
       key,
       version,
     );
 
     if (!storedVersion) {
-      throw await this.pinnedLookupFailure(readManager, scopes, key, version);
+      throw await this.pinnedLookupFailure(readManager, organizationId, scopes, key, version);
     }
 
     if (!forAdmin && storedVersion.status === RETIRED_WORKFLOW_STATUS) {
@@ -408,11 +515,17 @@ export class WorkflowRegistryService implements OnModuleInit {
    */
   private async pinnedLookupFailure(
     manager: EntityManager,
+    organizationId: string,
     scopes: readonly WorkflowScope[],
     key: string,
     version: number,
   ): Promise<Error> {
-    const revisionCount = await this.workflowsRepository.countRevisions(manager, scopes, key);
+    const revisionCount = await this.workflowsRepository.countRevisions(
+      manager,
+      organizationId,
+      scopes,
+      key,
+    );
 
     return revisionCount > 0
       ? new WorkflowRevisionNotFoundError(key, version)
@@ -443,11 +556,17 @@ export class WorkflowRegistryService implements OnModuleInit {
 
   /** Per step name, the versions a selection reaches: non-retired published ones, plus the viewed. */
   private async collectConnectorVersions(
+    organizationId: string,
     viewed: WorkflowVersionEntity,
   ): Promise<ReadonlyMap<string, readonly ConnectorVersionEntry[]>> {
     const { manager } = this.dataSource;
     const [revisions, selections] = await Promise.all([
-      this.workflowsRepository.findRevisions(manager, this.getActiveScopes(), viewed.workflow.key),
+      this.workflowsRepository.findRevisions(
+        manager,
+        organizationId,
+        this.getActiveScopes(),
+        viewed.workflow.key,
+      ),
       this.connectorSelectionsRepository.findByWorkflowId(manager, viewed.workflowId),
     ]);
     const entriesByStep = new Map<string, ConnectorVersionEntry[]>();
@@ -513,10 +632,11 @@ export class WorkflowRegistryService implements OnModuleInit {
 
   /**
    * Everything startup checks a definition for, on demand and without storing it: the DDL, every
-   * adapter's own declaration rules, and source-key uniqueness against every stored workflow. What
+   * adapter's own declaration rules, and source-key uniqueness against every stored workflow of the organisation. What
    * a builder asks before saving, so the answer it gets is the one the engine would give at boot.
    */
   async validateDefinition(
+    organizationId: string,
     definition: Readonly<Record<string, unknown>>,
     manager?: EntityManager,
   ): Promise<NormalizedWorkflowDefinition> {
@@ -525,16 +645,20 @@ export class WorkflowRegistryService implements OnModuleInit {
       await this.workflowsRepository.findAll(
         manager ?? this.dataSource.manager,
         this.getActiveScopes(),
+        organizationId,
       )
     ).filter((storedWorkflow) => storedWorkflow.status !== DRAFT_WORKFLOW_STATUS);
     const sourceKeyDeclarations = storedWorkflows.flatMap((storedWorkflow) =>
       this.collectSourceKeys(
+        organizationId,
         storedWorkflow.workflow.key,
         this.normalizeDefinition(storedWorkflow.definition),
       ),
     );
 
-    sourceKeyDeclarations.push(...this.collectSourceKeys(normalized.id, normalized));
+    sourceKeyDeclarations.push(
+      ...this.collectSourceKeys(organizationId, normalized.id, normalized),
+    );
     this.assertUniqueSourceKeys(sourceKeyDeclarations);
 
     return normalized;
@@ -593,12 +717,13 @@ export class WorkflowRegistryService implements OnModuleInit {
   }
 
   /**
-   * `sourceKey` is declared per connector, but must be unique per workflow document, not per
+   * `sourceKey` is declared per connector, but must be unique per workflow document within an organisation, not per
    * connector or per step: the same key repeated on two connector declarations within one
    * document is legal. Generic over connector id — the rule does not special-case any one
    * connector type.
    */
   private collectSourceKeys(
+    organizationId: string,
     workflowId: string,
     definition: NormalizedWorkflowDefinition,
   ): SourceKeyDeclaration[] {
@@ -612,7 +737,7 @@ export class WorkflowRegistryService implements OnModuleInit {
         for (const declaration of [connector, ...connector.fallbacks]) {
           const sourceKey = this.readSourceKey(declaration.config);
           if (sourceKey !== undefined) {
-            declarations.push({ workflowId, sourceKey });
+            declarations.push({ organizationId, workflowId, sourceKey });
           }
         }
       }
@@ -630,14 +755,15 @@ export class WorkflowRegistryService implements OnModuleInit {
   private assertUniqueSourceKeys(declarations: readonly SourceKeyDeclaration[]): void {
     const workflowIdBySourceKey = new Map<string, string>();
 
-    for (const { workflowId, sourceKey } of declarations) {
-      const existingWorkflowId = workflowIdBySourceKey.get(sourceKey);
+    for (const { organizationId, workflowId, sourceKey } of declarations) {
+      const scopedSourceKey = `${organizationId}\u0000${sourceKey}`;
+      const existingWorkflowId = workflowIdBySourceKey.get(scopedSourceKey);
 
       if (existingWorkflowId !== undefined && existingWorkflowId !== workflowId) {
         throw new DuplicateWorkflowSourceKeyError(existingWorkflowId, workflowId, sourceKey);
       }
 
-      workflowIdBySourceKey.set(sourceKey, workflowId);
+      workflowIdBySourceKey.set(scopedSourceKey, workflowId);
     }
   }
 
