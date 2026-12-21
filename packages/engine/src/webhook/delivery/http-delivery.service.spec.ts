@@ -44,6 +44,8 @@ describe('HttpDeliveryService', () => {
       markDeliveredFromSending: jest.fn(),
       finalizeFailedClaimFromSending: jest.fn(),
       findById: jest.fn(),
+      claimUndeliveredForResend: jest.fn(),
+      markResendFailed: jest.fn(),
     } as unknown as WebhookRepository;
     const configService = {
       getOrThrow: jest.fn().mockImplementation((key: string) => {
@@ -482,5 +484,92 @@ describe('HttpDeliveryService', () => {
         `Failed to record finalization no-op audit for outboxId=${claimedEntry.id}`,
       ),
     );
+  });
+
+  describe('resend', () => {
+    const createErrorEntry = () => ({
+      id: 'outbox-resend',
+      organizationId: ORGANIZATION_ID,
+      endpointUrl: 'https://client.example/webhooks/onboarding/state-changed',
+      onboardingId: '01912345-6789-7abc-8def-0123456789aa',
+      eventType: WebhookEventType.ONBOARDING_STATE_CHANGED,
+      attempts: 6,
+      payload: createPayload(),
+    });
+
+    it('sends once, signed, with webhook-id equal to the event id, and marks it delivered', async () => {
+      const harness = createHarness();
+      const entry = createErrorEntry();
+      const fetchSpy = jest.spyOn(globalThis, 'fetch').mockResolvedValue({ ok: true } as Response);
+      (harness.webhookRepository.claimUndeliveredForResend as jest.Mock).mockResolvedValue(entry);
+      (harness.webhookRepository.markDeliveredFromSending as jest.Mock).mockResolvedValue(true);
+
+      const outcome = await harness.service.resend(entry as never);
+
+      expect(outcome).toEqual({ delivered: true, entry });
+      expect(harness.webhookRepository.claimUndeliveredForResend).toHaveBeenCalledWith(
+        harness.manager,
+        entry.id,
+      );
+      expect(fetchSpy).toHaveBeenCalledTimes(1);
+      const [, init] = fetchSpy.mock.calls[0];
+      const headers = (init as RequestInit).headers as Record<string, string>;
+      expect(headers['webhook-id']).toBe(entry.payload.event.id);
+      expect(headers['webhook-signature']).toMatch(/^v1,\S+$/);
+      expect(harness.webhookRepository.markDeliveredFromSending).toHaveBeenCalledWith(
+        harness.manager,
+        entry.id,
+        expect.any(Date),
+      );
+      expect(harness.webhookRepository.markResendFailed).not.toHaveBeenCalled();
+    });
+
+    it('returns delivered false via markResendFailed and never schedules a retry when fetch fails', async () => {
+      const harness = createHarness();
+      const entry = createErrorEntry();
+      const failedEntry = { ...entry, status: WebhookOutboxStatus.ERROR };
+      jest.spyOn(globalThis, 'fetch').mockResolvedValue({ ok: false } as Response);
+      (harness.webhookRepository.claimUndeliveredForResend as jest.Mock).mockResolvedValue(entry);
+      (harness.webhookRepository.markResendFailed as jest.Mock).mockResolvedValue(failedEntry);
+
+      const outcome = await harness.service.resend(entry as never);
+
+      expect(outcome).toEqual({ delivered: false, entry: failedEntry });
+      expect(harness.webhookRepository.markResendFailed).toHaveBeenCalledWith(
+        harness.manager,
+        entry.id,
+      );
+      expect(harness.webhookRepository.finalizeFailedClaimFromSending).not.toHaveBeenCalled();
+      expect(harness.webhookRepository.markDeliveredFromSending).not.toHaveBeenCalled();
+    });
+
+    it('returns delivered false without calling fetch when signing fails', async () => {
+      const harness = createHarness();
+      const entry = createErrorEntry();
+      const fetchSpy = jest.spyOn(globalThis, 'fetch').mockResolvedValue({ ok: true } as Response);
+      harness.signingSecrets.getOrCreateCurrent.mockRejectedValue(new Error('no secret'));
+      (harness.webhookRepository.claimUndeliveredForResend as jest.Mock).mockResolvedValue(entry);
+      (harness.webhookRepository.markResendFailed as jest.Mock).mockResolvedValue({
+        ...entry,
+        status: WebhookOutboxStatus.ERROR,
+      });
+
+      const outcome = await harness.service.resend(entry as never);
+
+      expect(outcome?.delivered).toBe(false);
+      expect(fetchSpy).not.toHaveBeenCalled();
+      expect(harness.webhookRepository.markResendFailed).toHaveBeenCalledTimes(1);
+      expect(harness.webhookRepository.finalizeFailedClaimFromSending).not.toHaveBeenCalled();
+    });
+
+    it('returns null without calling fetch when the claim is lost', async () => {
+      const harness = createHarness();
+      const entry = createErrorEntry();
+      const fetchSpy = jest.spyOn(globalThis, 'fetch').mockResolvedValue({ ok: true } as Response);
+      (harness.webhookRepository.claimUndeliveredForResend as jest.Mock).mockResolvedValue(null);
+
+      await expect(harness.service.resend(entry as never)).resolves.toBeNull();
+      expect(fetchSpy).not.toHaveBeenCalled();
+    });
   });
 });

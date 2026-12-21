@@ -32,6 +32,8 @@ export const ENGINE_PERMISSIONS = [
   'business:read',
   'signingSecret:read',
   'signingSecret:write',
+  'notification:read',
+  'notification:resend',
 ] as const;
 
 /** The better-auth organization statements the engine lists beside its own. */

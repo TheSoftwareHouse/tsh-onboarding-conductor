@@ -14,6 +14,7 @@ import {
   ManageAccounts,
   Person,
   ReceiptLong,
+  Sync,
   VpnKey,
   type IconComponent,
 } from '@/components/ui/icons';
@@ -26,6 +27,7 @@ import { ConnectorsPage } from './connectors/ConnectorsPage';
 import { CustomerDetailsPage } from './customers/details/CustomerDetailsPage';
 import { CustomersPage } from './customers/CustomersPage';
 import { EncryptionPage } from './encryption/EncryptionPage';
+import { UndeliveredNotificationsPage } from './notifications/UndeliveredNotificationsPage';
 import { OrganizationsPage } from './platform/organizations/OrganizationsPage';
 import { UsersPage } from './platform/users/UsersPage';
 import { OrganizationPage } from './organization/OrganizationPage';
@@ -124,6 +126,14 @@ export const ADMIN_SECTIONS: readonly AdminSection[] = [
     icon: Key,
     Component: ApiKeysPage,
     requires: 'apiKey:read',
+  },
+  {
+    path: ADMIN_ROUTES.notifications.root,
+    label: 'Undelivered notifications',
+    group: 'Admin',
+    icon: Sync,
+    Component: UndeliveredNotificationsPage,
+    requires: 'notification:read',
   },
   {
     path: ADMIN_ROUTES.platform.users,

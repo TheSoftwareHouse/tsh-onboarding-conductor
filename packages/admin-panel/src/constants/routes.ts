@@ -63,6 +63,9 @@ export const ADMIN_ROUTES = {
   apiKeys: {
     root: '/api-keys',
   },
+  notifications: {
+    root: '/notifications',
+  },
   /** The signed-in operator's own settings. */
   account: {
     root: '/account',
