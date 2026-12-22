@@ -2121,8 +2121,9 @@ dropped `context`. The expiry is stored in `customers.document_expiry` and
 followed by a failed commit can deliver the same data twice, so the receiver stores the data under
 `Idempotency-Key` and replaces it when the key repeats. The key is the same on every pass through the
 step, so a workflow that loops back and sends corrected data reuses it; replacing, not ignoring, the
-repeat keeps the correction. The request is signed with the organisation's secret, with the key as
-`webhook-id` (see "Signing" under the client webhook outbox). The reader-facing description is the guide
+repeat keeps the correction. The request is signed with the organisation's secret, with the key plus `:` and the body's
+SHA-256 as `webhook-id`, so corrected data is not dropped as a replay by a receiver that deduplicates on
+it (see "Signing" under the client webhook outbox). The reader-facing description is the guide
 `packages/docs/docs/guides/sending-customer-data.md`.
 
 ### The customer data file connector (`object_storage_customer_data`)
@@ -2909,10 +2910,13 @@ organisation's secret and sends it with `webhook-id` (the event id, stable acros
 rotation window is open the signature header carries the current and the previous secret's
 signatures, space-separated. `client_webhook_outbox.organization_id` (NOT NULL, written at enqueue
 from the onboarding, migration `0022`) names the organisation, because outbox rows outlive their
-onboarding. If the secret cannot be read the attempt throws before anything is sent and counts as a
-failed one: its `webhook.outbound_delivery_failed` row carries `reason: 'signing'` instead of
-`delivery_failed`, and never the decryption error. After `max_attempts` the row stays in `ERROR`. The
-`http_customer_data` connector signs its post the same way, with its idempotency key as `webhook-id`
+onboarding. If the secret cannot be read the attempt throws before anything is sent: its
+`webhook.outbound_delivery_failed` row carries `reason: 'signing'` instead of `delivery_failed`, and
+never the decryption error. Such an attempt is not counted: `releaseClaimAfterSigningFailure` undoes the
+claim's `attempts + 1` and returns the row to `PENDING` with `next_delivery_at` one `max_backoff_ms`
+away, so a fault on our side is retried until it is fixed instead of moving the row to `ERROR`. The
+`http_customer_data` connector signs its post the same way, with its idempotency key plus the body's
+SHA-256 as `webhook-id` (`bodyMessageId`)
 and the organisation from `ConnectorExecutionContext.organizationId`. The generic `http_request`
 connector signs only a call whose `request.sign` is `true` (see "The generic HTTP connector"), so a
 call to a third party never carries the organisation's signature. The signing secret itself (storage, creation, rotation) is described in §9.
@@ -3074,7 +3078,9 @@ The organisation's signing secret (§9, "Signing secrets") records `signing_secr
 and `signing_secret.rotated` (the admin), each with entry type `success` and filed under resource type
 `organization_signing_secret` with `resourceId` the organization's id. The family is allowlisted like
 the others (`SIGNING_SECRET_ACTIONS`, `filterSigningSecretMetadata`) and written by
-`AuditService.logSigningSecret` in its own transaction after the secret write commits. Metadata holds
+`AuditService.logSigningSecret` on the caller's manager: `created` and `rotated` in the transaction
+that stores the secret, so a rotation that is reported as failed has not happened (an admin who
+retried a committed one would drop the previous secret at once), and `revealed` on its own. Metadata holds
 `previousExpiresAt` only, never a secret, signature or envelope.
 
 A runtime connector selection (§2) records `workflow.connector_selected` on a `PUT` and

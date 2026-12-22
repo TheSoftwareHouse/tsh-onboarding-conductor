@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import type { ConfigService } from '@nestjs/config';
 import { Webhook } from 'standardwebhooks';
 import { NodeEnv } from '../../../config/environment.config';
@@ -109,19 +110,35 @@ describe('HttpCustomerDataConnector', () => {
     expect(init.headers.has('Authorization')).toBe(false);
   });
 
-  it('signs the sent body with the idempotency key as the webhook id', async () => {
+  it('signs the sent body with the idempotency key plus the body hash as the webhook id', async () => {
     const { signer, signingSecrets } = createSigner();
 
     await createConnector({ url: ENDPOINT }, NodeEnv.DEVELOPMENT, signer).execute(createInput());
 
     const [, init] = fetchMock.mock.calls[0];
     const headers = Object.fromEntries(init.headers.entries()) as Record<string, string>;
+    const bodyHash = createHash('sha256').update(init.body).digest('hex');
     expect(signingSecrets.getOrCreateCurrent).toHaveBeenCalledWith('organization-1');
-    expect(headers['webhook-id']).toBe('onboarding-1:send-customer-data');
-    expect(headers['webhook-id']).toBe(headers['idempotency-key']);
+    expect(headers['webhook-id']).toBe(`onboarding-1:send-customer-data:${bodyHash}`);
+    expect(headers['idempotency-key']).toBe('onboarding-1:send-customer-data');
     expect(() => new Webhook(SIGNING_SECRET).verify(init.body, headers)).not.toThrow();
     expect(() => new Webhook(OTHER_SECRET).verify(init.body, headers)).toThrow();
     expect(() => new Webhook(SIGNING_SECRET).verify(`${init.body} `, headers)).toThrow();
+  });
+
+  it('keeps the webhook id for the same body and changes it, under the same idempotency key, for corrected data', async () => {
+    const { signer } = createSigner();
+    const connector = createConnector({ url: ENDPOINT }, NodeEnv.DEVELOPMENT, signer);
+    const corrected = { ...createInput(), payload: { email: 'jane.doe@example.com' } };
+
+    await connector.execute(createInput());
+    await connector.execute(createInput());
+    await connector.execute(corrected);
+
+    const sent = fetchMock.mock.calls.map(([, init]) => init.headers as Headers);
+    expect(sent[1].get('webhook-id')).toBe(sent[0].get('webhook-id'));
+    expect(sent[2].get('webhook-id')).not.toBe(sent[0].get('webhook-id'));
+    expect(sent[2].get('Idempotency-Key')).toBe(sent[0].get('Idempotency-Key'));
   });
 
   it('makes no request and throws a value-free signing failure when signing fails', async () => {

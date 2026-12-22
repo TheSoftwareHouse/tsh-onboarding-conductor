@@ -364,29 +364,28 @@ export class AuditService {
   }
 
   /**
-   * Records the creation, reveal or rotation of an organisation's signing secret, in its own
-   * transaction after the business write committed. `created` is the engine's own act (`system`
-   * actor); the others name the admin. Metadata is limited to `previousExpiresAt`, so no secret or
-   * signature can reach the trail.
+   * Records the creation, reveal or rotation of an organisation's signing secret, on the caller's
+   * manager so a creation or a rotation stands or falls with its row: a rotation that committed
+   * without one would be reported to the admin as failed, and rotating again would drop the
+   * previous secret at once. `created` is the engine's own act (`system` actor); the others name the
+   * admin. Metadata is limited to `previousExpiresAt`, so no secret or signature can reach the trail.
    */
-  async logSigningSecret(dataSource: DataSource, input: SigningSecretAuditInput): Promise<unknown> {
+  async logSigningSecret(manager: EntityManager, input: SigningSecretAuditInput): Promise<unknown> {
     this.assertSigningSecretActionAllowed(input.action);
 
-    return dataSource.transaction((manager) =>
-      this.repository.insert(manager, {
-        actorType: input.action === 'signing_secret.created' ? 'system' : 'operator',
-        actorId: input.actorId === '' ? ADMIN_ACCESS_UNKNOWN_ACTOR : input.actorId,
-        action: input.action,
-        entryType: getAuditEntryType(input.action),
-        resourceType: SIGNING_SECRET_RESOURCE_TYPE,
-        resourceId: input.resourceId,
-        metadata: this.filterSigningSecretMetadata(input.metadata),
-        before: null,
-        after: null,
-        hashPrev: null,
-        hashSelf: null,
-      }),
-    );
+    return this.repository.insert(manager, {
+      actorType: input.action === 'signing_secret.created' ? 'system' : 'operator',
+      actorId: input.actorId === '' ? ADMIN_ACCESS_UNKNOWN_ACTOR : input.actorId,
+      action: input.action,
+      entryType: getAuditEntryType(input.action),
+      resourceType: SIGNING_SECRET_RESOURCE_TYPE,
+      resourceId: input.resourceId,
+      metadata: this.filterSigningSecretMetadata(input.metadata),
+      before: null,
+      after: null,
+      hashPrev: null,
+      hashSelf: null,
+    });
   }
 
   /**

@@ -47,26 +47,26 @@ export class SigningSecretsService implements OnApplicationBootstrap {
     await this.provision();
   }
 
-  /** Gives every organization without one a secret, in one transaction, and audits each creation. */
+  /**
+   * Gives every organization without one a secret, in one transaction that also writes each
+   * creation's audit row.
+   */
   async provision(): Promise<void> {
-    const created = await this.dataSource.transaction(async (manager) => {
+    const createdCount = await this.dataSource.transaction(async (manager) => {
       await this.repository.lock(manager);
 
       const organizationIds = await this.repository.findOrganizationIdsWithoutSecret(manager);
 
       for (const organizationId of organizationIds) {
         await this.repository.insert(manager, organizationId, this.generateSecret());
+        await this.auditCreated(manager, organizationId);
       }
 
-      return organizationIds;
+      return organizationIds.length;
     });
 
-    for (const organizationId of created) {
-      await this.auditCreated(organizationId);
-    }
-
-    if (created.length > 0) {
-      this.logger.log(`Created signing secrets for ${created.length} organization(s)`);
+    if (createdCount > 0) {
+      this.logger.log(`Created signing secrets for ${createdCount} organization(s)`);
     }
   }
 
@@ -81,15 +81,7 @@ export class SigningSecretsService implements OnApplicationBootstrap {
       return existing;
     }
 
-    const { row, created } = await this.dataSource.transaction((manager) =>
-      this.ensure(manager, organizationId),
-    );
-
-    if (created) {
-      await this.auditCreated(organizationId);
-    }
-
-    return row;
+    return this.dataSource.transaction((manager) => this.ensure(manager, organizationId));
   }
 
   async getMetadata(): Promise<SigningSecretMetadata> {
@@ -107,7 +99,7 @@ export class SigningSecretsService implements OnApplicationBootstrap {
     const row = await this.getOrCreateDefault();
     const previousExpiresAt = this.openWindowEnd(row);
 
-    await this.auditService.logSigningSecret(this.dataSource, {
+    await this.auditService.logSigningSecret(this.dataSource.manager, {
       action: 'signing_secret.revealed',
       actorId,
       resourceId: row.organizationId,
@@ -119,36 +111,34 @@ export class SigningSecretsService implements OnApplicationBootstrap {
 
   /**
    * Replaces the secret and keeps the old one as `previousSecret` until the window ends. Rotating
-   * again inside a window drops the oldest secret. Audits after the write commits.
+   * again inside a window drops the oldest secret. The audit row is written in the same
+   * transaction: a rotation reported as failed must not have happened, or an admin who tries again
+   * drops the previous secret at once.
    */
   async rotate(actorId: string): Promise<SigningSecretMetadata> {
-    const { row, created } = await this.dataSource.transaction(async (manager) => {
+    const row = await this.dataSource.transaction(async (manager) => {
       const organizationId = await this.organizationsRepository.getDefaultId(manager);
-      const ensured = await this.ensure(manager, organizationId);
+      const current = await this.ensure(manager, organizationId);
       const now = new Date();
       const windowHours = this.configService.getOrThrow<number>(
         'SIGNING_SECRET_ROTATION_WINDOW_HOURS',
       );
       const rotated = await this.repository.rotate(
         manager,
-        ensured.row,
+        current,
         this.generateSecret(),
         now,
         new Date(now.getTime() + windowHours * MILLISECONDS_PER_HOUR),
       );
 
-      return { row: rotated, created: ensured.created };
-    });
+      await this.auditService.logSigningSecret(manager, {
+        action: 'signing_secret.rotated',
+        actorId,
+        resourceId: rotated.organizationId,
+        metadata: this.windowMetadata(rotated.previousExpiresAt),
+      });
 
-    if (created) {
-      await this.auditCreated(row.organizationId);
-    }
-
-    await this.auditService.logSigningSecret(this.dataSource, {
-      action: 'signing_secret.rotated',
-      actorId,
-      resourceId: row.organizationId,
-      metadata: this.windowMetadata(row.previousExpiresAt),
+      return rotated;
     });
 
     return {
@@ -164,22 +154,23 @@ export class SigningSecretsService implements OnApplicationBootstrap {
     return this.getOrCreateCurrent(organizationId);
   }
 
-  /** Finds the row under the lock, inserting it when missing. */
+  /** Finds the row under the lock, inserting it, and its audit row, when missing. */
   private async ensure(
     manager: EntityManager,
     organizationId: string,
-  ): Promise<{ row: OrganizationSigningSecretEntity; created: boolean }> {
+  ): Promise<OrganizationSigningSecretEntity> {
     await this.repository.lock(manager);
 
     const existing = await this.repository.findByOrganizationId(manager, organizationId);
 
     if (existing) {
-      return { row: existing, created: false };
+      return existing;
     }
 
     const row = await this.repository.insert(manager, organizationId, this.generateSecret());
+    await this.auditCreated(manager, organizationId);
 
-    return { row, created: true };
+    return row;
   }
 
   /** The end of the rotation window while it is open, otherwise `null`. */
@@ -193,8 +184,8 @@ export class SigningSecretsService implements OnApplicationBootstrap {
     return previousExpiresAt === null ? {} : { previousExpiresAt: previousExpiresAt.toISOString() };
   }
 
-  private async auditCreated(organizationId: string): Promise<void> {
-    await this.auditService.logSigningSecret(this.dataSource, {
+  private async auditCreated(manager: EntityManager, organizationId: string): Promise<void> {
+    await this.auditService.logSigningSecret(manager, {
       action: 'signing_secret.created',
       actorId: ENGINE_ACTOR_ID,
       resourceId: organizationId,

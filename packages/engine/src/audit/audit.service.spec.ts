@@ -1217,18 +1217,20 @@ describe('AuditService', () => {
     it('writes a signing-secret row with the system actor for created and the operator otherwise', async () => {
       const { sut, repository, manager, dataSource } = createSut();
 
-      await sut.logSigningSecret(dataSource, {
+      await sut.logSigningSecret(manager, {
         action: 'signing_secret.created',
         actorId: 'engine',
         resourceId: 'org-1',
         metadata: {},
       });
-      await sut.logSigningSecret(dataSource, {
+      await sut.logSigningSecret(manager, {
         action: 'signing_secret.rotated',
         actorId: 'operator-oid',
         resourceId: 'org-1',
         metadata: { previousExpiresAt: '2026-12-19T10:00:00.000Z' },
       });
+
+      expect(dataSource.transaction).not.toHaveBeenCalled();
 
       expect(repository.insert).toHaveBeenNthCalledWith(
         1,
@@ -1256,9 +1258,9 @@ describe('AuditService', () => {
     });
 
     it('filters a secret-like metadata key out of a signing-secret row', async () => {
-      const { sut, repository, dataSource } = createSut();
+      const { sut, repository, manager } = createSut();
 
-      await sut.logSigningSecret(dataSource, {
+      await sut.logSigningSecret(manager, {
         action: 'signing_secret.revealed',
         actorId: 'operator-oid',
         resourceId: 'org-1',
@@ -1269,10 +1271,10 @@ describe('AuditService', () => {
     });
 
     it('rejects an action outside the signing-secret allowlist', async () => {
-      const { sut, dataSource } = createSut();
+      const { sut, repository, manager } = createSut();
 
       await expect(
-        sut.logSigningSecret(dataSource, {
+        sut.logSigningSecret(manager, {
           action: 'signing_secret.invented',
           actorId: 'operator-oid',
           resourceId: 'org-1',
@@ -1280,7 +1282,7 @@ describe('AuditService', () => {
         } as never),
       ).rejects.toThrow(/Unsupported signing secret audit action/);
 
-      expect(dataSource.transaction).not.toHaveBeenCalled();
+      expect(repository.insert).not.toHaveBeenCalled();
     });
 
     it('returns organization settings metadata through the list endpoint with smuggled keys stripped', async () => {

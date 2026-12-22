@@ -43,6 +43,7 @@ describe('HttpDeliveryService', () => {
       claimPendingForDelivery: jest.fn(),
       markDeliveredFromSending: jest.fn(),
       finalizeFailedClaimFromSending: jest.fn(),
+      releaseClaimAfterSigningFailure: jest.fn(),
       findById: jest.fn(),
     } as unknown as WebhookRepository;
     const configService = {
@@ -183,7 +184,7 @@ describe('HttpDeliveryService', () => {
     }
   });
 
-  it('finalizes a failed attempt as a signing failure without calling fetch when signing fails', async () => {
+  it('gives a signing failure its attempt back, audits it as signing and never calls fetch', async () => {
     const harness = createHarness();
     const claimedEntry = {
       id: 'outbox-sign-fail',
@@ -198,7 +199,7 @@ describe('HttpDeliveryService', () => {
     (harness.webhookRepository.claimPendingForDelivery as jest.Mock).mockResolvedValue(
       claimedEntry,
     );
-    (harness.webhookRepository.finalizeFailedClaimFromSending as jest.Mock).mockResolvedValue({
+    (harness.webhookRepository.releaseClaimAfterSigningFailure as jest.Mock).mockResolvedValue({
       id: claimedEntry.id,
       status: WebhookOutboxStatus.PENDING,
     });
@@ -207,10 +208,11 @@ describe('HttpDeliveryService', () => {
       WebhookDeliveryFailedException,
     );
     expect(fetchSpy).not.toHaveBeenCalled();
-    expect(harness.webhookRepository.finalizeFailedClaimFromSending).toHaveBeenCalledWith(
+    expect(harness.webhookRepository.releaseClaimAfterSigningFailure).toHaveBeenCalledWith(
       harness.manager,
       claimedEntry.id,
     );
+    expect(harness.webhookRepository.finalizeFailedClaimFromSending).not.toHaveBeenCalled();
     expect(harness.auditService.logWebhook).toHaveBeenCalledWith(
       harness.manager,
       expect.objectContaining({

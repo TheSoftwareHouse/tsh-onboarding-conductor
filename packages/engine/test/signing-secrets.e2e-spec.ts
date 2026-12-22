@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer, IncomingMessage, Server, ServerResponse } from 'node:http';
 import { tmpdir } from 'node:os';
@@ -579,7 +579,11 @@ describe('signed outbound notifications (e2e)', () => {
     const post = captured.find((entry) => entry.path === CUSTOMER_PATH);
 
     expect(post).toBeDefined();
-    expect(post?.headers['webhook-id']).toBe(`${onboardingId}:send`);
+    const bodyHash = createHash('sha256')
+      .update(post?.rawBody ?? '')
+      .digest('hex');
+    expect(post?.headers['webhook-id']).toBe(`${onboardingId}:send:${bodyHash}`);
+    expect(post?.headers['idempotency-key']).toBe(`${onboardingId}:send`);
     expect(post?.headers.authorization).toBe(AUTHORIZATION);
     expect(verifies(post as Captured, rotatedSecret)).toBe(true);
     expect(verifies(post as Captured, initialSecret)).toBe(false);

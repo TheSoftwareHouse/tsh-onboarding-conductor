@@ -55,7 +55,7 @@ One `POST` with `Content-Type: application/json`:
 POST /onboarding/customers
 Content-Type: application/json
 Idempotency-Key: 01a297c8-bcb9-74b7-ad10-98d03fb8a871:send_customer
-webhook-id: 01a297c8-bcb9-74b7-ad10-98d03fb8a871:send_customer
+webhook-id: 01a297c8-bcb9-74b7-ad10-98d03fb8a871:send_customer:<SHA-256 of the body>
 webhook-timestamp: 1797842845
 webhook-signature: v1,<base64 signature>
 Authorization: Bearer <token>
@@ -76,7 +76,7 @@ Authorization: Bearer <token>
 
 The ids differ on every run. `externalId` is `null` when the onboarding started without one, and `Authorization` is present only when you set `authorizationHeader`. `Idempotency-Key` is `<onboardingId>:<step name>`. Redirects are not followed.
 
-The request is signed. It carries `webhook-id` (the same value as `Idempotency-Key`), `webhook-timestamp` and `webhook-signature`, made with your organisation's signing secret. [Verifying notifications](./verifying-notifications.md) shows how to check them and to refuse an old request.
+The request is signed. It carries `webhook-id` (the `Idempotency-Key` followed by `:` and the SHA-256 of the body, so it changes when the step sends corrected data), `webhook-timestamp` and `webhook-signature`, made with your organisation's signing secret. [Verifying notifications](./verifying-notifications.md) shows how to check them and to refuse an old request.
 
 Answer with any `2xx` once you have stored the data. Anything else is a failed delivery: a `3xx`, `4xx` or `5xx`, a connection error, or no answer within `HTTP_CONNECTOR_TIMEOUT_MS`.
 

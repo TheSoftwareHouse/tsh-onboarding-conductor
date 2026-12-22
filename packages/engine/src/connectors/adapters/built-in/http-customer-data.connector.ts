@@ -12,7 +12,11 @@ import type {
 } from '../../ports/connector-adapter.port';
 import { ConnectorExecutionResult } from '../../ports/connector-execution-result';
 import { CustomerDataDeliveryFailedException } from '../../errors/customer-data-delivery-failed.exception';
-import { OutboundSigner, type SignatureHeaders } from '../../../signing-secrets/outbound-signer';
+import {
+  bodyMessageId,
+  OutboundSigner,
+  type SignatureHeaders,
+} from '../../../signing-secrets/outbound-signer';
 
 const URL_SETTING = 'url';
 const AUTHORIZATION_SETTING = 'authorizationHeader';
@@ -67,7 +71,13 @@ export class HttpCustomerDataConnector implements ConnectorAdapter {
     });
     let signatureHeaders: SignatureHeaders;
     try {
-      signatureHeaders = await this.outboundSigner.sign(organizationId, idempotencyKey, body);
+      // The idempotency key plus the body's hash: corrected data from a step that runs again must
+      // not be dropped as a replay by a receiver that deduplicates on `webhook-id`.
+      signatureHeaders = await this.outboundSigner.sign(
+        organizationId,
+        bodyMessageId(idempotencyKey, body),
+        body,
+      );
     } catch {
       // The decrypt layer's error is dropped on purpose: it must not reach the audit trail.
       throw new CustomerDataDeliveryFailedException('signing');

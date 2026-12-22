@@ -12,7 +12,8 @@ import { WebhookRepository } from '../webhook.repository';
 
 /**
  * Why an attempt failed, on its `webhook.outbound_delivery_failed` row. `signing` means nothing was
- * sent, so a key problem on our side does not read as the client's endpoint being down.
+ * sent, so a key problem on our side does not read as the client's endpoint being down, and the
+ * attempt is given back instead of counting towards `max_attempts`.
  */
 type DeliveryFailureReason = 'delivery_failed' | 'signing';
 
@@ -178,7 +179,10 @@ export class HttpDeliveryService {
     reason: DeliveryFailureReason,
   ): Promise<boolean> {
     const finalizedEntry = await this.dataSource.transaction(async (manager) => {
-      const entry = await this.webhookRepository.finalizeFailedClaimFromSending(manager, outboxId);
+      const entry =
+        reason === 'signing'
+          ? await this.webhookRepository.releaseClaimAfterSigningFailure(manager, outboxId)
+          : await this.webhookRepository.finalizeFailedClaimFromSending(manager, outboxId);
       if (entry) {
         await this.auditService?.logWebhook(manager, {
           action: 'webhook.outbound_delivery_failed',
