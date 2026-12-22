@@ -7,6 +7,7 @@ const DB_CLOCK_NOW_SQL = 'CURRENT_TIMESTAMP';
 
 export interface CreateWebhookOutboxInput {
   onboardingId: string;
+  organizationId: string;
   eventType: WebhookEventType;
   endpointUrl: string;
   payload: WebhookEventPayload;
@@ -28,6 +29,7 @@ export class WebhookRepository {
     const outboxEntry = repository.create({
       id: generateUuidV7(),
       onboardingId: input.onboardingId,
+      organizationId: input.organizationId,
       eventType: input.eventType,
       endpointUrl: input.endpointUrl,
       payload: input.payload,
@@ -130,6 +132,36 @@ export class WebhookRepository {
         status: attempts >= maxAttempts ? WebhookOutboxStatus.ERROR : WebhookOutboxStatus.PENDING,
         deliveredAt: null,
         nextDeliveryAt: attempts >= maxAttempts ? null : nextDeliveryAt,
+        sendingStartedAt: null,
+      })
+      .where('id = :id', { id })
+      .andWhere('status = :status', { status: WebhookOutboxStatus.SENDING })
+      .returning('*')
+      .execute();
+
+    return WebhookOutboxEntity.createFromRaw(this.normalizeClaimedRaw(result.raw));
+  }
+
+  /**
+   * Returns a claim whose attempt could not be signed to `PENDING` without spending it: the claim's
+   * `attempts + 1` is undone and the row waits `max_backoff_ms` before it is tried again. A signing
+   * failure is a fault on our side (a secret that cannot be decrypted, a table a worker reached
+   * before its migration), so it must not walk the row to `ERROR` and lose the notification once
+   * the fault is fixed.
+   */
+  async releaseClaimAfterSigningFailure(
+    manager: EntityManager,
+    id: string,
+  ): Promise<WebhookOutboxEntity | null> {
+    const result = await manager
+      .getRepository(WebhookOutboxEntity)
+      .createQueryBuilder()
+      .update(WebhookOutboxEntity)
+      .set({
+        status: WebhookOutboxStatus.PENDING,
+        attempts: () => 'attempts - 1',
+        deliveredAt: null,
+        nextDeliveryAt: () => `${DB_CLOCK_NOW_SQL} + max_backoff_ms * INTERVAL '1 millisecond'`,
         sendingStartedAt: null,
       })
       .where('id = :id', { id })

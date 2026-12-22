@@ -20,6 +20,8 @@ import {
   CONNECTOR_SETTINGS_RESOURCE_TYPE,
   ORGANIZATION_SETTINGS_ACTIONS,
   ORGANIZATION_SETTINGS_RESOURCE_TYPE,
+  SIGNING_SECRET_ACTIONS,
+  SIGNING_SECRET_RESOURCE_TYPE,
   CUSTOMER_AUDIT_ACTIONS,
   CUSTOMER_DATA_DELIVERY_ACTIONS,
   CUSTOMER_AUDIT_RESOURCE_TYPE,
@@ -67,6 +69,9 @@ import {
   type OrganizationSettingsAuditAction,
   type OrganizationSettingsAuditInput,
   type OrganizationSettingsAuditMetadata,
+  type SigningSecretAuditAction,
+  type SigningSecretAuditInput,
+  type SigningSecretAuditMetadata,
   type CustomerAuditAction,
   type CustomerAuditInput,
   type CustomerDataDeliveredAuditInput,
@@ -164,9 +169,6 @@ const WEBHOOK_RESOURCE_ALLOWLIST: Record<WebhookAction, readonly WebhookResource
   'webhook.outbound_delivery_attempted': ['client_webhook_outbox'],
   'webhook.outbound_delivery_succeeded': ['client_webhook_outbox'],
   'webhook.outbound_delivery_failed': ['client_webhook_outbox'],
-  'webhook.outbound_resend_requested': ['client_webhook_outbox'],
-  'webhook.outbound_resend_not_found': ['client_webhook_outbox'],
-  'webhook.outbound_resend_noop': ['client_webhook_outbox'],
   'webhook.outbound_lease_expired': ['client_webhook_outbox'],
   'webhook.outbound_poll_failed': ['client_webhook_outbox'],
   'webhook.outbound_dispatch_failed': ['client_webhook_outbox'],
@@ -359,6 +361,31 @@ export class AuditService {
         hashSelf: null,
       }),
     );
+  }
+
+  /**
+   * Records the creation, reveal or rotation of an organisation's signing secret, on the caller's
+   * manager so a creation or a rotation stands or falls with its row: a rotation that committed
+   * without one would be reported to the admin as failed, and rotating again would drop the
+   * previous secret at once. `created` is the engine's own act (`system` actor); the others name the
+   * admin. Metadata is limited to `previousExpiresAt`, so no secret or signature can reach the trail.
+   */
+  async logSigningSecret(manager: EntityManager, input: SigningSecretAuditInput): Promise<unknown> {
+    this.assertSigningSecretActionAllowed(input.action);
+
+    return this.repository.insert(manager, {
+      actorType: input.action === 'signing_secret.created' ? 'system' : 'operator',
+      actorId: input.actorId === '' ? ADMIN_ACCESS_UNKNOWN_ACTOR : input.actorId,
+      action: input.action,
+      entryType: getAuditEntryType(input.action),
+      resourceType: SIGNING_SECRET_RESOURCE_TYPE,
+      resourceId: input.resourceId,
+      metadata: this.filterSigningSecretMetadata(input.metadata),
+      before: null,
+      after: null,
+      hashPrev: null,
+      hashSelf: null,
+    });
   }
 
   /**
@@ -1006,6 +1033,10 @@ export class AuditService {
       return this.filterOrganizationSettingsMetadata(metadata as OrganizationSettingsAuditMetadata);
     }
 
+    if (action !== undefined && this.isSigningSecretAction(action)) {
+      return this.filterSigningSecretMetadata(metadata as SigningSecretAuditMetadata);
+    }
+
     if (action !== undefined && this.isWorkflowAction(action)) {
       return this.filterWorkflowMetadata(metadata as WorkflowConnectorSelectionAuditMetadata);
     }
@@ -1210,6 +1241,15 @@ export class AuditService {
     metadata: OrganizationSettingsAuditMetadata,
   ): OrganizationSettingsAuditMetadata {
     return { setting: metadata.setting, from: metadata.from, to: metadata.to };
+  }
+
+  /** Allowlists signing-secret metadata on the way in and again on the way out. */
+  private filterSigningSecretMetadata(
+    metadata: SigningSecretAuditMetadata,
+  ): SigningSecretAuditMetadata {
+    return metadata.previousExpiresAt === undefined
+      ? {}
+      : { previousExpiresAt: metadata.previousExpiresAt };
   }
 
   /** Allowlists workflow connector-selection metadata on the way in and again on the way out. */
@@ -1593,6 +1633,12 @@ export class AuditService {
     }
   }
 
+  private assertSigningSecretActionAllowed(action: SigningSecretAuditAction): void {
+    if (!isAuditAction(SIGNING_SECRET_ACTIONS, action)) {
+      throw new Error(`Unsupported signing secret audit action: ${action}`);
+    }
+  }
+
   private assertWorkflowChangeAllowed(action: WorkflowAuditAction): void {
     if (!isAuditAction(WORKFLOW_ACTIONS, action)) {
       throw new Error(`Unsupported workflow audit action: ${action}`);
@@ -1675,6 +1721,10 @@ export class AuditService {
 
   private isOrganizationSettingsAction(action: string): action is OrganizationSettingsAuditAction {
     return isAuditAction(ORGANIZATION_SETTINGS_ACTIONS, action);
+  }
+
+  private isSigningSecretAction(action: string): action is SigningSecretAuditAction {
+    return isAuditAction(SIGNING_SECRET_ACTIONS, action);
   }
 
   private isWorkflowAction(action: string): action is WorkflowAuditAction {

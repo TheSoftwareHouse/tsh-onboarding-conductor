@@ -18,8 +18,6 @@ import {
 } from './callback-signature/callback-signature.verifier';
 import { CallbackSignatureInvalidException } from './errors/callback-signature-invalid.exception';
 import { WebhookEventPayload, WebhookEventType } from './webhook-event';
-import { WebhookOutboxNotFoundException } from './errors/webhook-outbox-not-found.exception';
-import { WebhookOutboxStatus } from './entity/webhook-outbox.entity';
 import { WebhookRepository } from './webhook.repository';
 import { WebhookService } from './webhook.service';
 
@@ -68,6 +66,7 @@ describe('WebhookService', () => {
   const createOnboarding = (overrides: Partial<OnboardingEntity> = {}): OnboardingEntity =>
     Object.assign(new OnboardingEntity(), {
       id: '01912345-6789-7abc-8def-0123456789aa',
+      organizationId: '01912345-6789-7abc-8def-0123456789cc',
       workflowVersionId: '01912345-6789-7abc-8def-0123456789wv',
       workflowVersion: Object.assign(new WorkflowVersionEntity(), {
         version: 3,
@@ -128,7 +127,6 @@ describe('WebhookService', () => {
     );
 
   const createHarness = (
-    timeoutMs = 5000,
     transactionManager: EntityManager = manager,
     dataSourceManager: EntityManager = manager,
     connectorExecutionPort?: ConnectorExecutionPort,
@@ -150,16 +148,6 @@ describe('WebhookService', () => {
     const clientWebhookUrlResolver = {
       resolve: jest.fn(),
     } as unknown as ClientWebhookUrlResolver;
-    const configService = {
-      getOrThrow: jest.fn().mockImplementation((key: string) => {
-        if (key === 'CLIENT_WEBHOOK_TIMEOUT_MS') {
-          return timeoutMs;
-        }
-
-        throw new Error(`Unexpected config key: ${key}`);
-      }),
-    } as unknown as ConfigService<AppConfig, true>;
-
     const auditService = {
       logWebhook: jest.fn().mockResolvedValue(undefined),
     };
@@ -172,7 +160,6 @@ describe('WebhookService', () => {
         webhookRepository,
         clientWebhookUrlResolver,
         dataSource,
-        configService,
         webhookQueueService as never,
         callbackSignatureVerifier,
         connectorExecutionPort,
@@ -181,7 +168,6 @@ describe('WebhookService', () => {
       dataSource,
       webhookRepository,
       clientWebhookUrlResolver,
-      configService,
       webhookQueueService,
       transactionManager,
       auditService,
@@ -272,7 +258,7 @@ describe('WebhookService', () => {
   it('uses pre-mutation snapshot and root declaration in notifyError', async () => {
     const transactionManager = { id: 'transaction-manager' } as unknown as EntityManager;
     const dataSourceManager = { id: 'data-source-manager' } as unknown as EntityManager;
-    const harness = createHarness(5000, transactionManager, dataSourceManager);
+    const harness = createHarness(transactionManager, dataSourceManager);
     const onboarding = createOnboarding({
       status: 'awaiting_user',
       currentStep: 'capture_alias',
@@ -377,6 +363,7 @@ describe('WebhookService', () => {
       manager,
       expect.objectContaining({
         onboardingId: onboarding.id,
+        organizationId: onboarding.organizationId,
         eventType: WebhookEventType.ONBOARDING_STATE_CHANGED,
         endpointUrl: 'https://client.example/webhooks/onboarding/state-changed',
       }),
@@ -613,164 +600,6 @@ describe('WebhookService', () => {
     );
   });
 
-  it('propagates resend observation audit persistence failures', async () => {
-    const harness = createHarness();
-    (harness.webhookRepository.findById as jest.Mock).mockResolvedValue(null);
-    (harness.auditService.logWebhook as jest.Mock)
-      .mockRejectedValueOnce(new Error('audit failed'))
-      .mockRejectedValueOnce(new Error('audit failed'));
-
-    await expect(harness.service.resend('missing-id')).rejects.toThrow('audit failed');
-  });
-
-  it('throws when resending a missing outbox row', async () => {
-    const harness = createHarness();
-    (harness.webhookRepository.findById as jest.Mock).mockResolvedValue(null);
-
-    await expect(harness.service.resend('missing-id')).rejects.toBeInstanceOf(
-      WebhookOutboxNotFoundException,
-    );
-  });
-
-  it('skips resend for DELIVERED or SENDING outbox rows', async () => {
-    const harness = createHarness();
-    const deliveredPayload = createPayload();
-    const sendingPayload = createPayload();
-    (harness.webhookRepository.findById as jest.Mock).mockResolvedValueOnce({
-      id: 'delivered-id',
-      status: WebhookOutboxStatus.DELIVERED,
-      payload: deliveredPayload,
-    });
-    (harness.webhookRepository.findById as jest.Mock).mockResolvedValueOnce({
-      id: 'sending-id',
-      status: WebhookOutboxStatus.SENDING,
-      payload: sendingPayload,
-    });
-    const fetchSpy = jest.spyOn(globalThis, 'fetch');
-
-    await expect(harness.service.resend('delivered-id')).resolves.toBeUndefined();
-    await expect(harness.service.resend('sending-id')).resolves.toBeUndefined();
-
-    expect(harness.auditService.logWebhook).toHaveBeenCalledWith(
-      manager,
-      expect.objectContaining({
-        action: 'webhook.outbound_resend_requested',
-        resourceId: 'delivered-id',
-        metadata: { operation: 'resend', payload: deliveredPayload },
-      }),
-    );
-    expect(harness.auditService.logWebhook).toHaveBeenCalledWith(
-      manager,
-      expect.objectContaining({
-        action: 'webhook.outbound_resend_noop',
-        resourceId: 'delivered-id',
-        metadata: { outcome: 'already_delivered', payload: deliveredPayload },
-      }),
-    );
-    expect(harness.auditService.logWebhook).toHaveBeenCalledWith(
-      manager,
-      expect.objectContaining({
-        action: 'webhook.outbound_resend_requested',
-        resourceId: 'sending-id',
-        metadata: { operation: 'resend', payload: sendingPayload },
-      }),
-    );
-    expect(harness.auditService.logWebhook).toHaveBeenCalledWith(
-      manager,
-      expect.objectContaining({
-        action: 'webhook.outbound_resend_noop',
-        resourceId: 'sending-id',
-        metadata: { outcome: 'already_sending', payload: sendingPayload },
-      }),
-    );
-
-    expect(harness.webhookRepository.claimPendingForDelivery).not.toHaveBeenCalled();
-    expect(fetchSpy).not.toHaveBeenCalled();
-  });
-
-  it('queues a resend without claiming the outbox row in the API process', async () => {
-    const harness = createHarness();
-    const claimedEntry = {
-      id: '01912345-6789-7abc-8def-0123456789ac',
-      onboardingId: '01912345-6789-7abc-8def-0123456789aa',
-      eventType: WebhookEventType.ONBOARDING_STATE_CHANGED,
-      endpointUrl: 'https://client.example/webhooks/onboarding',
-      payload: createPayload(),
-      attempts: 1,
-    };
-    (harness.webhookRepository.findById as jest.Mock).mockResolvedValue({
-      id: claimedEntry.id,
-      status: WebhookOutboxStatus.PENDING,
-      onboardingId: claimedEntry.onboardingId,
-      eventType: claimedEntry.eventType,
-    });
-    await expect(
-      harness.service.resend('01912345-6789-7abc-8def-0123456789ac'),
-    ).resolves.toBeUndefined();
-
-    expect(harness.webhookQueueService.enqueue).toHaveBeenCalledWith(claimedEntry.id);
-    expect(harness.webhookRepository.claimPendingForDelivery).not.toHaveBeenCalled();
-  });
-
-  it('queues a PENDING row for worker delivery when resending', async () => {
-    const harness = createHarness();
-    const claimedEntry = {
-      id: '01912345-6789-7abc-8def-0123456789ac',
-      endpointUrl: 'https://client.example/webhooks/onboarding',
-      payload: createPayload(),
-    };
-    (harness.webhookRepository.findById as jest.Mock).mockResolvedValue({
-      id: '01912345-6789-7abc-8def-0123456789ac',
-      status: WebhookOutboxStatus.PENDING,
-    });
-    await expect(
-      harness.service.resend('01912345-6789-7abc-8def-0123456789ac'),
-    ).resolves.toBeUndefined();
-
-    expect(harness.webhookQueueService.enqueue).toHaveBeenCalledWith(claimedEntry.id);
-    expect(harness.webhookRepository.claimPendingForDelivery).not.toHaveBeenCalled();
-  });
-
-  it('queues a PENDING resend without attempting a claim', async () => {
-    const harness = createHarness();
-    const payload = createPayload();
-    (harness.webhookRepository.findById as jest.Mock).mockResolvedValue({
-      id: '01912345-6789-7abc-8def-0123456789ac',
-      status: WebhookOutboxStatus.PENDING,
-      payload,
-    });
-    await expect(
-      harness.service.resend('01912345-6789-7abc-8def-0123456789ac'),
-    ).resolves.toBeUndefined();
-
-    expect(harness.webhookQueueService.enqueue).toHaveBeenCalledWith(
-      '01912345-6789-7abc-8def-0123456789ac',
-    );
-    expect(harness.webhookRepository.markDeliveredFromSending).not.toHaveBeenCalled();
-  });
-
-  it('does not surface worker delivery failures from the resend request', async () => {
-    const harness = createHarness();
-    const claimedEntry = {
-      id: '01912345-6789-7abc-8def-0123456789ac',
-      onboardingId: '01912345-6789-7abc-8def-0123456789aa',
-      eventType: WebhookEventType.ONBOARDING_STATE_CHANGED,
-      endpointUrl: 'https://client.example/webhooks/onboarding',
-      payload: createPayload(),
-      attempts: 1,
-    };
-    (harness.webhookRepository.findById as jest.Mock).mockResolvedValue({
-      id: '01912345-6789-7abc-8def-0123456789ac',
-      status: WebhookOutboxStatus.PENDING,
-      payload: claimedEntry.payload,
-    });
-    await expect(
-      harness.service.resend('01912345-6789-7abc-8def-0123456789ac'),
-    ).resolves.toBeUndefined();
-    expect(harness.webhookQueueService.enqueue).toHaveBeenCalledWith(claimedEntry.id);
-    expect(harness.webhookRepository.finalizeFailedClaimFromSending).not.toHaveBeenCalled();
-  });
-
   describe('process', () => {
     it('delegates validation and mapping to the resolved adapter and returns the mapped callback result', async () => {
       const connectorExecutionPort = {
@@ -778,7 +607,7 @@ describe('WebhookService', () => {
         resume: jest.fn(),
         findAdapterById: jest.fn(),
       } as unknown as jest.Mocked<ConnectorExecutionPort>;
-      const harness = createHarness(5000, manager, manager, connectorExecutionPort);
+      const harness = createHarness(manager, manager, connectorExecutionPort);
       const mapCallbackResult = jest.fn().mockResolvedValue({
         onboardingId: 'onboarding-1',
         submittedData: { acceptedTerms: true },
@@ -833,7 +662,7 @@ describe('WebhookService', () => {
         resume: jest.fn(),
         findAdapterById: jest.fn(),
       } as unknown as jest.Mocked<ConnectorExecutionPort>;
-      const harness = createHarness(5000, manager, manager, connectorExecutionPort);
+      const harness = createHarness(manager, manager, connectorExecutionPort);
       const mapCallbackResult = jest.fn().mockResolvedValue({
         onboardingId: 'onboarding-1',
         submittedData: { acceptedTerms: true },
@@ -869,7 +698,7 @@ describe('WebhookService', () => {
         resume: jest.fn(),
         findAdapterById: jest.fn(),
       } as unknown as jest.Mocked<ConnectorExecutionPort>;
-      const harness = createHarness(5000, manager, manager, connectorExecutionPort);
+      const harness = createHarness(manager, manager, connectorExecutionPort);
 
       await expect(
         harness.service.process(manager, {
@@ -890,7 +719,7 @@ describe('WebhookService', () => {
           throw new Error('missing adapter');
         }),
       } as unknown as jest.Mocked<ConnectorExecutionPort>;
-      const harness = createHarness(5000, manager, manager, connectorExecutionPort);
+      const harness = createHarness(manager, manager, connectorExecutionPort);
 
       await expect(
         harness.service.process(manager, {
@@ -915,7 +744,7 @@ describe('WebhookService', () => {
           mapCallbackResult: jest.fn().mockRejectedValue(new Error('mapping blew up')),
         }),
       } as unknown as jest.Mocked<ConnectorExecutionPort>;
-      const harness = createHarness(5000, manager, manager, connectorExecutionPort);
+      const harness = createHarness(manager, manager, connectorExecutionPort);
 
       await expect(
         harness.service.process(manager, {
@@ -964,7 +793,6 @@ describe('WebhookService', () => {
         }),
       } as unknown as jest.Mocked<ConnectorExecutionPort>;
       const harness = createHarness(
-        5000,
         manager,
         manager,
         connectorExecutionPort,
@@ -1007,7 +835,6 @@ describe('WebhookService', () => {
         }),
       } as unknown as jest.Mocked<ConnectorExecutionPort>;
       const harness = createHarness(
-        5000,
         manager,
         manager,
         connectorExecutionPort,
@@ -1040,7 +867,7 @@ describe('WebhookService', () => {
           mapCallbackResult,
         }),
       } as unknown as jest.Mocked<ConnectorExecutionPort>;
-      const harness = createHarness(5000, manager, manager, connectorExecutionPort);
+      const harness = createHarness(manager, manager, connectorExecutionPort);
 
       await expect(
         harness.service.process(manager, {
@@ -1067,7 +894,7 @@ describe('WebhookService', () => {
           mapCallbackResult: jest.fn().mockRejectedValue(new Error('mapping blew up')),
         }),
       } as unknown as jest.Mocked<ConnectorExecutionPort>;
-      const harness = createHarness(5000, manager, manager, connectorExecutionPort);
+      const harness = createHarness(manager, manager, connectorExecutionPort);
       (harness.auditService.logWebhook as jest.Mock).mockRejectedValueOnce(
         new Error('audit failed'),
       );

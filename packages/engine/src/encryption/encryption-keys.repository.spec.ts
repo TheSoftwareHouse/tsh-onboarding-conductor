@@ -5,6 +5,7 @@ import {
   EncryptionKeysRepository,
   isActiveKeyConflict,
   ONBOARDINGS_SWEEP_SOURCE,
+  SIGNING_SECRETS_SWEEP_SOURCE,
   SWEEP_SOURCES,
 } from './encryption-keys.repository';
 import { EncryptionKeyEntity } from './entity/encryption-key.entity';
@@ -301,10 +302,11 @@ describe('EncryptionKeysRepository', () => {
 
       await sut.countSweepStatus(manager, 'key-2');
 
-      expect(query).toHaveBeenCalledTimes(3);
+      expect(query).toHaveBeenCalledTimes(4);
       const [onboardingsSql, onboardingsParams] = query.mock.calls[0];
       const [customersSql, customersParams] = query.mock.calls[1];
       const [auditSql, auditParams] = query.mock.calls[2];
+      const [signingSecretsSql] = query.mock.calls[3];
       expect(onboardingsSql).toContain('FROM onboardings');
       // One filter over both columns, so a row with two outstanding values counts once.
       expect(onboardingsSql).toContain(
@@ -323,6 +325,10 @@ describe('EncryptionKeysRepository', () => {
       expect(auditSql).toContain('FROM audit_log');
       expect(auditSql).toContain(
         "count(*) FILTER (WHERE (NOT (metadata ? '__tsh_enc'))) AS pending",
+      );
+      expect(signingSecretsSql).toContain('FROM organization_signing_secrets');
+      expect(signingSecretsSql).toContain(
+        "count(*) FILTER (WHERE (NOT (secret ? '__tsh_enc')) OR (NOT (previous_secret ? '__tsh_enc'))) AS pending",
       );
       expect(customersSql).not.toContain('IS DISTINCT FROM');
       expect(onboardingsSql).not.toContain('IS DISTINCT FROM');
@@ -521,6 +527,7 @@ describe('EncryptionKeysRepository', () => {
         ONBOARDINGS_SWEEP_SOURCE,
         CUSTOMERS_SWEEP_SOURCE,
         AUDIT_LOG_SWEEP_SOURCE,
+        SIGNING_SECRETS_SWEEP_SOURCE,
       ]);
       expect(AUDIT_LOG_SWEEP_SOURCE.movedColumns).toEqual(['before', 'after', 'metadata']);
       expect(ONBOARDINGS_SWEEP_SOURCE.movedColumns).toEqual([
@@ -529,11 +536,17 @@ describe('EncryptionKeysRepository', () => {
         'updatedAt',
       ]);
       expect(CUSTOMERS_SWEEP_SOURCE.movedColumns).toEqual(['documentExpiry', 'keptData']);
+      expect(SIGNING_SECRETS_SWEEP_SOURCE.movedColumns).toEqual([
+        'secret',
+        'previousSecret',
+        'updatedAt',
+      ]);
     });
 
     it('marks every sealed column an onboarding row can be written with on its own', () => {
       expect(ONBOARDINGS_SWEEP_SOURCE.markerColumns).toEqual(['context', 'document_expiry']);
       expect(CUSTOMERS_SWEEP_SOURCE.markerColumns).toEqual(['document_expiry', 'kept_data']);
+      expect(SIGNING_SECRETS_SWEEP_SOURCE.markerColumns).toEqual(['secret', 'previous_secret']);
     });
   });
 });

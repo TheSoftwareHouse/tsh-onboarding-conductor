@@ -2950,11 +2950,16 @@ describe('Audit transaction slice (e2e)', () => {
     const onboardingId = await seedAcceptedSubmitOnboarding();
     const webhookService = getApp().get(WebhookService);
     const workflow = await getApp().get(WorkflowRegistryService).getById('base', 1);
+    const [{ organization_id: organizationId }]: Array<{ organization_id: string }> =
+      await dataSource().query(`SELECT organization_id FROM onboardings WHERE id = $1`, [
+        onboardingId,
+      ]);
 
     await expect(
       webhookService.notify(
         {
           id: onboardingId,
+          organizationId,
           status: 'awaiting_user',
           currentStep: 'accept_terms',
           completedAt: null,
@@ -3010,146 +3015,6 @@ describe('Audit transaction slice (e2e)', () => {
       }),
     ]);
     expect(await readOutboxRows(onboardingId)).toHaveLength(0);
-  });
-
-  it('records outbound resend_requested and resend_not_found audit rows for a missing outbox id', async () => {
-    const webhookService = getApp().get(WebhookService);
-    const missingOutboxId = '01900000-0000-7000-8000-000000000099';
-
-    await expect(webhookService.resend(missingOutboxId)).rejects.toMatchObject({
-      response: {
-        code: 'CLIENT_WEBHOOK_OUTBOX_NOT_FOUND',
-        message: 'CLIENT_WEBHOOK_OUTBOX_NOT_FOUND',
-      },
-      status: 404,
-    });
-
-    const webhookRows = await readWebhookAuditRows(missingOutboxId);
-    expectExactAuditRow(
-      webhookRows.find((row) => row.action === 'webhook.outbound_resend_requested'),
-      {
-        action: 'webhook.outbound_resend_requested',
-        resourceType: 'client_webhook_outbox',
-        resourceId: missingOutboxId,
-        metadata: { operation: 'resend', payload: null },
-      },
-    );
-    expectExactAuditRow(
-      webhookRows.find((row) => row.action === 'webhook.outbound_resend_not_found'),
-      {
-        action: 'webhook.outbound_resend_not_found',
-        resourceType: 'client_webhook_outbox',
-        resourceId: missingOutboxId,
-        metadata: { outcome: 'not_found', payload: null },
-      },
-    );
-  });
-
-  it('records outbound resend_noop already_delivered when a delivered outbox row is resent', async () => {
-    const webhookService = getApp().get(WebhookService);
-    const onboardingId = await seedAcceptedSubmitOnboarding();
-
-    await request(getApp().getHttpServer())
-      .post(`/v1/onboardings/${onboardingId}/submit`)
-      .send({ acceptedTerms: true })
-      .expect((result) => expect([200, 201]).toContain(result.status));
-
-    const outboxRows = await readOutboxRows(onboardingId);
-    expect(outboxRows).toHaveLength(1);
-    await deliverOutbox(outboxRows[0].id);
-
-    await expect(webhookService.resend(outboxRows[0].id)).resolves.toBeUndefined();
-
-    const webhookRows = await readWebhookAuditRows(outboxRows[0].id);
-    expectExactAuditRow(
-      webhookRows.find((row) => row.action === 'webhook.outbound_resend_requested'),
-      {
-        action: 'webhook.outbound_resend_requested',
-        resourceType: 'client_webhook_outbox',
-        resourceId: outboxRows[0].id,
-        metadata: { operation: 'resend', payload: outboxRows[0].payload },
-      },
-    );
-    expectExactAuditRow(
-      webhookRows.find((row) => row.action === 'webhook.outbound_resend_noop'),
-      {
-        action: 'webhook.outbound_resend_noop',
-        resourceType: 'client_webhook_outbox',
-        resourceId: outboxRows[0].id,
-        metadata: { outcome: 'already_delivered', payload: outboxRows[0].payload },
-      },
-    );
-  });
-
-  it('records outbound resend_noop already_sending when a sending outbox row is resent', async () => {
-    const webhookService = getApp().get(WebhookService);
-    const onboardingId = await seedAcceptedSubmitOnboarding();
-
-    await request(getApp().getHttpServer())
-      .post(`/v1/onboardings/${onboardingId}/submit`)
-      .send({ acceptedTerms: true })
-      .expect((result) => expect([200, 201]).toContain(result.status));
-
-    const outboxRows = await readOutboxRows(onboardingId);
-    expect(outboxRows).toHaveLength(1);
-
-    await dataSource().query(
-      `UPDATE client_webhook_outbox
-        SET status = $2, delivered_at = $3, sending_started_at = CURRENT_TIMESTAMP
-       WHERE id = $1`,
-      [outboxRows[0].id, 'SENDING', null],
-    );
-
-    await expect(webhookService.resend(outboxRows[0].id)).resolves.toBeUndefined();
-
-    const webhookRows = await readWebhookAuditRows(outboxRows[0].id);
-    expectExactAuditRow(
-      webhookRows.find((row) => row.action === 'webhook.outbound_resend_requested'),
-      {
-        action: 'webhook.outbound_resend_requested',
-        resourceType: 'client_webhook_outbox',
-        resourceId: outboxRows[0].id,
-        metadata: { operation: 'resend', payload: outboxRows[0].payload },
-      },
-    );
-    expectExactAuditRow(
-      webhookRows.find((row) => row.action === 'webhook.outbound_resend_noop'),
-      {
-        action: 'webhook.outbound_resend_noop',
-        resourceType: 'client_webhook_outbox',
-        resourceId: outboxRows[0].id,
-        metadata: { outcome: 'already_sending', payload: outboxRows[0].payload },
-      },
-    );
-  });
-
-  it('queues a pending resend without claiming it in the API process', async () => {
-    const webhookService = getApp().get(WebhookService);
-    const onboardingId = await seedAcceptedSubmitOnboarding();
-
-    await request(getApp().getHttpServer())
-      .post(`/v1/onboardings/${onboardingId}/submit`)
-      .send({ acceptedTerms: true })
-      .expect((result) => expect([200, 201]).toContain(result.status));
-
-    const outboxRows = await readOutboxRows(onboardingId);
-    expect(outboxRows).toHaveLength(1);
-
-    await expect(webhookService.resend(outboxRows[0].id)).resolves.toBeUndefined();
-
-    const webhookRows = await readWebhookAuditRows(outboxRows[0].id);
-    expectExactAuditRow(
-      webhookRows.find((row) => row.action === 'webhook.outbound_resend_requested'),
-      {
-        action: 'webhook.outbound_resend_requested',
-        resourceType: 'client_webhook_outbox',
-        resourceId: outboxRows[0].id,
-        metadata: { operation: 'resend', payload: outboxRows[0].payload },
-      },
-    );
-    expect(
-      webhookRows.find((row) => row.action === 'webhook.outbound_resend_noop'),
-    ).toBeUndefined();
   });
 
   it('persists onboarding.rejected_attempt for unsupported manual review actions', async () => {

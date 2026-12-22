@@ -5,7 +5,7 @@ sidebar_label: Authentication
 description: Which routes need a credential, how the onboarding flow is keyed by an organisation API key, how an operator's session and permissions are checked, and how provider callbacks are verified.
 ---
 
-→ Three audiences, three postures. The onboarding flow requires an organisation API key from your backend, the admin surface requires an operator's session cookie and the permission its route names, and a provider callback is verified with the HMAC recipe its connector adapter declares.
+→ Three audiences, three postures. The onboarding flow requires an organisation API key from your backend, the admin surface requires an operator's session cookie and the permission its route names, and a provider callback is verified with the HMAC recipe its connector adapter declares. The engine's own notifications to your back end are signed too.
 
 ## The onboarding flow requires an organisation API key
 
@@ -212,3 +212,7 @@ The `NO_ORGANIZATION_ACCESS` body was captured on 2026-11-30 from `admin-auth.e2
 A refused callback answers `ASYNC_CALLBACK_SIGNATURE_INVALID` with one of two statuses: `401` when the caller is at fault (missing, malformed or mismatched signature, timestamp outside tolerance), `503` when the engine's own configuration is the gap (no signing secret stored, no callback recipe declared). The split matters because providers treat `401` as permanent and stop redelivering; `503` keeps their retry budget alive until an operator closes the gap.
 
 Providers that do not sign at all must be listed in `CONNECTOR_CALLBACK_UNSIGNED_TYPES` before production accepts their callbacks, and a listed connector deserves a network or source-address allowlist in front of the route.
+
+## Notifications to your back end are signed
+
+The webhooks the engine posts to `CLIENT_WEBHOOK_BASE_URL` and the `http_customer_data` post carry the Standard Webhooks headers `webhook-id`, `webhook-timestamp` and `webhook-signature`, made with your organisation's signing secret. An admin reveals and rotates the secret in the admin panel under Admin → API keys. [Verifying notifications](../guides/verifying-notifications) shows how to check a delivery and refuse an old one.

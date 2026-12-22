@@ -4772,6 +4772,321 @@
         ]
       }
     },
+    "/v1/admin/organization/signing-secret": {
+      "get": {
+        "description": "Never returns the secret value; use the reveal route for that.",
+        "operationId": "getSigningSecret",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "When the secret was created and rotated, and when the previous one stops signing.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SigningSecretResponseDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`ADMIN_SESSION_REQUIRED`: There is no valid admin session; sign in again.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ApiError"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "ADMIN_SESSION_REQUIRED"
+                          ]
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`ADMIN_ORIGIN_REFUSED`: A write sent from a page on another origin. The session cookie travels with any same-site request, so the origin is what tells the panel's own write from a forged one.\n\n`ADMIN_PERMISSION_MISSING`: The session is valid but neither the platform role nor the active organization grants the permission this route needs; signing in again cannot fix this.\n\n`ADMIN_PASSWORD_CHANGE_REQUIRED`: The operator signed in with a password they did not choose and must replace it before anything else.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ApiError"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "ADMIN_ORIGIN_REFUSED",
+                            "ADMIN_PERMISSION_MISSING",
+                            "ADMIN_PASSWORD_CHANGE_REQUIRED"
+                          ]
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`AUTH_UNAVAILABLE`: The auth store could not be reached, so the session was never judged. Retry.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ApiError"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "AUTH_UNAVAILABLE"
+                          ]
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "adminSession": []
+          }
+        ],
+        "summary": "Read the signing secret's metadata",
+        "tags": [
+          "Admin: signing secret"
+        ]
+      }
+    },
+    "/v1/admin/organization/signing-secret/reveal": {
+      "post": {
+        "description": "Returns the secret value. Each call is audited as `signing_secret.revealed`; the audit row never holds the value. The response is not cacheable.",
+        "operationId": "revealSigningSecret",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "The current secret and, while a rotation window is open, when it ends.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RevealedSigningSecretResponseDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`ADMIN_SESSION_REQUIRED`: There is no valid admin session; sign in again.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ApiError"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "ADMIN_SESSION_REQUIRED"
+                          ]
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`ADMIN_ORIGIN_REFUSED`: A write sent from a page on another origin. The session cookie travels with any same-site request, so the origin is what tells the panel's own write from a forged one.\n\n`ADMIN_PERMISSION_MISSING`: The session is valid but neither the platform role nor the active organization grants the permission this route needs; signing in again cannot fix this.\n\n`ADMIN_PASSWORD_CHANGE_REQUIRED`: The operator signed in with a password they did not choose and must replace it before anything else.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ApiError"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "ADMIN_ORIGIN_REFUSED",
+                            "ADMIN_PERMISSION_MISSING",
+                            "ADMIN_PASSWORD_CHANGE_REQUIRED"
+                          ]
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`AUTH_UNAVAILABLE`: The auth store could not be reached, so the session was never judged. Retry.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ApiError"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "AUTH_UNAVAILABLE"
+                          ]
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "adminSession": []
+          }
+        ],
+        "summary": "Reveal the signing secret",
+        "tags": [
+          "Admin: signing secret"
+        ]
+      }
+    },
+    "/v1/admin/organization/signing-secret/rotate": {
+      "post": {
+        "description": "Creates a new secret. The previous one keeps signing alongside it until `previousExpiresAt`, so receivers can switch without a gap. Rotating again while that window is open drops the oldest secret immediately. Audited as `signing_secret.rotated`.",
+        "operationId": "rotateSigningSecret",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "The metadata after the rotation.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SigningSecretResponseDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`ADMIN_SESSION_REQUIRED`: There is no valid admin session; sign in again.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ApiError"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "ADMIN_SESSION_REQUIRED"
+                          ]
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`ADMIN_ORIGIN_REFUSED`: A write sent from a page on another origin. The session cookie travels with any same-site request, so the origin is what tells the panel's own write from a forged one.\n\n`ADMIN_PERMISSION_MISSING`: The session is valid but neither the platform role nor the active organization grants the permission this route needs; signing in again cannot fix this.\n\n`ADMIN_PASSWORD_CHANGE_REQUIRED`: The operator signed in with a password they did not choose and must replace it before anything else.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ApiError"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "ADMIN_ORIGIN_REFUSED",
+                            "ADMIN_PERMISSION_MISSING",
+                            "ADMIN_PASSWORD_CHANGE_REQUIRED"
+                          ]
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`AUTH_UNAVAILABLE`: The auth store could not be reached, so the session was never judged. Retry.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ApiError"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "AUTH_UNAVAILABLE"
+                          ]
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "adminSession": []
+          }
+        ],
+        "summary": "Rotate the signing secret",
+        "tags": [
+          "Admin: signing secret"
+        ]
+      }
+    },
     "/v1/onboardings": {
       "post": {
         "description": "Creates an onboarding on the latest published revision of the workflow and enters its initial step. The response carries the id every other flow route is keyed by. Every agreement family the workflow declares is linked to it as pending, at that family's latest published version; a family with no published version refuses the start.",
@@ -9591,6 +9906,10 @@
       "description": "The organization's settings: read them, and change what a send-customer-data step keeps by default. Requires an operator session."
     },
     {
+      "name": "Admin: signing secret",
+      "description": "The secret that signs the organization's outbound notifications: read its metadata, reveal its value and rotate it. Revealing and rotating are audited. Requires an operator session."
+    },
+    {
       "name": "Admin: businesses",
       "description": "The organization's businesses: the page of them, one by id, and the onboardings of a business. Read only: a business is created by an onboarding. Requires an operator session."
     },
@@ -11532,6 +11851,63 @@
         },
         "required": [
           "settings"
+        ]
+      },
+      "SigningSecretResponseDto": {
+        "type": "object",
+        "properties": {
+          "createdAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When the secret was first created.",
+            "example": "2026-12-18T10:00:00.000Z"
+          },
+          "rotatedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When the secret was last rotated; `null` if it never was.",
+            "example": null
+          },
+          "previousExpiresAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When the previous secret stops signing, while a rotation window is open; otherwise `null`.",
+            "example": null
+          }
+        },
+        "required": [
+          "createdAt",
+          "rotatedAt",
+          "previousExpiresAt"
+        ]
+      },
+      "RevealedSigningSecretResponseDto": {
+        "type": "object",
+        "properties": {
+          "secret": {
+            "type": "string",
+            "description": "The secret that signs outbound notifications. Pass it to the Standard Webhooks library as given, including the `whsec_` prefix.",
+            "example": "whsec_MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw"
+          },
+          "previousExpiresAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When the previous secret stops signing, while a rotation window is open; otherwise `null`.",
+            "example": null
+          }
+        },
+        "required": [
+          "secret",
+          "previousExpiresAt"
         ]
       },
       "CreateOnboardingDto": {

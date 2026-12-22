@@ -612,24 +612,6 @@ describe('AuditService', () => {
         reason: 'delivery_failed',
       },
     },
-    {
-      action: 'webhook.outbound_resend_requested',
-      resourceType: 'client_webhook_outbox',
-      resourceId: 'outbox-46',
-      metadata: { operation: 'resend' },
-    },
-    {
-      action: 'webhook.outbound_resend_not_found',
-      resourceType: 'client_webhook_outbox',
-      resourceId: 'outbox-47',
-      metadata: { outcome: 'not_found' },
-    },
-    {
-      action: 'webhook.outbound_resend_noop',
-      resourceType: 'client_webhook_outbox',
-      resourceId: 'outbox-48',
-      metadata: { outcome: 'claim_lost' },
-    },
   ])(
     'writes webhook event $action with the approved actor defaults and null snapshots',
     async ({ action, resourceType, resourceId, metadata }) => {
@@ -1230,6 +1212,77 @@ describe('AuditService', () => {
       ).rejects.toThrow(/Unsupported organization settings audit action/);
 
       expect(dataSource.transaction).not.toHaveBeenCalled();
+    });
+
+    it('writes a signing-secret row with the system actor for created and the operator otherwise', async () => {
+      const { sut, repository, manager, dataSource } = createSut();
+
+      await sut.logSigningSecret(manager, {
+        action: 'signing_secret.created',
+        actorId: 'engine',
+        resourceId: 'org-1',
+        metadata: {},
+      });
+      await sut.logSigningSecret(manager, {
+        action: 'signing_secret.rotated',
+        actorId: 'operator-oid',
+        resourceId: 'org-1',
+        metadata: { previousExpiresAt: '2026-12-19T10:00:00.000Z' },
+      });
+
+      expect(dataSource.transaction).not.toHaveBeenCalled();
+
+      expect(repository.insert).toHaveBeenNthCalledWith(
+        1,
+        manager,
+        expect.objectContaining({
+          actorType: 'system',
+          actorId: 'engine',
+          action: 'signing_secret.created',
+          entryType: 'success',
+          resourceType: 'organization_signing_secret',
+          resourceId: 'org-1',
+          metadata: {},
+        }),
+      );
+      expect(repository.insert).toHaveBeenNthCalledWith(
+        2,
+        manager,
+        expect.objectContaining({
+          actorType: 'operator',
+          actorId: 'operator-oid',
+          action: 'signing_secret.rotated',
+          metadata: { previousExpiresAt: '2026-12-19T10:00:00.000Z' },
+        }),
+      );
+    });
+
+    it('filters a secret-like metadata key out of a signing-secret row', async () => {
+      const { sut, repository, manager } = createSut();
+
+      await sut.logSigningSecret(manager, {
+        action: 'signing_secret.revealed',
+        actorId: 'operator-oid',
+        resourceId: 'org-1',
+        metadata: { secret: 'whsec_leak', signature: 'v1,leak' } as never,
+      });
+
+      expect(repository.insert.mock.calls[0][1].metadata).toEqual({});
+    });
+
+    it('rejects an action outside the signing-secret allowlist', async () => {
+      const { sut, repository, manager } = createSut();
+
+      await expect(
+        sut.logSigningSecret(manager, {
+          action: 'signing_secret.invented',
+          actorId: 'operator-oid',
+          resourceId: 'org-1',
+          metadata: {},
+        } as never),
+      ).rejects.toThrow(/Unsupported signing secret audit action/);
+
+      expect(repository.insert).not.toHaveBeenCalled();
     });
 
     it('returns organization settings metadata through the list endpoint with smuggled keys stripped', async () => {

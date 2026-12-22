@@ -1,7 +1,11 @@
+import { createHash } from 'node:crypto';
 import { Logger } from '@nestjs/common';
 import type { ConfigService } from '@nestjs/config';
 import { DEFAULT_CONNECTOR_RETRY, type NormalizedWorkflowConnectorFallback } from '@tsh/ddl-schema';
+import { Webhook } from 'standardwebhooks';
 import type { AppConfig } from '../../../config/app.config';
+import { OutboundSigner } from '../../../signing-secrets/outbound-signer';
+import type { SigningSecretsService } from '../../../signing-secrets/signing-secrets.service';
 import { HttpConnectorConfigInvalidError } from '../../errors/http-connector-config-invalid.error';
 import { HttpConnectorRequestFailedError } from '../../errors/http-connector-request-failed.error';
 import type { ConnectorExecutionInput } from '../../ports/connector-adapter.port';
@@ -12,13 +16,29 @@ const SECRETS = JSON.stringify({
   kycProvider: { baseUrl: 'https://api.example.com', token: 'secret-token' },
 });
 
-const createConnector = (secrets: string = SECRETS): HttpRequestConnector => {
+const SIGNING_SECRET = `whsec_${Buffer.alloc(32, 1).toString('base64')}`;
+const OTHER_SECRET = `whsec_${Buffer.alloc(32, 2).toString('base64')}`;
+
+const createSigner = () => {
+  const signingSecrets = {
+    getOrCreateCurrent: jest
+      .fn()
+      .mockResolvedValue({ secret: SIGNING_SECRET, previousSecret: null, previousExpiresAt: null }),
+  } as unknown as jest.Mocked<SigningSecretsService>;
+
+  return { signingSecrets, signer: new OutboundSigner(signingSecrets) };
+};
+
+const createConnector = (
+  secrets: string = SECRETS,
+  signer: OutboundSigner = createSigner().signer,
+): HttpRequestConnector => {
   const configService = {
     get: jest.fn().mockReturnValue(secrets),
     getOrThrow: jest.fn().mockReturnValue(5000),
   } as unknown as ConfigService<AppConfig, true>;
 
-  return new HttpRequestConnector(configService);
+  return new HttpRequestConnector(configService, signer);
 };
 
 const createInput = (
@@ -27,6 +47,7 @@ const createInput = (
 ): ConnectorExecutionInput => ({
   declaration: { order: 1, config },
   execution: {
+    organizationId: 'organization-1',
     onboardingId: 'onboarding-1',
     stepName: 'collect_customer',
     customerId: null,
@@ -340,6 +361,7 @@ describe('HttpRequestConnector', () => {
           },
           {
             execution: {
+              organizationId: 'organization-1',
               onboardingId: 'onboarding-1',
               stepName: 'collect_customer',
               customerId: null,
@@ -366,6 +388,83 @@ describe('HttpRequestConnector', () => {
       expect(loggedMessages).toContain('method=POST');
       expect(loggedMessages).not.toContain('secret-token');
       expect(loggedMessages).not.toContain('https://api.example.com');
+    });
+  });
+  describe('signing', () => {
+    const signedConfig = {
+      request: {
+        method: 'POST',
+        url: 'https://client.example.com/customers',
+        body: { onboardingId: '{{execution.onboardingId}}' },
+        sign: true,
+      },
+    };
+
+    it('signs the exact body sent, with the step and the body hash as the webhook id', async () => {
+      fetchSpy.mockResolvedValue(jsonResponse(200));
+      const { signer, signingSecrets } = createSigner();
+
+      await createConnector(SECRETS, signer).execute(createInput(signedConfig));
+
+      const { init } = lastRequest();
+      const headers = Object.fromEntries(init.headers.entries());
+      expect(signingSecrets.getOrCreateCurrent).toHaveBeenCalledWith('organization-1');
+      const bodyHash = createHash('sha256')
+        .update(init.body as string)
+        .digest('hex');
+      expect(headers['webhook-id']).toBe(`onboarding-1:collect_customer:${bodyHash}`);
+      expect(() => new Webhook(SIGNING_SECRET).verify(init.body as string, headers)).not.toThrow();
+      expect(() => new Webhook(OTHER_SECRET).verify(init.body as string, headers)).toThrow();
+      expect(() =>
+        new Webhook(SIGNING_SECRET).verify(`${init.body as string} `, headers),
+      ).toThrow();
+    });
+
+    it('keeps the webhook id for the same body and changes it for another', async () => {
+      fetchSpy.mockResolvedValue(jsonResponse(200));
+      const connector = createConnector();
+      const webhookId = async (onboardingId: unknown): Promise<string | null> => {
+        await connector.execute(
+          createInput({
+            request: { ...signedConfig.request, body: { onboardingId } },
+          }),
+        );
+
+        return lastRequest().init.headers.get('webhook-id');
+      };
+
+      const first = await webhookId('first');
+
+      expect(await webhookId('first')).toBe(first);
+      expect(await webhookId('second')).not.toBe(first);
+    });
+
+    it('sends no signature headers and reads no secret when sign is not set', async () => {
+      fetchSpy.mockResolvedValue(jsonResponse(200));
+      const { signer, signingSecrets } = createSigner();
+
+      await createConnector(SECRETS, signer).execute(createInput(fullConfig));
+
+      const { init } = lastRequest();
+      expect(signingSecrets.getOrCreateCurrent).not.toHaveBeenCalled();
+      expect(init.headers.has('webhook-id')).toBe(false);
+      expect(init.headers.has('webhook-timestamp')).toBe(false);
+      expect(init.headers.has('webhook-signature')).toBe(false);
+    });
+
+    it('makes no request and keeps the cause out of the error when signing fails', async () => {
+      const { signer, signingSecrets } = createSigner();
+      signingSecrets.getOrCreateCurrent.mockRejectedValue(new Error('signing store down'));
+      fetchSpy.mockClear();
+
+      const failure = await createConnector(SECRETS, signer)
+        .execute(createInput(signedConfig))
+        .catch((error: unknown) => error);
+
+      expect(failure).toBeInstanceOf(HttpConnectorRequestFailedError);
+      expect((failure as Error).message).toContain('request could not be signed');
+      expect((failure as Error).message).not.toContain('signing store down');
+      expect(fetchSpy).not.toHaveBeenCalled();
     });
   });
 });

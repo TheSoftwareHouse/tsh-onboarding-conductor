@@ -3,10 +3,19 @@ import { ConfigService } from '@nestjs/config';
 import { DataSource, EntityManager } from 'typeorm';
 import { AuditService } from '../../audit/audit.service';
 import { AppConfig } from '../../config/app.config';
-import { WebhookOutboxStatus } from '../entity/webhook-outbox.entity';
+import { WebhookOutboxEntity, WebhookOutboxStatus } from '../entity/webhook-outbox.entity';
 import { WebhookDeliveryFailedException } from '../errors/webhook-delivery-failed.exception';
+import { WebhookSigningFailedError } from '../errors/webhook-signing-failed.error';
+import { OutboundSigner } from '../../signing-secrets/outbound-signer';
 import { WebhookEventPayload } from '../webhook-event';
 import { WebhookRepository } from '../webhook.repository';
+
+/**
+ * Why an attempt failed, on its `webhook.outbound_delivery_failed` row. `signing` means nothing was
+ * sent, so a key problem on our side does not read as the client's endpoint being down, and the
+ * attempt is given back instead of counting towards `max_attempts`.
+ */
+type DeliveryFailureReason = 'delivery_failed' | 'signing';
 
 @Injectable()
 export class HttpDeliveryService {
@@ -17,6 +26,7 @@ export class HttpDeliveryService {
     private readonly webhookRepository: WebhookRepository,
     private readonly dataSource: DataSource,
     private readonly configService: ConfigService<AppConfig, true>,
+    private readonly outboundSigner: OutboundSigner,
     @Optional() private readonly auditService?: AuditService,
   ) {
     this.timeoutMs = this.configService.getOrThrow<number>('CLIENT_WEBHOOK_TIMEOUT_MS');
@@ -53,14 +63,18 @@ export class HttpDeliveryService {
     }
 
     try {
-      await this.deliverHttp(claimedEntry.endpointUrl, claimedEntry.payload);
-    } catch {
-      const finalized = await this.finalizeFailedDelivery(claimedEntry.id, {
-        onboardingId: claimedEntry.onboardingId,
-        eventType: claimedEntry.eventType,
-        attempt: claimedEntry.attempts,
-        payload: claimedEntry.payload,
-      });
+      await this.deliverHttp(claimedEntry);
+    } catch (error) {
+      const finalized = await this.finalizeFailedDelivery(
+        claimedEntry.id,
+        {
+          onboardingId: claimedEntry.onboardingId,
+          eventType: claimedEntry.eventType,
+          attempt: claimedEntry.attempts,
+          payload: claimedEntry.payload,
+        },
+        error instanceof WebhookSigningFailedError ? 'signing' : 'delivery_failed',
+      );
       if (!finalized) {
         return;
       }
@@ -75,14 +89,21 @@ export class HttpDeliveryService {
     });
   }
 
-  private async deliverHttp(endpointUrl: string, payload: WebhookEventPayload): Promise<void> {
-    const response = await fetch(endpointUrl, {
+  private async deliverHttp(entry: WebhookOutboxEntity): Promise<void> {
+    const body = JSON.stringify(entry.payload);
+    const signatureHeaders = await this.outboundSigner
+      .sign(entry.organizationId, entry.payload.event.id, body)
+      .catch(() => {
+        throw new WebhookSigningFailedError();
+      });
+    const response = await fetch(entry.endpointUrl, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        'X-Webhook-Event-Id': payload.event.id,
+        'X-Webhook-Event-Id': entry.payload.event.id,
+        ...signatureHeaders,
       },
-      body: JSON.stringify(payload),
+      body,
       signal: AbortSignal.timeout(this.timeoutMs),
     });
 
@@ -155,9 +176,13 @@ export class HttpDeliveryService {
       attempt: number;
       payload: WebhookEventPayload;
     },
+    reason: DeliveryFailureReason,
   ): Promise<boolean> {
     const finalizedEntry = await this.dataSource.transaction(async (manager) => {
-      const entry = await this.webhookRepository.finalizeFailedClaimFromSending(manager, outboxId);
+      const entry =
+        reason === 'signing'
+          ? await this.webhookRepository.releaseClaimAfterSigningFailure(manager, outboxId)
+          : await this.webhookRepository.finalizeFailedClaimFromSending(manager, outboxId);
       if (entry) {
         await this.auditService?.logWebhook(manager, {
           action: 'webhook.outbound_delivery_failed',
@@ -166,7 +191,7 @@ export class HttpDeliveryService {
           metadata: {
             ...context,
             status: entry.status.toLowerCase(),
-            reason: 'delivery_failed',
+            reason,
           },
         });
       }

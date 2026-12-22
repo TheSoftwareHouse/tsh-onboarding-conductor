@@ -4,6 +4,7 @@ import { CustomerEntity } from '../customers/entity/customer.entity';
 import { isUniqueViolation } from '../database/unique-violation';
 import type { EncryptionKeyRotationInterval } from './encryption-key-rotation';
 import { OnboardingEntity } from '../onboardings/entity/onboarding.entity';
+import { OrganizationSigningSecretEntity } from '../signing-secrets/entity/organization-signing-secret.entity';
 import { EncryptionKeyEntity } from './entity/encryption-key.entity';
 
 /**
@@ -45,9 +46,13 @@ export interface SweepTarget {
  * named with its current value so it is left as it was.
  */
 export interface SweepSource {
-  readonly table: 'onboardings' | 'audit_log' | 'customers';
+  readonly table: 'onboardings' | 'audit_log' | 'customers' | 'organization_signing_secrets';
   readonly markerColumns: readonly string[];
-  readonly entity: typeof OnboardingEntity | typeof AuditLogEntity | typeof CustomerEntity;
+  readonly entity:
+    | typeof OnboardingEntity
+    | typeof AuditLogEntity
+    | typeof CustomerEntity
+    | typeof OrganizationSigningSecretEntity;
   readonly movedColumns: readonly string[];
 }
 
@@ -86,10 +91,23 @@ export const AUDIT_LOG_SWEEP_SOURCE: SweepSource = {
   movedColumns: ['before', 'after', 'metadata'],
 };
 
+/**
+ * `previous_secret` is nullable and written independently of `secret` (a rotation moves one into
+ * the other, an unrotated row holds none), so each has its own marker. `updatedAt` is named so the
+ * sweep's `update` leaves it as it was.
+ */
+export const SIGNING_SECRETS_SWEEP_SOURCE: SweepSource = {
+  table: 'organization_signing_secrets',
+  markerColumns: ['secret', 'previous_secret'],
+  entity: OrganizationSigningSecretEntity,
+  movedColumns: ['secret', 'previousSecret', 'updatedAt'],
+};
+
 export const SWEEP_SOURCES: readonly SweepSource[] = [
   ONBOARDINGS_SWEEP_SOURCE,
   CUSTOMERS_SWEEP_SOURCE,
   AUDIT_LOG_SWEEP_SOURCE,
+  SIGNING_SECRETS_SWEEP_SOURCE,
 ];
 
 /** The partial unique index (migration `0024`) that admits at most one `deleted_at IS NULL` row. */

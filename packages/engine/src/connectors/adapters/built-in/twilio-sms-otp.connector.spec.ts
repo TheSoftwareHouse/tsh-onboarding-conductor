@@ -77,6 +77,7 @@ const createConnector = (settingsService = createSettingsService().service) => {
 const send = (): ConnectorExecutionInput => ({
   declaration: { order: 0, config: { operation: 'send', channel: 'sms' } },
   execution: {
+    organizationId: 'organization-1',
     onboardingId: 'onb-1',
     stepName: 'send_code',
     customerId: null,

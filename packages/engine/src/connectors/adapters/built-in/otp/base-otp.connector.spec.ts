@@ -87,6 +87,7 @@ const input = (
 ): ConnectorExecutionInput => ({
   declaration: { order: 0, config: { operation, channel } },
   execution: {
+    organizationId: 'organization-1',
     onboardingId: ONBOARDING_ID,
     stepName: 'verify',
     customerId: null,

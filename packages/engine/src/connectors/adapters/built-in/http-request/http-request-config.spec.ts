@@ -25,6 +25,7 @@ describe('parseHttpConnectorConfig', () => {
         query: { locale: 'en', onboarding: '{{execution.onboardingId}}' },
         body: { email: '{{payload.customerEmail}}', age: '{{payload.customerAge}}' },
         timeoutMs: 2500,
+        sign: true,
       },
       response: { errorsPath: 'data.fieldErrors', errorStatuses: [401, 403] },
     });
@@ -37,6 +38,7 @@ describe('parseHttpConnectorConfig', () => {
         query: { locale: 'en', onboarding: '{{execution.onboardingId}}' },
         body: { email: '{{payload.customerEmail}}', age: '{{payload.customerAge}}' },
         timeoutMs: 2500,
+        sign: true,
       },
       response: { errorsPath: 'data.fieldErrors', errorStatuses: [401, 403] },
     });
@@ -62,6 +64,7 @@ describe('parseHttpConnectorConfig', () => {
     expect(config.request.query).toEqual({});
     expect(config.request.body).toBeUndefined();
     expect(config.request.timeoutMs).toBeUndefined();
+    expect(config.request.sign).toBe(false);
     expect(config.response).toEqual({ errorsPath: 'errors', errorStatuses: [] });
   });
 
@@ -122,6 +125,48 @@ describe('parseHttpConnectorConfig', () => {
     expect(() =>
       parse({ request: { method: 'DELETE', url: 'https://a.example.com', body: {} } }),
     ).toThrow('request.body is not allowed for method DELETE');
+  });
+
+  it('rejects a non-boolean sign', () => {
+    expect(() =>
+      parse({ request: { method: 'POST', url: 'https://a.example.com', sign: 'yes' } }),
+    ).toThrow('request.sign must be a boolean');
+  });
+
+  it('rejects sign on a bodyless method', () => {
+    expect(() =>
+      parse({ request: { method: 'GET', url: 'https://a.example.com', sign: true } }),
+    ).toThrow('request.sign is not allowed for method GET');
+    expect(() =>
+      parse({ request: { method: 'DELETE', url: 'https://a.example.com', sign: true } }),
+    ).toThrow('request.sign is not allowed for method DELETE');
+  });
+
+  it('rejects a declared signature header, in any case, on a signed request', () => {
+    expect(() =>
+      parse({
+        request: {
+          method: 'POST',
+          url: 'https://a.example.com',
+          headers: { 'Webhook-Signature': 'v1,forged', 'webhook-id': 'mine' },
+          sign: true,
+        },
+      }),
+    ).toThrow(
+      'request.headers must not set webhook-id, webhook-signature when request.sign is true',
+    );
+  });
+
+  it('leaves the signature headers to the author on an unsigned request', () => {
+    expect(() =>
+      parse({
+        request: {
+          method: 'POST',
+          url: 'https://a.example.com',
+          headers: { 'webhook-id': 'mine' },
+        },
+      }),
+    ).not.toThrow();
   });
 
   it('rejects non-string header and query values', () => {

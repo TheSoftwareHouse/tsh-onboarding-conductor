@@ -6,6 +6,7 @@ import { NestExpressApplication } from '@nestjs/platform-express';
 import { Test } from '@nestjs/testing';
 import { Queue } from 'bullmq';
 import Redis from 'ioredis';
+import { Webhook } from 'standardwebhooks';
 import request from 'supertest';
 import { DataSource } from 'typeorm';
 import {
@@ -17,6 +18,7 @@ import { AppMode } from '../src/config/app.config';
 import { OnboardingEntity } from '../src/onboardings/entity/onboarding.entity';
 import { AuditService } from '../src/audit/audit.service';
 import { HttpDeliveryService } from '../src/webhook/delivery/http-delivery.service';
+import { SigningSecretsService } from '../src/signing-secrets/signing-secrets.service';
 import { WebhookOutboxStatus } from '../src/webhook/entity/webhook-outbox.entity';
 import { RetryService } from '../src/webhook/retry.service';
 import { WebhookQueueService } from '../src/webhook/webhook-queue.service';
@@ -29,6 +31,7 @@ type CapturedRequest = {
   path: string;
   headers: Record<string, string | string[] | undefined>;
   body: unknown;
+  rawBody: string;
 };
 
 type OutboxRow = {
@@ -114,6 +117,7 @@ describe('Webhook outbox queue integration', () => {
           path: new URL(request.url ?? '/', 'http://127.0.0.1').pathname,
           headers: request.headers,
           body,
+          rawBody,
         });
 
         if (responseMode === 'failure') {
@@ -349,6 +353,7 @@ describe('Webhook outbox queue integration', () => {
       `INSERT INTO client_webhook_outbox (
          id,
          onboarding_id,
+         organization_id,
          event_type,
          endpoint_url,
          payload,
@@ -363,7 +368,7 @@ describe('Webhook outbox queue integration', () => {
          created_at,
          updated_at,
          delivered_at
-       ) VALUES ($1, $2, $3, $4, $5::jsonb, $6, $7, $8, $9, $10, $11, $12, $13, NOW(), NOW(), $14)`,
+       ) VALUES ($1, $2, (SELECT organization_id FROM onboardings WHERE id = $2), $3, $4, $5::jsonb, $6, $7, $8, $9, $10, $11, $12, $13, NOW(), NOW(), $14)`,
       [
         id,
         params.onboardingId,
@@ -603,9 +608,28 @@ describe('Webhook outbox queue integration', () => {
           body: payload,
           headers: expect.objectContaining({
             'x-webhook-event-id': payload.event.id,
+            'webhook-id': payload.event.id,
+            'webhook-timestamp': expect.stringMatching(/^\d+$/),
+            'webhook-signature': expect.stringMatching(/^v1,\S+$/),
           }),
         }),
       );
+
+      // The three headers verify against the organization's secret, as a receiver would check them.
+      const [{ organization_id: organizationId }] = await dataSource().query(
+        'SELECT organization_id FROM onboardings WHERE id = $1',
+        [onboardingId],
+      );
+      const { secret } = await app!.get(SigningSecretsService).getOrCreateCurrent(organizationId);
+      const { headers, rawBody } = capturedRequests[0];
+
+      expect(() =>
+        new Webhook(secret).verify(rawBody, {
+          'webhook-id': headers['webhook-id'] as string,
+          'webhook-timestamp': headers['webhook-timestamp'] as string,
+          'webhook-signature': headers['webhook-signature'] as string,
+        }),
+      ).not.toThrow();
     },
   );
 

@@ -54,15 +54,18 @@ One `POST` with `Content-Type: application/json`:
 ```http
 POST /onboarding/customers
 Content-Type: application/json
-Idempotency-Key: 01a2408b-90f8-7642-929a-ee9cd223e070:send_customer
+Idempotency-Key: 01a297c8-bcb9-74b7-ad10-98d03fb8a871:send_customer
+webhook-id: 01a297c8-bcb9-74b7-ad10-98d03fb8a871:send_customer:<SHA-256 of the body>
+webhook-timestamp: 1797842845
+webhook-signature: v1,<base64 signature>
 Authorization: Bearer <token>
 ```
 
 ```json
 {
-  "onboardingId": "01a2408b-90f8-7642-929a-ee9cd223e070",
-  "customerId": "01a2408b-9159-759c-8f61-0b16e4bb0098",
-  "externalId": "crm-4711",
+  "onboardingId": "01a297c8-bcb9-74b7-ad10-98d03fb8a871",
+  "customerId": "01a297c8-bd39-73ca-af67-9d849935adcf",
+  "externalId": "crm-4712",
   "data": {
     "email": "jan.kowalski@example.com",
     "firstName": "Jan",
@@ -71,7 +74,9 @@ Authorization: Bearer <token>
 }
 ```
 
-The ids differ on every run. `externalId` is `null` when the onboarding started without one, and `Authorization` is present only when you set `authorizationHeader`. `Idempotency-Key` is `<onboardingId>:<step name>`. The request is not signed, and redirects are not followed.
+The ids differ on every run. `externalId` is `null` when the onboarding started without one, and `Authorization` is present only when you set `authorizationHeader`. `Idempotency-Key` is `<onboardingId>:<step name>`. Redirects are not followed.
+
+The request is signed. It carries `webhook-id` (the `Idempotency-Key` followed by `:` and the SHA-256 of the body, so it changes when the step sends corrected data), `webhook-timestamp` and `webhook-signature`, made with your organisation's signing secret. [Verifying notifications](./verifying-notifications.md) shows how to check them and to refuse an old request.
 
 Answer with any `2xx` once you have stored the data. Anything else is a failed delivery: a `3xx`, `4xx` or `5xx`, a connection error, or no answer within `HTTP_CONNECTOR_TIMEOUT_MS`.
 
@@ -94,7 +99,7 @@ The step's retry and fallback policy runs first, as for any connector. When it g
 
 A BFF or front end that receives this `502` on a `send-customer-data` step should treat it as "try again": submit the same step again with `{}`, after a pause. Do not show the person an error about their own data, and do not treat the onboarding as failed. Once your endpoint answers `2xx`, the resubmit moves the onboarding on, and your endpoint sees the same `Idempotency-Key` it saw before.
 
-The operator sees the failure in the activity log as `customer_data.delivery_failed`, with the step, the connector, the reason (`timeout`, `network` or `status`) and, for `status`, the response status. It never carries a field value, the URL, the bucket or key, or your response. An acknowledged delivery leaves a `customer_data.delivered` row and a record with its time.
+The operator sees the failure in the activity log as `customer_data.delivery_failed`, with the step, the connector, the reason (`timeout`, `network`, `status` or `signing`) and, for `status`, the response status. It never carries a field value, the URL, the bucket or key, or your response. An acknowledged delivery leaves a `customer_data.delivered` row and a record with its time.
 
 ## Write a file instead
 
@@ -227,4 +232,5 @@ An operator sees `customer_data.local_record_dropped` in the activity log, and t
 ## Where to go next
 
 - The [API reference](/api) describes the submit route and its `502`.
+- [Verifying notifications](./verifying-notifications.md) checks that a delivery came from the Conductor.
 - [Announcing a new customer](./announcing-a-new-customer.md) sends only the ids, with an `http-call` step.

@@ -53,6 +53,7 @@ const createInput = (
 ): ConnectorExecutionInput => ({
   declaration: { order: 1, config: {} },
   execution: {
+    organizationId: 'organization-1',
     onboardingId: ONBOARDING_ID,
     stepName: 'kyc',
     customerId: null,

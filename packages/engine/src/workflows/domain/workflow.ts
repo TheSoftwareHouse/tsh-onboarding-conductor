@@ -56,6 +56,7 @@ export type WorkflowEvaluationInput = {
   currentStep: string | null | undefined;
   submittedData: unknown;
   onboardingContext: Readonly<Record<string, unknown>>;
+  organizationId: string;
   onboardingId: string;
   customerId: string | null;
   customerExternalId: string | null;
@@ -444,6 +445,7 @@ export class Workflow {
       input.onboardingContext,
       transitionContext,
       {
+        organizationId: input.organizationId,
         onboardingId: input.onboardingId,
         customerId: input.customerId,
         customerExternalId: input.customerExternalId,

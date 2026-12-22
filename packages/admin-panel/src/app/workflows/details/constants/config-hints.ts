@@ -46,6 +46,7 @@ const CONFIG_HINTS: Readonly<Record<HintOwner, Readonly<Record<string, MemberHin
       request:
         'Values can use {{payload.key}}, {{secrets.alias.key}}, {{execution.onboardingId}}, {{execution.stepName}}; names cannot.',
       errorsPath: 'Where the response lists field errors; by default, errors.',
+      sign: 'Signs the request with the organization secret; only for your own endpoint.',
       fieldMapping: 'Only to fill a placeholder from another field: placeholder → field.',
     },
     [STEP_TYPE.sendCustomerData]: {

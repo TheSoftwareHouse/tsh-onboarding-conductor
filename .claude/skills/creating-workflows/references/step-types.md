@@ -295,14 +295,16 @@ What the `notify` adapters demand of the binding differs, and is not derivable f
 
 ## `http-call`'s request template
 
-`config.request` is `{ method, url, headers?, query?, body?, timeoutMs? }` and `config.response` is
+`config.request` is `{ method, url, headers?, query?, body?, timeoutMs?, sign? }` and `config.response` is
 `{ errorsPath?, errorStatuses? }` (`errorStatuses` takes 4xx codes only). `config.fieldMapping`
 renames the source field behind a `{{payload.<key>}}`; every placeholder the request references
 becomes a mapping key on its own, so a placeholder with no source fails at load. Placeholders come from exactly three namespaces —
 `{{payload.<key>}}` (a `fieldMapping` key on this step), `{{secrets.<alias>.<key>}}` (an entry of
 `HTTP_CONNECTOR_SECRETS`, checked at load) and `{{execution.onboardingId}}` /
 `{{execution.stepName}}`. There is deliberately no `context` namespace: everything sent to a third
-party is declared on the step.
+party is declared on the step. `sign: true` signs the request with the organisation's secret, as a
+notification; set it only for a call to the organisation's own back end (never a provider), never on
+`GET`/`DELETE`, and never beside a declared `webhook-*` header.
 
 **Omit `config.fieldMapping` in the normal case.** Every `{{payload.<key>}}` the request references
 becomes a mapping key on its own, resolved to the contract field of the same name — the built-in

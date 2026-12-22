@@ -17,6 +17,7 @@ import type { VerificationDetail, VerificationImageContent } from './verificatio
  * the same way.
  */
 export type ConnectorExecutionContext = Readonly<{
+  organizationId: string;
   onboardingId: string;
   stepName: string;
   customerId: string | null;

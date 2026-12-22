@@ -616,26 +616,36 @@ describe('Data encryption (e2e)', () => {
         'the sweep to catch up',
       );
 
-      // `total` counts a customer only when they hold an expiry or kept data. Both counts come from one
+      // `total` counts a customer only when they hold an expiry or kept data, and a signing secret
+      // only when it holds a current or previous secret. Both counts come from one
       // snapshot, so writes that land meanwhile cannot skew the comparison.
       await dataSource().transaction('REPEATABLE READ', async (manager) => {
         const { total } = await getApp()
           .get(EncryptionKeysRepository)
           .countSweepStatus(manager, activeKeyId);
         const [counts] = await manager.query<
-          Array<{ onboardings: string; audit_rows: string; customers_with_data: string }>
+          Array<{
+            onboardings: string;
+            audit_rows: string;
+            customers_with_data: string;
+            signing_secrets_with_data: string;
+          }>
         >(
           `SELECT (SELECT count(*) FROM onboardings) AS onboardings,
                   (SELECT count(*) FROM audit_log) AS audit_rows,
                   (SELECT count(*) FROM customers
                     WHERE document_expiry IS NOT NULL OR kept_data IS NOT NULL)
-                    AS customers_with_data`,
+                    AS customers_with_data,
+                  (SELECT count(*) FROM organization_signing_secrets
+                    WHERE secret IS NOT NULL OR previous_secret IS NOT NULL)
+                    AS signing_secrets_with_data`,
         );
 
         expect(total).toBe(
           Number(counts.onboardings) +
             Number(counts.audit_rows) +
-            Number(counts.customers_with_data),
+            Number(counts.customers_with_data) +
+            Number(counts.signing_secrets_with_data),
         );
       });
 

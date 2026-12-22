@@ -77,6 +77,7 @@ describe('WebhookRepository', () => {
     const before = Date.now();
     const result = await harness.sut.createPending(harness.manager, {
       onboardingId: '01912345-6789-7abc-8def-0123456789aa',
+      organizationId: '01912345-6789-7abc-8def-0123456789cc',
       eventType: WebhookEventType.ONBOARDING_STATE_CHANGED,
       endpointUrl: 'https://client.example/webhooks/onboarding',
       payload: createPayload(),
@@ -86,6 +87,7 @@ describe('WebhookRepository', () => {
     expect(harness.manager.getRepository).toHaveBeenCalledWith(WebhookOutboxEntity);
     expect(harness.repositoryMock.create).toHaveBeenCalledWith(
       expect.objectContaining({
+        organizationId: '01912345-6789-7abc-8def-0123456789cc',
         id: expect.stringMatching(
           /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/,
         ),
@@ -340,6 +342,48 @@ describe('WebhookRepository', () => {
     );
     expect(result).toEqual(
       expect.objectContaining({ id: claimedRaw.id, status: claimedRaw.status }),
+    );
+  });
+
+  it('releases a claim that could not be signed back to pending without spending its attempt', async () => {
+    const harness = createHarness();
+    const releasedRaw = {
+      id: '01912345-6789-7abc-8def-0123456789ac',
+      status: WebhookOutboxStatus.PENDING,
+      attempts: 4,
+      max_attempts: 5,
+      base_delay_ms: 5000,
+      backoff_multiplier: 2,
+      max_backoff_ms: 300000,
+      next_delivery_at: new Date('2026-07-21T10:05:00.000Z'),
+      sending_started_at: null,
+      delivered_at: null,
+    };
+    (harness.queryBuilderMock.execute as jest.Mock).mockResolvedValue({ raw: [releasedRaw] });
+
+    const result = await harness.sut.releaseClaimAfterSigningFailure(
+      harness.manager,
+      releasedRaw.id,
+    );
+
+    const set = (harness.queryBuilderMock.set as jest.Mock).mock.calls[0][0];
+    expect(set).toEqual(
+      expect.objectContaining({
+        status: WebhookOutboxStatus.PENDING,
+        sendingStartedAt: null,
+        deliveredAt: null,
+      }),
+    );
+    expect(set.attempts()).toBe('attempts - 1');
+    expect(set.nextDeliveryAt()).toBe(
+      "CURRENT_TIMESTAMP + max_backoff_ms * INTERVAL '1 millisecond'",
+    );
+    expect(harness.queryBuilderMock.andWhere).toHaveBeenCalledWith('status = :status', {
+      status: WebhookOutboxStatus.SENDING,
+    });
+    expect(harness.repositoryMock.findOne).not.toHaveBeenCalled();
+    expect(result).toEqual(
+      expect.objectContaining({ id: releasedRaw.id, status: WebhookOutboxStatus.PENDING }),
     );
   });
 

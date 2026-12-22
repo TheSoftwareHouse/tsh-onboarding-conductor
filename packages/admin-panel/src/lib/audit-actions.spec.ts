@@ -5,7 +5,6 @@ describe('isFailureAuditAction', () => {
   it.each([
     'webhook.outbound_delivery_failed',
     'webhook.inbound_callback_rejected',
-    'webhook.outbound_resend_not_found',
     'auth.role_missing',
     'auth.token_rejected',
     'auth.session_missing',

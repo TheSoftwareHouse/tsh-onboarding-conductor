@@ -3,8 +3,13 @@ import { APP_URL, MANAGER_EMAIL, SWITCHER_EMAIL, signInWithTwoFactor } from './a
 
 const SETTING_LABEL = 'When customer data is sent on';
 
+/**
+ * Opens the page through the sidebar rather than `page.goto`: the link only renders once sign-in
+ * has finished, whereas a goto straight after the two-factor step could abort the verify request
+ * still in flight and land on the sign-in screen.
+ */
 async function openOrganization(page: Page) {
-  await page.goto(`${APP_URL}/organization`);
+  await page.getByRole('link', { name: 'Organization', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Customer data', level: 2 })).toBeVisible();
 }
 

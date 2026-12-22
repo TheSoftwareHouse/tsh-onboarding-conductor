@@ -549,6 +549,7 @@ export class OnboardingsService {
           currentStep: onboarding.currentStep,
           submittedData,
           onboardingContext: onboarding.context,
+          organizationId: onboarding.organizationId,
           onboardingId: onboarding.id,
           onboardingScores: onboarding.scores,
           customerId: onboarding.customerId,

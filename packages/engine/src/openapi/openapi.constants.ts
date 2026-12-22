@@ -89,6 +89,13 @@ export const API_TAGS = {
       "The organization's settings: read them, and change what a send-customer-data step keeps " +
       'by default. Requires an operator session.',
   },
+  adminSigningSecret: {
+    name: 'Admin: signing secret',
+    description:
+      "The secret that signs the organization's outbound notifications: read its metadata, " +
+      'reveal its value and rotate it. Revealing and rotating are audited. Requires an ' +
+      'operator session.',
+  },
   adminBusinesses: {
     name: 'Admin: businesses',
     description:
