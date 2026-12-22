@@ -2911,7 +2911,9 @@ organisation's secret and sends it with `webhook-id` (the event id, stable acros
 rotation window is open the signature header carries the current and the previous secret's
 signatures, space-separated. `client_webhook_outbox.organization_id` (NOT NULL, written at enqueue
 from the onboarding, migration `0022`) names the organisation, because outbox rows outlive their
-onboarding. If the secret cannot be read the attempt throws and counts as a failed one. The
+onboarding. If the secret cannot be read the attempt throws before anything is sent and counts as a
+failed one: its `webhook.outbound_delivery_failed` row carries `reason: 'signing'` instead of
+`delivery_failed`, and never the decryption error. After `max_attempts` the row stays in `ERROR`. The
 `http_customer_data` connector signs its post the same way, with its idempotency key as `webhook-id`
 and the organisation from `ConnectorExecutionContext.organizationId`. The generic `http_request`
 connector signs only a call whose `request.sign` is `true` (see "The generic HTTP connector"), so a
@@ -4489,7 +4491,8 @@ inside `PermissionGate requires="signingSecret:read" fallback="hidden"`, so a `m
 it. It shows a masked value and **Reveal**, which fetches the secret with `POST …/reveal` and shows it
 with a Copy button; the value lives only in component state, never in the query cache, the URL or
 storage. **Rotate** (`signingSecret:write`) asks for confirmation in a dialog, and "Previous secret
-still valid until …" shows while a rotation window is open
+still valid until …" shows while a rotation window is open; during one the dialog warns that rotating
+again stops the previous secret working immediately
 ([0078](decisions/0078-signed-outbound-notifications.md)).
 
 Every engine read and write fails with one class, `ApiError` (`src/services/api/api-error.ts`),

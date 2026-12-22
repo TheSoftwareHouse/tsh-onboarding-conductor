@@ -4,6 +4,7 @@ import { cleanup, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { rotateSigningSecret } from '@/api/signing-secret/signing-secret';
+import { formatDateTime } from '@/lib/format-date-time';
 import { createQueryClient } from '@/services/query-client/create-query-client';
 import { RotateSigningSecretDialog } from './RotateSigningSecretDialog';
 
@@ -24,10 +25,15 @@ vi.mock('@/components/ui/Toast/toast-manager', () => ({
 const onClose = vi.fn();
 const onRotated = vi.fn();
 
-function renderDialog(open = true) {
+function renderDialog(open = true, previousExpiresAt: string | null = null) {
   render(
     <QueryClientProvider client={createQueryClient()}>
-      <RotateSigningSecretDialog open={open} onRotated={onRotated} onClose={onClose} />
+      <RotateSigningSecretDialog
+        open={open}
+        previousExpiresAt={previousExpiresAt}
+        onRotated={onRotated}
+        onClose={onClose}
+      />
     </QueryClientProvider>,
   );
 }
@@ -45,6 +51,27 @@ describe('RotateSigningSecretDialog', () => {
     renderDialog(false);
 
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  });
+
+  it('promises the previous secret a grace period when no rotation window is open', () => {
+    renderDialog();
+
+    expect(
+      screen.getByText(/The previous secret keeps verifying for a limited time/),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/stops working immediately/)).not.toBeInTheDocument();
+  });
+
+  it('warns that rotating during an open window drops the previous secret at once', () => {
+    const previousExpiresAt = '2026-12-04T10:00:00.000Z';
+    renderDialog(true, previousExpiresAt);
+
+    expect(
+      screen.getByText(
+        `A previous secret is still valid until ${formatDateTime(previousExpiresAt)}. If you rotate now, it stops working immediately. Before you continue, make sure your receiver uses the current secret.`,
+      ),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/keeps verifying for a limited time/)).not.toBeInTheDocument();
   });
 
   it('rotates on confirmation, reports it and closes', async () => {

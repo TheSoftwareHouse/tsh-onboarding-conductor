@@ -5,9 +5,16 @@ import { AuditService } from '../../audit/audit.service';
 import { AppConfig } from '../../config/app.config';
 import { WebhookOutboxEntity, WebhookOutboxStatus } from '../entity/webhook-outbox.entity';
 import { WebhookDeliveryFailedException } from '../errors/webhook-delivery-failed.exception';
+import { WebhookSigningFailedError } from '../errors/webhook-signing-failed.error';
 import { OutboundSigner } from '../../signing-secrets/outbound-signer';
 import { WebhookEventPayload } from '../webhook-event';
 import { WebhookRepository } from '../webhook.repository';
+
+/**
+ * Why an attempt failed, on its `webhook.outbound_delivery_failed` row. `signing` means nothing was
+ * sent, so a key problem on our side does not read as the client's endpoint being down.
+ */
+type DeliveryFailureReason = 'delivery_failed' | 'signing';
 
 @Injectable()
 export class HttpDeliveryService {
@@ -56,13 +63,17 @@ export class HttpDeliveryService {
 
     try {
       await this.deliverHttp(claimedEntry);
-    } catch {
-      const finalized = await this.finalizeFailedDelivery(claimedEntry.id, {
-        onboardingId: claimedEntry.onboardingId,
-        eventType: claimedEntry.eventType,
-        attempt: claimedEntry.attempts,
-        payload: claimedEntry.payload,
-      });
+    } catch (error) {
+      const finalized = await this.finalizeFailedDelivery(
+        claimedEntry.id,
+        {
+          onboardingId: claimedEntry.onboardingId,
+          eventType: claimedEntry.eventType,
+          attempt: claimedEntry.attempts,
+          payload: claimedEntry.payload,
+        },
+        error instanceof WebhookSigningFailedError ? 'signing' : 'delivery_failed',
+      );
       if (!finalized) {
         return;
       }
@@ -79,11 +90,11 @@ export class HttpDeliveryService {
 
   private async deliverHttp(entry: WebhookOutboxEntity): Promise<void> {
     const body = JSON.stringify(entry.payload);
-    const signatureHeaders = await this.outboundSigner.sign(
-      entry.organizationId,
-      entry.payload.event.id,
-      body,
-    );
+    const signatureHeaders = await this.outboundSigner
+      .sign(entry.organizationId, entry.payload.event.id, body)
+      .catch(() => {
+        throw new WebhookSigningFailedError();
+      });
     const response = await fetch(entry.endpointUrl, {
       method: 'POST',
       headers: {
@@ -164,6 +175,7 @@ export class HttpDeliveryService {
       attempt: number;
       payload: WebhookEventPayload;
     },
+    reason: DeliveryFailureReason,
   ): Promise<boolean> {
     const finalizedEntry = await this.dataSource.transaction(async (manager) => {
       const entry = await this.webhookRepository.finalizeFailedClaimFromSending(manager, outboxId);
@@ -175,7 +187,7 @@ export class HttpDeliveryService {
           metadata: {
             ...context,
             status: entry.status.toLowerCase(),
-            reason: 'delivery_failed',
+            reason,
           },
         });
       }

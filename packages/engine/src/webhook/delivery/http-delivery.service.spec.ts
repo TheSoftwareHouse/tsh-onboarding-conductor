@@ -183,7 +183,7 @@ describe('HttpDeliveryService', () => {
     }
   });
 
-  it('finalizes a failed attempt without calling fetch when signing fails', async () => {
+  it('finalizes a failed attempt as a signing failure without calling fetch when signing fails', async () => {
     const harness = createHarness();
     const claimedEntry = {
       id: 'outbox-sign-fail',
@@ -192,7 +192,9 @@ describe('HttpDeliveryService', () => {
       payload: createPayload(),
     };
     const fetchSpy = jest.spyOn(globalThis, 'fetch').mockResolvedValue({ ok: true } as Response);
-    harness.signingSecrets.getOrCreateCurrent.mockRejectedValue(new Error('no secret'));
+    harness.signingSecrets.getOrCreateCurrent.mockRejectedValue(
+      new Error('envelope for key 7 could not be decrypted'),
+    );
     (harness.webhookRepository.claimPendingForDelivery as jest.Mock).mockResolvedValue(
       claimedEntry,
     );
@@ -208,6 +210,17 @@ describe('HttpDeliveryService', () => {
     expect(harness.webhookRepository.finalizeFailedClaimFromSending).toHaveBeenCalledWith(
       harness.manager,
       claimedEntry.id,
+    );
+    expect(harness.auditService.logWebhook).toHaveBeenCalledWith(
+      harness.manager,
+      expect.objectContaining({
+        action: 'webhook.outbound_delivery_failed',
+        resourceId: claimedEntry.id,
+        metadata: expect.objectContaining({ status: 'pending', reason: 'signing' }),
+      }),
+    );
+    expect(JSON.stringify((harness.auditService.logWebhook as jest.Mock).mock.calls)).not.toContain(
+      'decrypted',
     );
   });
 
@@ -234,6 +247,13 @@ describe('HttpDeliveryService', () => {
     expect(harness.webhookRepository.finalizeFailedClaimFromSending).toHaveBeenCalledWith(
       harness.manager,
       claimedEntry.id,
+    );
+    expect(harness.auditService.logWebhook).toHaveBeenCalledWith(
+      harness.manager,
+      expect.objectContaining({
+        action: 'webhook.outbound_delivery_failed',
+        metadata: expect.objectContaining({ reason: 'delivery_failed' }),
+      }),
     );
   });
 
