@@ -1,6 +1,6 @@
 import { Webhook } from 'standardwebhooks';
 import type { OrganizationSigningSecretEntity } from './entity/organization-signing-secret.entity';
-import { OutboundSigner } from './outbound-signer';
+import { bodyMessageId, OutboundSigner } from './outbound-signer';
 import type { SigningSecretsService } from './signing-secrets.service';
 
 const CURRENT = `whsec_${Buffer.alloc(32, 1).toString('base64')}`;
@@ -90,5 +90,15 @@ describe('OutboundSigner', () => {
 
     expect(second['webhook-timestamp']).not.toBe(first['webhook-timestamp']);
     expect(second['webhook-id']).toBe(first['webhook-id']);
+  });
+
+  describe('bodyMessageId', () => {
+    it('appends the body hash to the key, stable for one body and different for another', () => {
+      const id = bodyMessageId('onboarding-1:send', BODY);
+
+      expect(id).toMatch(/^onboarding-1:send:[0-9a-f]{64}$/);
+      expect(bodyMessageId('onboarding-1:send', BODY)).toBe(id);
+      expect(bodyMessageId('onboarding-1:send', `${BODY} `)).not.toBe(id);
+    });
   });
 });

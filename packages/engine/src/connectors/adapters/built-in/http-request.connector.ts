@@ -1,4 +1,3 @@
-import { createHash } from 'node:crypto';
 import { Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import type { NormalizedWorkflowConnectorFallback } from '@tsh/ddl-schema';
@@ -8,7 +7,11 @@ import {
   type HttpConnectorSecrets,
 } from '../../../config/http-connector-secrets.config';
 import { HttpConnectorRequestFailedError } from '../../errors/http-connector-request-failed.error';
-import { OutboundSigner, type SignatureHeaders } from '../../../signing-secrets/outbound-signer';
+import {
+  bodyMessageId,
+  OutboundSigner,
+  type SignatureHeaders,
+} from '../../../signing-secrets/outbound-signer';
 import type { ConnectorAdapter, ConnectorExecutionInput } from '../../ports/connector-adapter.port';
 import {
   ConnectorExecutionMetadataFlag,
@@ -146,18 +149,16 @@ export class HttpRequestConnector implements ConnectorAdapter {
   }
 
   /**
-   * Signs as `http_customer_data` does (ADR 0078). The webhook id is `<onboardingId>:<stepName>:`
-   * plus the body's SHA-256: a retry of the same body keeps it, so a receiver can drop the repeat,
-   * while a workflow that runs the step again with other data sends a new id.
+   * Signs as `http_customer_data` does (ADR 0078), with `<onboardingId>:<stepName>` as the key of
+   * {@link bodyMessageId}.
    */
   private async sign(input: ConnectorExecutionInput, body: string): Promise<SignatureHeaders> {
     const { organizationId, onboardingId, stepName } = input.execution;
-    const bodyHash = createHash('sha256').update(body).digest('hex');
 
     try {
       return await this.outboundSigner.sign(
         organizationId,
-        `${onboardingId}:${stepName}:${bodyHash}`,
+        bodyMessageId(`${onboardingId}:${stepName}`, body),
         body,
       );
     } catch {

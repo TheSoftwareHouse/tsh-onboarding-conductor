@@ -34,9 +34,13 @@ function createSut(
   options: { existing?: OrganizationSigningSecretEntity | null; mode?: AppMode } = {},
 ) {
   const manager = {} as EntityManager;
+  // A manager of its own, so a spec can tell a write in the transaction from one outside it.
+  const transactionManager = {} as EntityManager;
   const dataSource = {
     manager,
-    transaction: jest.fn(async (work: (m: EntityManager) => Promise<unknown>) => work(manager)),
+    transaction: jest.fn(async (work: (m: EntityManager) => Promise<unknown>) =>
+      work(transactionManager),
+    ),
   } as unknown as jest.Mocked<DataSource>;
   const store = { current: options.existing === undefined ? null : options.existing };
   const repository = {
@@ -79,6 +83,8 @@ function createSut(
     repository,
     auditService,
     dataSource,
+    manager,
+    transactionManager,
     sut: new SigningSecretsService(
       dataSource,
       repository,
@@ -100,8 +106,8 @@ describe('SigningSecretsService', () => {
   });
 
   describe('provision', () => {
-    it('creates only the missing rows and audits each as created by the engine', async () => {
-      const { sut, repository, auditService } = createSut();
+    it('creates only the missing rows and audits each as created by the engine, in the same transaction', async () => {
+      const { sut, repository, auditService, transactionManager } = createSut();
       repository.findOrganizationIdsWithoutSecret.mockResolvedValue(['org-a', 'org-b']);
 
       await sut.provision();
@@ -114,7 +120,7 @@ describe('SigningSecretsService', () => {
         expect.stringMatching(SECRET_PATTERN),
       );
       expect(auditService.logSigningSecret).toHaveBeenCalledTimes(2);
-      expect(auditService.logSigningSecret).toHaveBeenCalledWith(expect.anything(), {
+      expect(auditService.logSigningSecret).toHaveBeenCalledWith(transactionManager, {
         action: 'signing_secret.created',
         actorId: 'engine',
         resourceId: 'org-b',
@@ -157,35 +163,46 @@ describe('SigningSecretsService', () => {
       expect(repository.lock).not.toHaveBeenCalled();
     });
 
-    it('creates and audits the row when missing', async () => {
-      const { sut, repository, auditService } = createSut();
+    it('creates and audits the row when missing, in the same transaction', async () => {
+      const { sut, repository, auditService, transactionManager } = createSut();
 
       const created = await sut.getOrCreateCurrent(ORG);
 
       expect(repository.lock).toHaveBeenCalled();
       expect(created.secret).toMatch(SECRET_PATTERN);
       expect(auditService.logSigningSecret).toHaveBeenCalledWith(
-        expect.anything(),
+        transactionManager,
         expect.objectContaining({ action: 'signing_secret.created', resourceId: ORG }),
       );
     });
   });
 
   describe('rotate', () => {
-    it('sets previousExpiresAt to now plus the window and audits without any value', async () => {
-      const { sut, auditService } = createSut({ existing: row() });
+    it('sets previousExpiresAt to now plus the window and audits without any value, in the same transaction', async () => {
+      const { sut, auditService, transactionManager } = createSut({ existing: row() });
 
       const metadata = await sut.rotate('admin-1');
 
       const expires = new Date(NOW.getTime() + WINDOW_HOURS * HOUR_MS);
       expect(metadata).toEqual({ createdAt: NOW, rotatedAt: NOW, previousExpiresAt: expires });
-      expect(auditService.logSigningSecret).toHaveBeenCalledWith(expect.anything(), {
+      expect(auditService.logSigningSecret).toHaveBeenCalledWith(transactionManager, {
         action: 'signing_secret.rotated',
         actorId: 'admin-1',
         resourceId: ORG,
         metadata: { previousExpiresAt: expires.toISOString() },
       });
       expect(JSON.stringify(auditService.logSigningSecret.mock.calls)).not.toContain('whsec_');
+    });
+
+    it('fails the rotation inside its transaction when the audit row cannot be written', async () => {
+      const { sut, auditService, dataSource } = createSut({ existing: row() });
+      auditService.logSigningSecret.mockRejectedValue(new Error('audit insert failed'));
+
+      await expect(sut.rotate('admin-1')).rejects.toThrow('audit insert failed');
+      // The rejection comes from inside the transaction callback, so the rotation rolls back.
+      await expect(dataSource.transaction.mock.results[0].value).rejects.toThrow(
+        'audit insert failed',
+      );
     });
 
     it('drops the oldest secret when rotated twice', async () => {
@@ -205,14 +222,14 @@ describe('SigningSecretsService', () => {
 
   describe('reveal and metadata', () => {
     it('returns the value and audits the reveal with no value', async () => {
-      const { sut, auditService } = createSut({ existing: row() });
+      const { sut, auditService, manager } = createSut({ existing: row() });
 
       await expect(sut.reveal('admin-1')).resolves.toEqual({
         secret: 'whsec_current',
         previousExpiresAt: null,
       });
 
-      expect(auditService.logSigningSecret).toHaveBeenCalledWith(expect.anything(), {
+      expect(auditService.logSigningSecret).toHaveBeenCalledWith(manager, {
         action: 'signing_secret.revealed',
         actorId: 'admin-1',
         resourceId: ORG,

@@ -1,4 +1,5 @@
 import { Injectable } from '@nestjs/common';
+import { createHash } from 'node:crypto';
 import { Webhook } from 'standardwebhooks';
 import { SigningSecretsService } from './signing-secrets.service';
 
@@ -16,6 +17,15 @@ export const SIGNATURE_HEADER_NAMES: readonly (keyof SignatureHeaders)[] = [
 ];
 
 const MILLISECONDS_PER_SECOND = 1000;
+
+/**
+ * A `webhook-id` for a step's request: `<key>:<SHA-256 of the body>`. A retry of the same body keeps
+ * it, so a receiver that deduplicates on the id drops the repeat, while a step that runs again with
+ * other data sends a new id and is not dropped as a replay.
+ */
+export function bodyMessageId(key: string, body: string): string {
+  return `${key}:${createHash('sha256').update(body).digest('hex')}`;
+}
 
 /**
  * Signs an outbound notification in the Standard Webhooks format (ADR 0078). While a rotation
