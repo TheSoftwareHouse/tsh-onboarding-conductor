@@ -6,9 +6,15 @@ import { Button } from '@/components/ui/Button/Button';
 import { Close } from '@/components/ui/icons';
 import { showErrorToast, showSuccessToast } from '@/components/ui/Toast/toast-manager';
 import { Typography } from '@/components/ui/Typography/Typography';
+import { formatDateTime } from '@/lib/format-date-time';
 
 export interface RotateSigningSecretDialogProps {
   open: boolean;
+  /**
+   * End of an open rotation window, or null. Rotating again drops that previous secret at once, so
+   * the dialog warns instead of promising a grace period.
+   */
+  previousExpiresAt: string | null;
   /** Called after a successful rotation, before the dialog closes. */
   onRotated: () => void;
   onClose: () => void;
@@ -17,6 +23,7 @@ export interface RotateSigningSecretDialogProps {
 /** Confirms replacing the signing secret; a failure surfaces as a toast, not here. */
 export function RotateSigningSecretDialog({
   open,
+  previousExpiresAt,
   onRotated,
   onClose,
 }: RotateSigningSecretDialogProps): ReactElement {
@@ -57,10 +64,18 @@ export function RotateSigningSecretDialog({
               </Dialog.Close>
             </header>
             <div className="p-6">
-              <Typography variant="body-md">
-                Notifications are signed with a new secret from now on. The previous secret keeps
-                verifying for a limited time, so update your receiver before it expires.
-              </Typography>
+              {previousExpiresAt === null ? (
+                <Typography variant="body-md">
+                  Notifications are signed with a new secret from now on. The previous secret keeps
+                  verifying for a limited time, so update your receiver before it expires.
+                </Typography>
+              ) : (
+                <Typography variant="body-md">
+                  A previous secret is still valid until {formatDateTime(previousExpiresAt)}. If you
+                  rotate now, it stops working immediately. Before you continue, make sure your
+                  receiver uses the current secret.
+                </Typography>
+              )}
             </div>
             <footer className="flex items-center gap-3 border-t border-border-hair px-6 py-5">
               <Button variant="primary" disabled={rotate.isPending} onClick={handleConfirm}>

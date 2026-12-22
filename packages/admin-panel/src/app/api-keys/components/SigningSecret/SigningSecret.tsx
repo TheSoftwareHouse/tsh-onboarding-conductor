@@ -105,6 +105,7 @@ export function SigningSecret(): ReactElement {
       )}
       <RotateSigningSecretDialog
         open={rotating}
+        previousExpiresAt={data.previousExpiresAt}
         onRotated={() => setSecret(null)}
         onClose={() => setRotating(false)}
       />
