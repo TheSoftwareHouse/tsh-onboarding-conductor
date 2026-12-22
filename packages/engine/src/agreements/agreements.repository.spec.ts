@@ -1,5 +1,4 @@
 import { EntityManager, Repository } from 'typeorm';
-import { OrganizationsRepository } from '../organizations/organizations.repository';
 import { AgreementsRepository } from './agreements.repository';
 import { AgreementEntity } from './entity/agreement.entity';
 import { AgreementVersionEntity } from './entity/agreement-version.entity';
@@ -29,14 +28,9 @@ describe('AgreementsRepository', () => {
       }),
     } as unknown as EntityManager;
 
-    const organizationsRepositoryMock = {
-      getDefaultId: jest.fn().mockResolvedValue('organization-1'),
-    } as unknown as OrganizationsRepository;
-
     return {
-      sut: new AgreementsRepository(organizationsRepositoryMock),
+      sut: new AgreementsRepository(),
       manager,
-      organizationsRepositoryMock,
       agreementRepositoryMock,
       agreementVersionRepositoryMock,
     };
@@ -78,6 +72,7 @@ describe('AgreementsRepository', () => {
 
       const agreement = await harness.sut.createNextVersion(
         harness.manager,
+        'organization-1',
         'eu-b2c-terms',
         'terms_and_conditions',
       );
@@ -98,21 +93,21 @@ describe('AgreementsRepository', () => {
       const [familyInsertSql] = (harness.manager.query as jest.Mock).mock.calls[0];
       expect(familyInsertSql).toContain('INSERT INTO agreements');
       expect(familyInsertSql).toContain('organization_id');
-      expect(harness.organizationsRepositoryMock.getDefaultId).toHaveBeenCalledWith(
-        harness.manager,
-      );
       expect((harness.manager.query as jest.Mock).mock.calls[0][1]).toEqual([
         expect.any(String),
         'eu-b2c-terms',
         'terms_and_conditions',
         'organization-1',
       ]);
-      expect(familyInsertSql).toContain('ON CONFLICT ON CONSTRAINT uq_agreements_key DO NOTHING');
+      expect(familyInsertSql).toContain(
+        'ON CONFLICT ON CONSTRAINT uq_agreements_organization_key DO NOTHING',
+      );
 
       const [reReadSql, reReadParameters] = (harness.manager.query as jest.Mock).mock.calls[1];
       expect(reReadSql).toContain('FROM agreements a');
       expect(reReadSql).toContain('MAX(v.version)');
-      expect(reReadParameters).toEqual(['eu-b2c-terms']);
+      expect(reReadSql).toContain('a.organization_id = $1::text');
+      expect(reReadParameters).toEqual(['organization-1', 'eu-b2c-terms']);
 
       const [versionInsertSql, versionInsertParameters] = (harness.manager.query as jest.Mock).mock
         .calls[2];
@@ -146,6 +141,7 @@ describe('AgreementsRepository', () => {
 
       const agreement = await harness.sut.createNextVersion(
         harness.manager,
+        'organization-1',
         'eu-b2c-terms',
         'terms_and_conditions',
       );
@@ -165,6 +161,7 @@ describe('AgreementsRepository', () => {
       await expect(
         harness.sut.createNextVersion(
           harness.manager,
+          'organization-1',
           'eu-b2c-terms',
           'privacy_notice', // the caller's requested type disagrees with what is actually stored
         ),
@@ -200,6 +197,7 @@ describe('AgreementsRepository', () => {
 
         const agreement = await harness.sut.createNextVersion(
           harness.manager,
+          'organization-1',
           'eu-b2c-terms',
           'terms_and_conditions',
           1,
@@ -213,7 +211,13 @@ describe('AgreementsRepository', () => {
         stubFamily(harness, 1);
 
         const failure = await harness.sut
-          .createNextVersion(harness.manager, 'eu-b2c-terms', 'terms_and_conditions', 1)
+          .createNextVersion(
+            harness.manager,
+            'organization-1',
+            'eu-b2c-terms',
+            'terms_and_conditions',
+            1,
+          )
           .catch((error: unknown) => error);
 
         expect(failure).toBeInstanceOf(AgreementVersionMismatchException);
@@ -232,7 +236,13 @@ describe('AgreementsRepository', () => {
         stubFamily(harness, 1, 'privacy_notice');
 
         await expect(
-          harness.sut.createNextVersion(harness.manager, 'eu-b2c-terms', 'terms_and_conditions', 1),
+          harness.sut.createNextVersion(
+            harness.manager,
+            'organization-1',
+            'eu-b2c-terms',
+            'terms_and_conditions',
+            1,
+          ),
         ).rejects.toThrow(AgreementVersionMismatchException);
       });
 
@@ -245,6 +255,7 @@ describe('AgreementsRepository', () => {
 
         const agreement = await harness.sut.createNextVersion(
           harness.manager,
+          'organization-1',
           'eu-b2c-terms',
           'terms_and_conditions',
           2,
@@ -258,7 +269,13 @@ describe('AgreementsRepository', () => {
         stubFamily(harness, 3);
 
         await expect(
-          harness.sut.createNextVersion(harness.manager, 'eu-b2c-terms', 'terms_and_conditions', 2),
+          harness.sut.createNextVersion(
+            harness.manager,
+            'organization-1',
+            'eu-b2c-terms',
+            'terms_and_conditions',
+            2,
+          ),
         ).rejects.toThrow(AgreementVersionMismatchException);
       });
 
@@ -268,7 +285,13 @@ describe('AgreementsRepository', () => {
         (harness.manager.query as jest.Mock).mockResolvedValueOnce([versionRow(3)]); // ... a racer took 2
 
         const failure = await harness.sut
-          .createNextVersion(harness.manager, 'eu-b2c-terms', 'terms_and_conditions', 2)
+          .createNextVersion(
+            harness.manager,
+            'organization-1',
+            'eu-b2c-terms',
+            'terms_and_conditions',
+            2,
+          )
           .catch((error: unknown) => error);
 
         expect(failure).toBeInstanceOf(AgreementVersionMismatchException);
@@ -304,7 +327,7 @@ describe('AgreementsRepository', () => {
         },
       ]);
 
-      const latestByKey = await harness.sut.findLatestForKeys(harness.manager, [
+      const latestByKey = await harness.sut.findLatestForKeys(harness.manager, 'organization-1', [
         'eu-b2c-terms',
         'eu-b2c-privacy',
         'eu-b2c-marketing',
@@ -314,7 +337,11 @@ describe('AgreementsRepository', () => {
 
       const [sql, parameters] = (harness.manager.query as jest.Mock).mock.calls[0];
       expect(sql).toContain('agreement.current_version_id');
-      expect(parameters).toEqual([['eu-b2c-terms', 'eu-b2c-privacy', 'eu-b2c-marketing']]);
+      expect(sql).toContain('agreement.organization_id = $1::text');
+      expect(parameters).toEqual([
+        'organization-1',
+        ['eu-b2c-terms', 'eu-b2c-privacy', 'eu-b2c-marketing'],
+      ]);
 
       expect([...latestByKey.keys()].sort()).toEqual(['eu-b2c-privacy', 'eu-b2c-terms']);
       const terms = latestByKey.get('eu-b2c-terms');
@@ -333,7 +360,11 @@ describe('AgreementsRepository', () => {
     it('queries nothing when no key was asked for', async () => {
       const harness = createHarness();
 
-      const latestByKey = await harness.sut.findLatestForKeys(harness.manager, []);
+      const latestByKey = await harness.sut.findLatestForKeys(
+        harness.manager,
+        'organization-1',
+        [],
+      );
 
       expect(latestByKey.size).toBe(0);
       expect(harness.manager.query).not.toHaveBeenCalled();
@@ -355,16 +386,23 @@ describe('AgreementsRepository', () => {
         },
       ]);
 
-      const byKey = await harness.sut.findForOnboarding(harness.manager, 'onboarding-1', [
-        'eu-b2c-terms',
-        'eu-b2c-marketing',
-      ]);
+      const byKey = await harness.sut.findForOnboarding(
+        harness.manager,
+        'organization-1',
+        'onboarding-1',
+        ['eu-b2c-terms', 'eu-b2c-marketing'],
+      );
 
       const [sql, parameters] = (harness.manager.query as jest.Mock).mock.calls[0];
       expect(sql).toContain('LEFT JOIN onboarding_agreements link');
       expect(sql).toContain('agreement.current_version_id');
       expect(sql).toContain('(link.onboarding_id IS NOT NULL) DESC, version.version DESC');
-      expect(parameters).toEqual([['eu-b2c-terms', 'eu-b2c-marketing'], 'onboarding-1']);
+      expect(sql).toContain('agreement.organization_id = $1::text');
+      expect(parameters).toEqual([
+        'organization-1',
+        ['eu-b2c-terms', 'eu-b2c-marketing'],
+        'onboarding-1',
+      ]);
       expect(byKey.get('eu-b2c-terms')?.agreementVersionId).toBe('agreement-version-1');
       expect(byKey.has('eu-b2c-marketing')).toBe(false);
     });
@@ -372,7 +410,12 @@ describe('AgreementsRepository', () => {
     it('queries nothing when no key was asked for', async () => {
       const harness = createHarness();
 
-      const byKey = await harness.sut.findForOnboarding(harness.manager, 'onboarding-1', []);
+      const byKey = await harness.sut.findForOnboarding(
+        harness.manager,
+        'organization-1',
+        'onboarding-1',
+        [],
+      );
 
       expect(byKey.size).toBe(0);
       expect(harness.manager.query).not.toHaveBeenCalled();
@@ -385,15 +428,26 @@ describe('AgreementsRepository', () => {
       const family = Object.assign(new AgreementEntity(), { id: 'agreement-1' });
       (harness.agreementRepositoryMock.findOne as jest.Mock).mockResolvedValueOnce(family);
 
-      await expect(harness.sut.findFamilyByKey(harness.manager, 'eu-b2c-terms')).resolves.toBe(
-        family,
-      );
+      await expect(
+        harness.sut.findFamilyByKey(harness.manager, 'organization-1', 'eu-b2c-terms'),
+      ).resolves.toBe(family);
       expect(harness.agreementRepositoryMock.findOne).toHaveBeenCalledWith({
-        where: { key: 'eu-b2c-terms' },
+        where: { organizationId: 'organization-1', key: 'eu-b2c-terms' },
       });
       await expect(
-        harness.sut.findFamilyByKey(harness.manager, 'missing'),
+        harness.sut.findFamilyByKey(harness.manager, 'organization-1', 'missing'),
       ).resolves.toBeUndefined();
+    });
+
+    it('does not find a family of another organization', async () => {
+      const harness = createHarness();
+
+      await expect(
+        harness.sut.findFamilyByKey(harness.manager, 'organization-2', 'eu-b2c-terms'),
+      ).resolves.toBeUndefined();
+      expect(harness.agreementRepositoryMock.findOne).toHaveBeenCalledWith({
+        where: { organizationId: 'organization-2', key: 'eu-b2c-terms' },
+      });
     });
   });
 
@@ -412,7 +466,7 @@ describe('AgreementsRepository', () => {
           },
         ]);
 
-      const result = await harness.sut.listFamilies(harness.manager, {
+      const result = await harness.sut.listFamilies(harness.manager, 'organization-1', {
         search: 'eu_%',
         type: 'terms_and_conditions',
         page: 2,
@@ -423,11 +477,18 @@ describe('AgreementsRepository', () => {
         harness.manager.query as jest.Mock
       ).mock.calls;
 
-      expect(countSql).toContain('a.key ILIKE $1');
-      expect(countSql).toContain('a.type = $2::varchar');
-      expect(countParameters).toEqual(['%eu\\_\\%%', 'terms_and_conditions']);
+      expect(countSql).toContain('a.organization_id = $1::text');
+      expect(countSql).toContain('a.key ILIKE $2');
+      expect(countSql).toContain('a.type = $3::varchar');
+      expect(countParameters).toEqual(['organization-1', '%eu\\_\\%%', 'terms_and_conditions']);
       expect(pageSql).toContain('ORDER BY a.key ASC');
-      expect(pageParameters).toEqual(['%eu\\_\\%%', 'terms_and_conditions', 5, 5]);
+      expect(pageParameters).toEqual([
+        'organization-1',
+        '%eu\\_\\%%',
+        'terms_and_conditions',
+        5,
+        5,
+      ]);
       expect(result).toEqual({
         items: [
           {
@@ -451,13 +512,13 @@ describe('AgreementsRepository', () => {
         .mockResolvedValueOnce([{ total: '0' }])
         .mockResolvedValueOnce([]);
 
-      const result = await harness.sut.listFamilies(harness.manager);
+      const result = await harness.sut.listFamilies(harness.manager, 'organization-1');
 
       const [[, countParameters], [, pageParameters]] = (harness.manager.query as jest.Mock).mock
         .calls;
 
-      expect(countParameters).toEqual([]);
-      expect(pageParameters).toEqual([20, 0]);
+      expect(countParameters).toEqual(['organization-1']);
+      expect(pageParameters).toEqual(['organization-1', 20, 0]);
       expect(result).toEqual({ items: [], total: 0, page: 1, limit: 20, totalPages: 0 });
     });
   });

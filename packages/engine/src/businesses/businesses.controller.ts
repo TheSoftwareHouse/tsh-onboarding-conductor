@@ -1,5 +1,6 @@
 import { Controller, Get, Param, Query } from '@nestjs/common';
 import { ApiOkResponse, ApiOperation, ApiParam, ApiTags } from '@nestjs/swagger';
+import { AdminOrganization } from '../auth/admin-organization.decorator';
 import { AdminRoute } from '../auth/admin-route.decorator';
 import { ApiErrorResponses, VALIDATION_ERROR } from '../openapi/api-error-responses.decorator';
 import { API_TAGS } from '../openapi/openapi.constants';
@@ -35,8 +36,11 @@ export class BusinessesController {
   })
   @ApiOkResponse({ type: ListBusinessesResponseDto, description: 'One page of businesses.' })
   @ApiErrorResponses(VALIDATION_ERROR)
-  async list(@Query() query: ListBusinessesQueryDto): Promise<ListBusinessesResponseDto> {
-    const result = await this.businessesService.list(query);
+  async list(
+    @AdminOrganization() organizationId: string,
+    @Query() query: ListBusinessesQueryDto,
+  ): Promise<ListBusinessesResponseDto> {
+    const result = await this.businessesService.list(organizationId, query);
 
     return { items: result.items.map(toBusinessResponse), meta: toPaginatedMeta(result) };
   }
@@ -53,8 +57,11 @@ export class BusinessesController {
   @ApiParam({ name: 'id', format: 'uuid', description: 'The business id.' })
   @ApiOkResponse({ type: BusinessResponseDto, description: 'The business.' })
   @ApiErrorResponses(VALIDATION_ERROR, BusinessNotFoundException)
-  async get(@Param() { id }: BusinessIdParamsDto): Promise<BusinessResponseDto> {
-    return toBusinessResponse(await this.businessesService.get(id));
+  async get(
+    @AdminOrganization() organizationId: string,
+    @Param() { id }: BusinessIdParamsDto,
+  ): Promise<BusinessResponseDto> {
+    return toBusinessResponse(await this.businessesService.get(organizationId, id));
   }
 
   @Get(':id/onboardings')
@@ -73,9 +80,10 @@ export class BusinessesController {
   })
   @ApiErrorResponses(VALIDATION_ERROR, BusinessNotFoundException)
   async listOnboardings(
+    @AdminOrganization() organizationId: string,
     @Param() { id }: BusinessIdParamsDto,
   ): Promise<ListBusinessOnboardingsResponseDto> {
-    const rows = await this.businessesService.listOnboardings(id);
+    const rows = await this.businessesService.listOnboardings(organizationId, id);
 
     return { items: rows.map(toBusinessOnboardingResponse) };
   }

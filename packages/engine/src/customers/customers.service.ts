@@ -2,7 +2,6 @@ import { Injectable } from '@nestjs/common';
 import { DataSource, type EntityManager } from 'typeorm';
 import type { NormalizedWorkflowDefinition } from '@tsh/ddl-schema';
 import { AuditService } from '../audit/audit.service';
-import { OrganizationsRepository } from '../organizations/organizations.repository';
 import { CustomerExternalIdTakenException } from '../onboardings/errors/customer-external-id-taken.exception';
 import { CustomerNotFoundException } from '../onboardings/errors/customer-not-found.exception';
 import { humanizeKey, projectCollectedData } from '../onboardings/domain/collected-data-fields';
@@ -27,22 +26,23 @@ export type CustomerListItem = {
   latestOnboarding: LatestOnboarding | undefined;
 };
 
-/** Reading customers and changing their external ID, in the default organization. */
+/** Reading customers and changing their external ID, in one organization. */
 @Injectable()
 export class CustomersService {
   constructor(
     private readonly dataSource: DataSource,
     private readonly customersRepository: CustomersRepository,
-    private readonly organizationsRepository: OrganizationsRepository,
     private readonly auditService: AuditService,
     private readonly workflowRegistryService: WorkflowRegistryService,
   ) {}
 
   /** @throws CustomerNotFoundException for an unknown id and for another organization's. */
-  async get(id: string): Promise<CustomerEntity> {
-    const manager = this.dataSource.manager;
-    const organizationId = await this.organizationsRepository.getDefaultId(manager);
-    const customer = await this.customersRepository.findById(manager, organizationId, id);
+  async get(organizationId: string, id: string): Promise<CustomerEntity> {
+    const customer = await this.customersRepository.findById(
+      this.dataSource.manager,
+      organizationId,
+      id,
+    );
 
     if (customer === null) {
       throw new CustomerNotFoundException();
@@ -52,17 +52,22 @@ export class CustomersService {
   }
 
   /** @throws CustomerNotFoundException for an unknown id and for another organization's. */
-  async listOnboardings(id: string): Promise<CustomerOnboardingRow[]> {
+  async listOnboardings(organizationId: string, id: string): Promise<CustomerOnboardingRow[]> {
     const manager = this.dataSource.manager;
-    const { organizationId } = await this.requireCustomer(manager, id);
+
+    await this.requireCustomer(manager, organizationId, id);
 
     return this.customersRepository.findOnboardings(manager, organizationId, id);
   }
 
   /** @throws CustomerNotFoundException for an unknown id and for another organization's. */
-  async listAgreements(id: string): Promise<CustomerAcceptedAgreementRow[]> {
+  async listAgreements(
+    organizationId: string,
+    id: string,
+  ): Promise<CustomerAcceptedAgreementRow[]> {
     const manager = this.dataSource.manager;
-    const { organizationId } = await this.requireCustomer(manager, id);
+
+    await this.requireCustomer(manager, organizationId, id);
 
     return this.customersRepository.findAcceptedAgreements(manager, organizationId, id);
   }
@@ -74,10 +79,13 @@ export class CustomersService {
    *
    * @throws CustomerNotFoundException for an unknown id and for another organization's.
    */
-  async readData(id: string, actorId: string): Promise<CustomerDataResponseDto> {
+  async readData(
+    organizationId: string,
+    id: string,
+    actorId: string,
+  ): Promise<CustomerDataResponseDto> {
     return this.dataSource.transaction(async (manager) => {
-      const customer = await this.requireCustomer(manager, id);
-      const organizationId = customer.organizationId;
+      const customer = await this.requireCustomer(manager, organizationId, id);
       const onboardings = await this.customersRepository.findOnboardingsWithContext(
         manager,
         organizationId,
@@ -106,12 +114,12 @@ export class CustomersService {
     });
   }
 
-  /** @returns the customer, once it is known to belong to the default organization. */
+  /** @returns the customer, once it is known to belong to the organization. */
   private async requireCustomer(
     manager: EntityManager,
+    organizationId: string,
     customerId: string,
   ): Promise<CustomerEntity> {
-    const organizationId = await this.organizationsRepository.getDefaultId(manager);
     const customer = await this.customersRepository.findById(manager, organizationId, customerId);
 
     if (customer === null) {
@@ -146,18 +154,15 @@ export class CustomersService {
     onboarding: OnboardingEntity,
     cache: Map<string, NormalizedWorkflowDefinition | null>,
   ): Promise<NormalizedWorkflowDefinition | null> {
-    const workflowKey = onboarding.getWorkflowKey();
-    const version = onboarding.getWorkflowVersionNumber();
-    const cacheKey = `${workflowKey}@${version}`;
+    const cacheKey = onboarding.workflowVersionId;
 
     if (cache.has(cacheKey)) {
       return cache.get(cacheKey) ?? null;
     }
 
     try {
-      const definition = await this.workflowRegistryService.getDefinitionForAdmin(
-        workflowKey,
-        version,
+      const definition = await this.workflowRegistryService.getDefinitionByVersionId(
+        cacheKey,
         manager,
       );
 
@@ -192,9 +197,11 @@ export class CustomersService {
     };
   }
 
-  async list(filters: ListCustomersFilters): Promise<PaginatedResult<CustomerListItem>> {
+  async list(
+    organizationId: string,
+    filters: ListCustomersFilters,
+  ): Promise<PaginatedResult<CustomerListItem>> {
     const manager = this.dataSource.manager;
-    const organizationId = await this.organizationsRepository.getDefaultId(manager);
     const page = await this.customersRepository.list(manager, organizationId, filters);
     const latestOnboardings = await this.customersRepository.findLatestOnboardings(
       manager,
@@ -220,13 +227,13 @@ export class CustomersService {
    * @throws CustomerExternalIdTakenException when the organization already holds the value.
    */
   async updateExternalId(
+    organizationId: string,
     id: string,
     externalId: string | null,
     operator: string,
   ): Promise<CustomerEntity> {
     try {
       return await this.dataSource.transaction(async (manager) => {
-        const organizationId = await this.organizationsRepository.getDefaultId(manager);
         // Row lock: a start linking this customer waits, and a second change reads the committed
         // value, so neither copies or records a stale external id.
         const customer = await this.customersRepository.findById(

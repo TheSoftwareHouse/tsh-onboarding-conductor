@@ -60,6 +60,11 @@ of your own and rename its connector `sourceKey`s, as
 `workflows/users/eu-b2c-individual-kyc-eea-local.workflow.json` does — and point your clients at the
 new `workflowId`.
 
+Every file is published into every organization: at boot, and into an organization created later. A
+workflow `id` is unique per organization, not globally, so two organizations can hold the same key, and
+the `sourceKey` uniqueness rule applies within one organization
+([0077](decisions/0077-keys-and-file-workflows-belong-to-each-organisation.md)).
+
 ## Add a workflow
 
 Drop a `.json` file into `workflows/users/` and restart the engine. It validates the file, stores it
@@ -339,6 +344,9 @@ the common mistake: a declared family with nothing published fails every start o
 `503 AGREEMENT_NOT_PUBLISHED`. Publishing a draft that declares a family with nothing published is refused
 with `409` and the same code and missing `key`, and the engine logs a warning at boot for each such key of a
 published workflow; publish the agreement, then the workflow.
+
+Agreements belong to one organization and nothing copies them: a file workflow in a new organization
+answers the same `503` until that organization publishes its own families.
 
 Publishing a later version touches no onboarding: it creates no link and sends no webhook
 ([0064](decisions/0064-agreement-publish-triggers-nothing.md)). To see which versions a customer

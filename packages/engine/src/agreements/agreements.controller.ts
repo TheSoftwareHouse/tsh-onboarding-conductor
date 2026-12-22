@@ -6,6 +6,7 @@ import {
   ApiParam,
   ApiTags,
 } from '@nestjs/swagger';
+import { AdminOrganization } from '../auth/admin-organization.decorator';
 import { AdminRoute } from '../auth/admin-route.decorator';
 import { resolveOperatorId, type AdminAuthenticatedRequest } from '../auth/admin-session.guard';
 import { ApiErrorResponses, VALIDATION_ERROR } from '../openapi/api-error-responses.decorator';
@@ -74,8 +75,10 @@ export class AgreementsController {
   async publish(
     @Body() dto: PublishAgreementRequestDto,
     @Req() request: AdminAuthenticatedRequest,
+    @AdminOrganization() organizationId: string,
   ): Promise<PublishAgreementResponseDto> {
     const published = await this.agreementsService.publish(
+      organizationId,
       dto.key,
       dto.type,
       resolveOperatorId(request.adminSession),
@@ -98,8 +101,9 @@ export class AgreementsController {
   @ApiErrorResponses(VALIDATION_ERROR)
   async listFamilies(
     @Query() query: ListAgreementFamiliesQueryDto,
+    @AdminOrganization() organizationId: string,
   ): Promise<ListAgreementFamiliesResponseDto> {
-    const result = await this.agreementsService.listFamilies(query);
+    const result = await this.agreementsService.listFamilies(organizationId, query);
 
     return {
       items: result.items.map(toAgreementFamilyResponse),
@@ -121,8 +125,9 @@ export class AgreementsController {
   async listVersions(
     @Param() { key }: AgreementFamilyParamsDto,
     @Query() query: PaginationQueryDto,
+    @AdminOrganization() organizationId: string,
   ): Promise<ListAgreementVersionsResponseDto> {
-    const result = await this.agreementsService.listVersions(key, query);
+    const result = await this.agreementsService.listVersions(organizationId, key, query);
 
     return {
       items: result.items.map(({ agreement, current }) =>
@@ -148,8 +153,9 @@ export class AgreementsController {
   async listWorkflows(
     @Param() { key }: AgreementFamilyParamsDto,
     @Query() query: PaginationQueryDto,
+    @AdminOrganization() organizationId: string,
   ): Promise<ListAgreementWorkflowsResponseDto> {
-    const result = await this.agreementsService.listWorkflows(key, query);
+    const result = await this.agreementsService.listWorkflows(organizationId, key, query);
 
     return {
       items: result.items.map(toAgreementWorkflowResponse),

@@ -20,6 +20,7 @@ import type { WorkflowConnectorSelectionsRepository } from './workflow-connector
 import type { WorkflowRegistryService } from './workflow-registry.service';
 import type { WorkflowsRepository } from './workflows.repository';
 
+const ORGANIZATION_ID = 'org-1';
 const KEY = 'selection-spec';
 const WORKFLOW_ID = '01912345-6789-7abc-8def-0123456789aa';
 const STEP = 'verify';
@@ -130,7 +131,7 @@ const createSut = (revisions: WorkflowVersionEntity[]) => {
       validateAndNormalizeWorkflow(definition),
     ),
     createConnectorSelectionRules: jest.fn(() => new ConnectorSelectionRules(port, ACTIVE_SCOPES)),
-    describeForAdmin: jest.fn(async (_key: string, version: number) => {
+    describeForAdmin: jest.fn(async (_organizationId: string, _key: string, version: number) => {
       const stored = revisions.find((candidate) => candidate.version === version);
       const rules = new ConnectorSelectionRules(port, ACTIVE_SCOPES);
       const definition = validateAndNormalizeWorkflow(stored.definition);
@@ -200,40 +201,47 @@ describe('WorkflowConnectorSelectionService', () => {
     it('reports an unknown family as not found', async () => {
       const { sut } = createSut([]);
 
-      await expect(sut.select(KEY, STEP, 'mock_kyc_2', ALL, ACTOR)).rejects.toThrow(
-        WorkflowNotFoundException,
-      );
+      await expect(
+        sut.select(ORGANIZATION_ID, KEY, STEP, 'mock_kyc_2', ALL, ACTOR),
+      ).rejects.toThrow(WorkflowNotFoundException);
     });
 
     it('reports a missing version as not found', async () => {
       const { sut, selectionsRepository } = createSut([revision(1, kycSlot())]);
 
-      await expect(sut.select(KEY, STEP, 'mock_kyc_2', onVersion(9), ACTOR)).rejects.toThrow(
-        WorkflowNotFoundException,
-      );
+      await expect(
+        sut.select(ORGANIZATION_ID, KEY, STEP, 'mock_kyc_2', onVersion(9), ACTOR),
+      ).rejects.toThrow(WorkflowNotFoundException);
       expect(selectionsRepository.upsert).not.toHaveBeenCalled();
     });
 
     it('refuses a draft version as not published', async () => {
       const { sut } = createSut([revision(1, kycSlot(), 'draft')]);
 
-      await expect(sut.select(KEY, STEP, 'mock_kyc_2', onVersion(1), ACTOR)).rejects.toThrow(
-        WorkflowVersionNotPublishedException,
-      );
+      await expect(
+        sut.select(ORGANIZATION_ID, KEY, STEP, 'mock_kyc_2', onVersion(1), ACTOR),
+      ).rejects.toThrow(WorkflowVersionNotPublishedException);
     });
 
     it('refuses a retired version as gone', async () => {
       const { sut } = createSut([revision(1, kycSlot(), 'retired')]);
 
-      await expect(sut.select(KEY, STEP, 'mock_kyc_2', onVersion(1), ACTOR)).rejects.toThrow(
-        WorkflowRetiredException,
-      );
+      await expect(
+        sut.select(ORGANIZATION_ID, KEY, STEP, 'mock_kyc_2', onVersion(1), ACTOR),
+      ).rejects.toThrow(WorkflowRetiredException);
     });
 
     it('reports a step the targeted version lacks', async () => {
       const { sut, selectionsRepository } = createSut([revision(1, kycSlot())]);
 
-      const failure = sut.select(KEY, 'unknown_step', 'mock_kyc_2', onVersion(1), ACTOR);
+      const failure = sut.select(
+        ORGANIZATION_ID,
+        KEY,
+        'unknown_step',
+        'mock_kyc_2',
+        onVersion(1),
+        ACTOR,
+      );
 
       await expect(failure).rejects.toThrow(WorkflowStepNotFoundException);
       await expect(failure).rejects.toMatchObject({
@@ -248,9 +256,9 @@ describe('WorkflowConnectorSelectionService', () => {
         revision(2, kycSlot(), 'draft'),
       ]);
 
-      await expect(sut.select(KEY, STEP, 'mock_kyc_2', ALL, ACTOR)).rejects.toThrow(
-        WorkflowStepNotFoundException,
-      );
+      await expect(
+        sut.select(ORGANIZATION_ID, KEY, STEP, 'mock_kyc_2', ALL, ACTOR),
+      ).rejects.toThrow(WorkflowStepNotFoundException);
     });
 
     it.each([
@@ -263,7 +271,7 @@ describe('WorkflowConnectorSelectionService', () => {
         const { sut, selectionsRepository, auditService } = createSut([revision(1, definition)]);
 
         await expect(
-          refusal(sut.select(KEY, STEP, id, onVersion(1), ACTOR)),
+          refusal(sut.select(ORGANIZATION_ID, KEY, STEP, id, onVersion(1), ACTOR)),
         ).resolves.toMatchObject({
           code: 'WORKFLOW_CONNECTOR_SELECTION_INVALID',
           stepName: STEP,
@@ -280,7 +288,7 @@ describe('WorkflowConnectorSelectionService', () => {
       const { sut } = createSut([revision(1, kycSlot())]);
 
       await expect(
-        refusal(sut.select(KEY, STEP, 'kyc_with_fields', onVersion(1), ACTOR)),
+        refusal(sut.select(ORGANIZATION_ID, KEY, STEP, 'kyc_with_fields', onVersion(1), ACTOR)),
       ).resolves.toMatchObject({
         reason: 'callback_fields_missing',
         detail: expect.stringContaining('kycOutcome'),
@@ -298,7 +306,7 @@ describe('WorkflowConnectorSelectionService', () => {
       ]);
 
       await expect(
-        sut.select(KEY, STEP, 'kyc_with_fields', onVersion(1), ACTOR),
+        sut.select(ORGANIZATION_ID, KEY, STEP, 'kyc_with_fields', onVersion(1), ACTOR),
       ).resolves.toMatchObject({ id: 'kyc_with_fields' });
     });
 
@@ -309,7 +317,7 @@ describe('WorkflowConnectorSelectionService', () => {
       });
 
       await expect(
-        refusal(sut.select(KEY, STEP, 'mock_kyc_2', onVersion(1), ACTOR)),
+        refusal(sut.select(ORGANIZATION_ID, KEY, STEP, 'mock_kyc_2', onVersion(1), ACTOR)),
       ).resolves.toMatchObject({
         reason: 'declaration_invalid',
         detail: 'config.levelName is required',
@@ -325,7 +333,7 @@ describe('WorkflowConnectorSelectionService', () => {
         revision(2, document(2, [connector('mock_kyc_1', 'kyc')])),
       ]);
 
-      await sut.select(KEY, STEP, 'mock_kyc_2', onVersion(1), ACTOR);
+      await sut.select(ORGANIZATION_ID, KEY, STEP, 'mock_kyc_2', onVersion(1), ACTOR);
 
       expect(selectionsRepository.upsert).toHaveBeenCalledTimes(1);
       expect(selectionsRepository.upsert).toHaveBeenCalledWith(
@@ -347,7 +355,7 @@ describe('WorkflowConnectorSelectionService', () => {
         revision(5, document(5, [connector('mock_email_delivery', 'email_delivery')]), 'draft'),
       ]);
 
-      await sut.select(KEY, STEP, 'mock_kyc_2', ALL, ACTOR);
+      await sut.select(ORGANIZATION_ID, KEY, STEP, 'mock_kyc_2', ALL, ACTOR);
 
       expect(selectionsRepository.upsert.mock.calls.map(([, , version]) => version)).toEqual([
         2, 4,
@@ -360,7 +368,9 @@ describe('WorkflowConnectorSelectionService', () => {
         revision(2, document(2, [connector('mock_email_delivery', 'email_delivery')]), 'draft'),
       ]);
 
-      await expect(sut.select(KEY, STEP, 'mock_kyc_2', ALL, ACTOR)).resolves.toMatchObject({
+      await expect(
+        sut.select(ORGANIZATION_ID, KEY, STEP, 'mock_kyc_2', ALL, ACTOR),
+      ).resolves.toMatchObject({
         id: 'mock_kyc_2',
       });
       expect(selectionsRepository.upsert).toHaveBeenCalledTimes(1);
@@ -374,12 +384,12 @@ describe('WorkflowConnectorSelectionService', () => {
         revision(2, multi(2)),
       ]);
 
-      await expect(refusal(sut.select(KEY, STEP, 'mock_kyc_2', ALL, ACTOR))).resolves.toMatchObject(
-        {
-          reason: 'multiple_connectors',
-          workflowVersion: 2,
-        },
-      );
+      await expect(
+        refusal(sut.select(ORGANIZATION_ID, KEY, STEP, 'mock_kyc_2', ALL, ACTOR)),
+      ).resolves.toMatchObject({
+        reason: 'multiple_connectors',
+        workflowVersion: 2,
+      });
       expect(selectionsRepository.upsert).not.toHaveBeenCalled();
     });
 
@@ -389,12 +399,12 @@ describe('WorkflowConnectorSelectionService', () => {
         revision(2, document(2, [connector('mock_email_delivery', 'email_delivery')])),
       ]);
 
-      await expect(refusal(sut.select(KEY, STEP, 'mock_kyc_2', ALL, ACTOR))).resolves.toMatchObject(
-        {
-          reason: 'type_mismatch',
-          workflowVersion: 2,
-        },
-      );
+      await expect(
+        refusal(sut.select(ORGANIZATION_ID, KEY, STEP, 'mock_kyc_2', ALL, ACTOR)),
+      ).resolves.toMatchObject({
+        reason: 'type_mismatch',
+        workflowVersion: 2,
+      });
       expect(selectionsRepository.upsert).not.toHaveBeenCalled();
       expect(auditService.logWorkflowChange).not.toHaveBeenCalled();
     });
@@ -405,7 +415,7 @@ describe('WorkflowConnectorSelectionService', () => {
       ]);
 
       await expect(
-        refusal(sut.select(KEY, STEP, 'mock_kyc_2', onVersion(13), ACTOR)),
+        refusal(sut.select(ORGANIZATION_ID, KEY, STEP, 'mock_kyc_2', onVersion(13), ACTOR)),
       ).resolves.toMatchObject({ reason: 'type_mismatch', workflowVersion: 13 });
     });
 
@@ -419,7 +429,7 @@ describe('WorkflowConnectorSelectionService', () => {
         { version: 2, connectorId: 'mock_kyc_1' } as never,
       ]);
 
-      const projection = await sut.select(KEY, STEP, 'mock_kyc_2', ALL, ACTOR);
+      const projection = await sut.select(ORGANIZATION_ID, KEY, STEP, 'mock_kyc_2', ALL, ACTOR);
 
       expect(dataSource.transaction).toHaveBeenCalledTimes(1);
       expect(selectionsRepository.lock).toHaveBeenCalledTimes(1);
@@ -472,17 +482,17 @@ describe('WorkflowConnectorSelectionService', () => {
       const first = createSut(revisions);
       const second = createSut(revisions);
 
-      await first.sut.select(KEY, STEP, 'mock_kyc_2', onVersion(1), ACTOR);
-      await second.sut.select(KEY, STEP, 'mock_kyc_2', ALL, ACTOR);
+      await first.sut.select(ORGANIZATION_ID, KEY, STEP, 'mock_kyc_2', onVersion(1), ACTOR);
+      await second.sut.select(ORGANIZATION_ID, KEY, STEP, 'mock_kyc_2', ALL, ACTOR);
 
-      expect(first.registry.describeForAdmin).toHaveBeenCalledWith(KEY, 1);
-      expect(second.registry.describeForAdmin).toHaveBeenCalledWith(KEY, 2);
+      expect(first.registry.describeForAdmin).toHaveBeenCalledWith(ORGANIZATION_ID, KEY, 1);
+      expect(second.registry.describeForAdmin).toHaveBeenCalledWith(ORGANIZATION_ID, KEY, 2);
     });
 
     it('audits a first selection with no previous connector', async () => {
       const { sut, auditService } = createSut([revision(1, kycSlot())]);
 
-      await sut.select(KEY, STEP, 'mock_kyc_2', onVersion(1), null);
+      await sut.select(ORGANIZATION_ID, KEY, STEP, 'mock_kyc_2', onVersion(1), null);
 
       expect(auditService.logWorkflowChange).toHaveBeenCalledWith(
         expect.anything(),
@@ -501,7 +511,9 @@ describe('WorkflowConnectorSelectionService', () => {
     it('reports an unknown family as not found', async () => {
       const { sut } = createSut([]);
 
-      await expect(sut.clear(KEY, STEP, ALL, ACTOR)).rejects.toThrow(WorkflowNotFoundException);
+      await expect(sut.clear(ORGANIZATION_ID, KEY, STEP, ALL, ACTOR)).rejects.toThrow(
+        WorkflowNotFoundException,
+      );
     });
 
     it.each([
@@ -521,16 +533,16 @@ describe('WorkflowConnectorSelectionService', () => {
     ])('refuses %s', async (_label, revisions, target, exception) => {
       const { sut, selectionsRepository } = createSut(revisions);
 
-      await expect(sut.clear(KEY, STEP, target, ACTOR)).rejects.toThrow(exception);
+      await expect(sut.clear(ORGANIZATION_ID, KEY, STEP, target, ACTOR)).rejects.toThrow(exception);
       expect(selectionsRepository.delete).not.toHaveBeenCalled();
     });
 
     it('reports a step the targeted version lacks', async () => {
       const { sut } = createSut([revision(1, kycSlot())]);
 
-      await expect(sut.clear(KEY, 'any_step', onVersion(1), ACTOR)).rejects.toThrow(
-        WorkflowStepNotFoundException,
-      );
+      await expect(
+        sut.clear(ORGANIZATION_ID, KEY, 'any_step', onVersion(1), ACTOR),
+      ).rejects.toThrow(WorkflowStepNotFoundException);
     });
 
     it('drops one version under the lock and audits it with the connector it replaced', async () => {
@@ -542,7 +554,7 @@ describe('WorkflowConnectorSelectionService', () => {
         { version: 1, connectorId: 'mock_kyc_2' } as never,
       ]);
 
-      await sut.clear(KEY, STEP, onVersion(1), ACTOR);
+      await sut.clear(ORGANIZATION_ID, KEY, STEP, onVersion(1), ACTOR);
 
       expect(selectionsRepository.lock).toHaveBeenCalledWith(expect.anything(), WORKFLOW_ID, STEP);
       expect(selectionsRepository.delete).toHaveBeenCalledWith(
@@ -573,7 +585,7 @@ describe('WorkflowConnectorSelectionService', () => {
         revision(4, document(4, [connector('mock_kyc_1', 'kyc')]), 'draft'),
       ]);
 
-      await sut.clear(KEY, STEP, ALL, ACTOR);
+      await sut.clear(ORGANIZATION_ID, KEY, STEP, ALL, ACTOR);
 
       expect(selectionsRepository.delete).toHaveBeenCalledWith(
         expect.anything(),
@@ -598,7 +610,7 @@ describe('WorkflowConnectorSelectionService', () => {
     it('audits a clear that found nothing to drop', async () => {
       const { sut, auditService } = createSut([revision(1, kycSlot())]);
 
-      await sut.clear(KEY, STEP, onVersion(1), ACTOR);
+      await sut.clear(ORGANIZATION_ID, KEY, STEP, onVersion(1), ACTOR);
 
       expect(auditService.logWorkflowChange).toHaveBeenCalledWith(
         expect.anything(),

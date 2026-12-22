@@ -139,7 +139,7 @@ describe('Admin workflow publishing (e2e)', () => {
       `SELECT wv.workflow_version_id, wv.version, wv.status, wv.updated_at, w.name
          FROM workflow_versions wv
          JOIN workflows w ON w.workflow_id = wv.workflow_id
-        WHERE w.key = $1
+        WHERE w.key = $1 AND w.organization_id = (SELECT id FROM auth."organization" ORDER BY "createdAt", id LIMIT 1)
         ORDER BY wv.version ASC`,
       [id],
     );

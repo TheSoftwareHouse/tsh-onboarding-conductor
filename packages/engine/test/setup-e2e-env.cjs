@@ -12,6 +12,10 @@ process.env.NODE_ENV = 'test';
 // webhook outbox queue one, override MODE per test.
 process.env.MODE = 'api-only';
 
+// Admin auth is off unless a suite turns it on, whatever a developer's .env says: the suites that
+// do not mention it act on the default organization without a session.
+process.env.ADMIN_AUTH_ENABLED = 'false';
+
 // Test-only values for the settings ADMIN_AUTH_ENABLED=true requires, so every auth-on spec boots
 // without a developer's .env carrying real ones.
 process.env.BETTER_AUTH_SECRET = 'e2e-better-auth-secret-0123456789abcdef';

@@ -1,5 +1,4 @@
 import { DataSource, EntityManager } from 'typeorm';
-import { OrganizationsRepository } from '../organizations/organizations.repository';
 import { BusinessesRepository } from './businesses.repository';
 import { BusinessesService } from './businesses.service';
 import { BusinessEntity } from './entity/business.entity';
@@ -25,14 +24,11 @@ function createSut() {
     list: jest.fn(),
     findOnboardings: jest.fn().mockResolvedValue([]),
   } as unknown as jest.Mocked<BusinessesRepository>;
-  const organizationsRepository = {
-    getDefaultId: jest.fn().mockResolvedValue(ORGANIZATION_ID),
-  } as unknown as jest.Mocked<OrganizationsRepository>;
 
   return {
     manager,
     businessesRepository,
-    sut: new BusinessesService(dataSource, businessesRepository, organizationsRepository),
+    sut: new BusinessesService(dataSource, businessesRepository),
   };
 }
 
@@ -43,7 +39,7 @@ describe('BusinessesService', () => {
       const business = createBusiness();
       businessesRepository.findById.mockResolvedValue(business);
 
-      await expect(sut.get(BUSINESS_ID)).resolves.toBe(business);
+      await expect(sut.get(ORGANIZATION_ID, BUSINESS_ID)).resolves.toBe(business);
       expect(businessesRepository.findById).toHaveBeenCalledWith(
         manager,
         ORGANIZATION_ID,
@@ -55,7 +51,9 @@ describe('BusinessesService', () => {
       const { sut, businessesRepository } = createSut();
       businessesRepository.findById.mockResolvedValue(null);
 
-      await expect(sut.get(BUSINESS_ID)).rejects.toBeInstanceOf(BusinessNotFoundException);
+      await expect(sut.get(ORGANIZATION_ID, BUSINESS_ID)).rejects.toBeInstanceOf(
+        BusinessNotFoundException,
+      );
     });
   });
 
@@ -65,7 +63,7 @@ describe('BusinessesService', () => {
       const page = { items: [createBusiness()], total: 1, page: 1, limit: 20 };
       businessesRepository.list.mockResolvedValue(page as never);
 
-      await expect(sut.list({ externalId: 'X' })).resolves.toBe(page);
+      await expect(sut.list(ORGANIZATION_ID, { externalId: 'X' })).resolves.toBe(page);
       expect(businessesRepository.list).toHaveBeenCalledWith(manager, ORGANIZATION_ID, {
         externalId: 'X',
       });
@@ -79,7 +77,7 @@ describe('BusinessesService', () => {
       businessesRepository.findById.mockResolvedValue(createBusiness());
       businessesRepository.findOnboardings.mockResolvedValue(rows as never);
 
-      await expect(sut.listOnboardings(BUSINESS_ID)).resolves.toBe(rows);
+      await expect(sut.listOnboardings(ORGANIZATION_ID, BUSINESS_ID)).resolves.toBe(rows);
       expect(businessesRepository.findOnboardings).toHaveBeenCalledWith(
         manager,
         ORGANIZATION_ID,
@@ -91,7 +89,7 @@ describe('BusinessesService', () => {
       const { sut, businessesRepository } = createSut();
       businessesRepository.findById.mockResolvedValue(null);
 
-      await expect(sut.listOnboardings(BUSINESS_ID)).rejects.toBeInstanceOf(
+      await expect(sut.listOnboardings(ORGANIZATION_ID, BUSINESS_ID)).rejects.toBeInstanceOf(
         BusinessNotFoundException,
       );
       expect(businessesRepository.findOnboardings).not.toHaveBeenCalled();

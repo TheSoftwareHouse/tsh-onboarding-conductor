@@ -1,5 +1,6 @@
 import { Body, Controller, Get, Patch, Req } from '@nestjs/common';
 import { ApiOkResponse, ApiOperation, ApiTags } from '@nestjs/swagger';
+import { AdminOrganization } from '../auth/admin-organization.decorator';
 import { AdminRoute } from '../auth/admin-route.decorator';
 import { resolveOperatorId, type AdminAuthenticatedRequest } from '../auth/admin-session.guard';
 import { ApiErrorResponses, VALIDATION_ERROR } from '../openapi/api-error-responses.decorator';
@@ -8,7 +9,7 @@ import { OrganizationSettingsResponseDto } from './dto/organization-settings.res
 import { UpdateOrganizationSettingsRequestDto } from './dto/update-organization-settings.request.dto';
 import { OrganizationSettingsService } from './organization-settings.service';
 
-/** Admin surface for the organization's settings. Acts on the default organization (ADR 0065). */
+/** Admin surface for the organization's settings. Acts on the current organization (ADR 0065). */
 @ApiTags(API_TAGS.adminOrganizationSettings.name)
 @Controller('v1/admin/organization/settings')
 export class OrganizationSettingsController {
@@ -26,8 +27,8 @@ export class OrganizationSettingsController {
     type: OrganizationSettingsResponseDto,
     description: "The organization's current settings.",
   })
-  async get(): Promise<OrganizationSettingsResponseDto> {
-    return this.organizationSettingsService.getSettings();
+  async get(@AdminOrganization() organizationId: string): Promise<OrganizationSettingsResponseDto> {
+    return this.organizationSettingsService.getSettings(organizationId);
   }
 
   @Patch()
@@ -46,10 +47,12 @@ export class OrganizationSettingsController {
   })
   @ApiErrorResponses(VALIDATION_ERROR)
   async update(
+    @AdminOrganization() organizationId: string,
     @Body() dto: UpdateOrganizationSettingsRequestDto,
     @Req() request: AdminAuthenticatedRequest,
   ): Promise<OrganizationSettingsResponseDto> {
     return this.organizationSettingsService.updateSettings(
+      organizationId,
       { localRecord: dto.localRecord },
       resolveOperatorId(request.adminSession),
     );

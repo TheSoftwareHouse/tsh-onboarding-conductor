@@ -1,19 +1,17 @@
 import { Injectable } from '@nestjs/common';
 import { DataSource, type EntityManager } from 'typeorm';
 import { AuditService } from '../audit/audit.service';
-import { OrganizationsRepository } from '../organizations/organizations.repository';
 import { DEFAULT_LOCAL_RECORD, type LocalRecord } from './domain/local-record';
 import { OrganizationSettingsRepository } from './organization-settings.repository';
 
 export type OrganizationSettings = { localRecord: LocalRecord };
 
-/** The default organization's settings (ADR 0065). An organization without a row reads as the default. */
+/** An organization's settings (ADR 0065). An organization without a row reads as the default. */
 @Injectable()
 export class OrganizationSettingsService {
   constructor(
     private readonly dataSource: DataSource,
     private readonly repository: OrganizationSettingsRepository,
-    private readonly organizationsRepository: OrganizationsRepository,
     private readonly auditService: AuditService,
   ) {}
 
@@ -24,11 +22,10 @@ export class OrganizationSettingsService {
     return row?.localRecord ?? DEFAULT_LOCAL_RECORD;
   }
 
-  async getSettings(): Promise<OrganizationSettings> {
-    const manager = this.dataSource.manager;
-    const organizationId = await this.organizationsRepository.getDefaultId(manager);
-
-    return { localRecord: await this.getLocalRecord(manager, organizationId) };
+  async getSettings(organizationId: string): Promise<OrganizationSettings> {
+    return {
+      localRecord: await this.getLocalRecord(this.dataSource.manager, organizationId),
+    };
   }
 
   /**
@@ -37,19 +34,19 @@ export class OrganizationSettingsService {
    * write commits. An unchanged value writes nothing and audits nothing.
    */
   async updateSettings(
+    organizationId: string,
     input: OrganizationSettings,
     actorId: string,
   ): Promise<OrganizationSettings> {
-    const { organizationId, from } = await this.dataSource.transaction(async (manager) => {
-      const id = await this.organizationsRepository.getDefaultId(manager);
-      await this.repository.lock(manager, id);
-      const current = await this.getLocalRecord(manager, id);
+    const from = await this.dataSource.transaction(async (manager) => {
+      await this.repository.lock(manager, organizationId);
+      const current = await this.getLocalRecord(manager, organizationId);
 
       if (current !== input.localRecord) {
-        await this.repository.upsertLocalRecord(manager, id, input.localRecord);
+        await this.repository.upsertLocalRecord(manager, organizationId, input.localRecord);
       }
 
-      return { organizationId: id, from: current };
+      return current;
     });
 
     if (from !== input.localRecord) {

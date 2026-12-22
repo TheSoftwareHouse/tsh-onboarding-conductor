@@ -8,7 +8,12 @@ import { Test } from '@nestjs/testing';
 import request from 'supertest';
 import { DataSource } from 'typeorm';
 import { AuditLogEntity } from '../src/audit/entity/audit-log.entity';
-import { createOperator, deleteOperators, type Operator } from './admin-session.support';
+import {
+  createOperator,
+  deleteOperators,
+  getDefaultOrganizationId,
+  type Operator,
+} from './admin-session.support';
 import {
   CONSUMER_API_KEY_HEADER,
   createDefaultOrganizationApiKey,
@@ -183,8 +188,18 @@ describe('admin customer API (e2e)', () => {
     app.useGlobalPipes(new ValidationPipe({ whitelist: true, transform: true }));
     await startE2eServer(app);
 
-    admin = await createOperator(app, { organizationRole: 'admin', twoFactor: true });
-    manager = await createOperator(app, { organizationRole: 'manager', twoFactor: true });
+    const activeOrganizationId = await getDefaultOrganizationId(app);
+
+    admin = await createOperator(app, {
+      organizationRole: 'admin',
+      twoFactor: true,
+      activeOrganizationId,
+    });
+    manager = await createOperator(app, {
+      organizationRole: 'manager',
+      twoFactor: true,
+      activeOrganizationId,
+    });
     consumerKey = await createDefaultOrganizationApiKey(app);
   });
 

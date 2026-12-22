@@ -33,6 +33,7 @@ import { BETTER_AUTH, BETTER_AUTH_POOL } from './better-auth/better-auth.tokens'
 import { loadBetterAuth, type BetterAuthInstance } from './better-auth/load-better-auth';
 import { buildOrganizationStatements } from './domain/admin-permissions';
 import { ORGANIZATION_ROLE_STATEMENTS } from './admin-session.controller';
+import { OrganizationCreatedListeners } from './organization-created-listeners';
 import { SuperadminMembershipService } from './superadmin-membership.service';
 import { SuperadminSeedService } from './superadmin-seed.service';
 
@@ -69,6 +70,7 @@ const isAdminAuthEnabled = (configService: ConfigService): boolean =>
         SuperadminMembershipService,
         ADMIN_ACCESS_AUDIT,
         InFlightWork,
+        OrganizationCreatedListeners,
       ],
       useFactory: (
         configService: ConfigService,
@@ -78,6 +80,7 @@ const isAdminAuthEnabled = (configService: ConfigService): boolean =>
         memberships: SuperadminMembershipService,
         accessAudit: AdminAccessAuditPort,
         inFlight: InFlightWork,
+        organizationCreated: OrganizationCreatedListeners,
       ) =>
         pool
           ? createBetterAuth(
@@ -88,6 +91,7 @@ const isAdminAuthEnabled = (configService: ConfigService): boolean =>
               memberships,
               accessAudit,
               inFlight,
+              organizationCreated,
             )
           : null,
     },
@@ -110,6 +114,7 @@ const isAdminAuthEnabled = (configService: ConfigService): boolean =>
     SuperadminMembershipService,
     SuperadminSeedService,
     InFlightWork,
+    OrganizationCreatedListeners,
   ],
   exports: [
     ADMIN_SESSION_VERIFIER,
@@ -117,6 +122,7 @@ const isAdminAuthEnabled = (configService: ConfigService): boolean =>
     AdminSessionGuard,
     ConsumerApiKeyGuard,
     BETTER_AUTH,
+    OrganizationCreatedListeners,
   ],
 })
 export class AuthModule implements NestModule, OnModuleDestroy {

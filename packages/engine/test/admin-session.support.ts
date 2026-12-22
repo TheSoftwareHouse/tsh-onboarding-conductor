@@ -4,6 +4,7 @@ import type { Pool } from 'pg';
 import request from 'supertest';
 import { BETTER_AUTH, BETTER_AUTH_POOL } from '../src/auth/better-auth/better-auth.tokens';
 import type { BetterAuthInstance } from '../src/auth/better-auth/load-better-auth';
+import { deleteOrganizationData } from './organization.support';
 
 /** Every user and organization this helper creates carries these, so one query can sweep them. */
 export const OPERATOR_EMAIL_DOMAIN = 'e2e-operator.test';
@@ -18,6 +19,13 @@ export interface OperatorOptions {
   organizationRole?: 'admin' | 'manager';
   /** Marks TOTP as enrolled. Applied after sign-in: setting it earlier turns sign-in into a challenge. */
   twoFactor?: boolean;
+  /**
+   * The organization the session acts on. Defaults to the operator's own organization for an
+   * organization role and to the default organization for a superadmin, who is a member of every
+   * one with the same timestamp, so the sign-in's own pick would be a tie. An operator with an
+   * organization role is also made a member of another organization named here, in the same role.
+   */
+  activeOrganizationId?: string;
 }
 
 export interface Operator {
@@ -92,11 +100,45 @@ export async function createOperator(
       ? await signIn(app, email, OPERATOR_PASSWORD)
       : '';
 
+  const activeOrganizationId =
+    options.activeOrganizationId ??
+    organizationId ??
+    (options.platformRole ? await defaultOrganizationId(pool) : null);
+
+  if (options.organizationRole && options.activeOrganizationId) {
+    await pool.query(
+      'INSERT INTO auth."member" ("id", "organizationId", "userId", "role", "createdAt") VALUES ($1, $2, $3, $4, now())',
+      [randomUUID(), options.activeOrganizationId, user.id, options.organizationRole],
+    );
+  }
+
+  if (cookie && activeOrganizationId) {
+    await request(app.getHttpServer())
+      .post('/v1/auth/organization/set-active')
+      .set('Cookie', cookie)
+      .set('Origin', process.env.ADMIN_PANEL_ORIGIN as string)
+      .send({ organizationId: activeOrganizationId })
+      .expect(200);
+  }
+
   if (options.twoFactor) {
     await pool.query('UPDATE auth."user" SET "twoFactorEnabled" = true WHERE "id" = $1', [user.id]);
   }
 
   return { cookie, userId: user.id, email, organizationId };
+}
+
+/** The default organization's id, for a spec that acts in it as an operator with an organization role. */
+export const getDefaultOrganizationId = (app: INestApplication): Promise<string> =>
+  defaultOrganizationId(poolOf(app));
+
+/** The oldest organization: the one the engine's own data was backfilled into. */
+async function defaultOrganizationId(pool: Pool): Promise<string> {
+  const { rows } = await pool.query<{ id: string }>(
+    'SELECT "id" FROM auth."organization" ORDER BY "createdAt", "id" LIMIT 1',
+  );
+
+  return rows[0].id;
 }
 
 /** Signs in over HTTP and returns the session as a `Cookie` header value. */
@@ -134,10 +176,21 @@ export async function changePassword(
     .expect(200);
 }
 
-/** Removes every operator and organization `createOperator` made; sessions and members cascade. */
+/**
+ * Removes every operator and organization `createOperator` made; sessions and members cascade.
+ * The engine data those organizations own goes first: its keys to the organization are RESTRICT.
+ */
 export async function deleteOperators(app: INestApplication): Promise<void> {
   const pool = poolOf(app);
+  const { rows } = await pool.query<{ id: string }>(
+    'SELECT "id" FROM auth."organization" WHERE "slug" LIKE $1',
+    [`${ORGANIZATION_SLUG_PREFIX}%`],
+  );
 
+  await deleteOrganizationData(
+    pool,
+    rows.map((row) => row.id),
+  );
   await pool.query('DELETE FROM auth."organization" WHERE "slug" LIKE $1', [
     `${ORGANIZATION_SLUG_PREFIX}%`,
   ]);

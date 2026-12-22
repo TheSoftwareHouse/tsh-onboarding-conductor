@@ -1,6 +1,5 @@
 import { DataSource, EntityManager } from 'typeorm';
 import { AuditService } from '../audit/audit.service';
-import { OrganizationsRepository } from '../organizations/organizations.repository';
 import type { OrganizationSettingsEntity } from './entity/organization-settings.entity';
 import { OrganizationSettingsRepository } from './organization-settings.repository';
 import { OrganizationSettingsService } from './organization-settings.service';
@@ -37,9 +36,6 @@ function createSut(row: Partial<OrganizationSettingsEntity> | null = null) {
       return Promise.resolve();
     }),
   } as unknown as jest.Mocked<OrganizationSettingsRepository>;
-  const organizationsRepository = {
-    getDefaultId: jest.fn().mockResolvedValue(ORGANIZATION_ID),
-  } as unknown as jest.Mocked<OrganizationsRepository>;
   const auditService = {
     logOrganizationSettingsChange: jest.fn().mockImplementation(() => {
       events.push('audit');
@@ -54,12 +50,7 @@ function createSut(row: Partial<OrganizationSettingsEntity> | null = null) {
     dataSource,
     repository,
     auditService,
-    sut: new OrganizationSettingsService(
-      dataSource,
-      repository,
-      organizationsRepository,
-      auditService,
-    ),
+    sut: new OrganizationSettingsService(dataSource, repository, auditService),
   };
 }
 
@@ -68,13 +59,15 @@ describe('OrganizationSettingsService', () => {
     it('reads full when the organization has no row', async () => {
       const { sut } = createSut(null);
 
-      await expect(sut.getSettings()).resolves.toEqual({ localRecord: 'full' });
+      await expect(sut.getSettings(ORGANIZATION_ID)).resolves.toEqual({ localRecord: 'full' });
     });
 
     it('reads the stored value', async () => {
       const { sut } = createSut({ localRecord: 'essentials' });
 
-      await expect(sut.getSettings()).resolves.toEqual({ localRecord: 'essentials' });
+      await expect(sut.getSettings(ORGANIZATION_ID)).resolves.toEqual({
+        localRecord: 'essentials',
+      });
     });
   });
 
@@ -94,7 +87,11 @@ describe('OrganizationSettingsService', () => {
     it('upserts a changed value and audits once, after the transaction commits', async () => {
       const harness = createSut({ localRecord: 'full' });
 
-      const result = await harness.sut.updateSettings({ localRecord: 'essentials' }, OPERATOR);
+      const result = await harness.sut.updateSettings(
+        ORGANIZATION_ID,
+        { localRecord: 'essentials' },
+        OPERATOR,
+      );
 
       expect(result).toEqual({ localRecord: 'essentials' });
       expect(harness.repository.upsertLocalRecord).toHaveBeenCalledWith(
@@ -118,7 +115,7 @@ describe('OrganizationSettingsService', () => {
     it('treats a missing row as full when comparing', async () => {
       const harness = createSut(null);
 
-      await harness.sut.updateSettings({ localRecord: 'essentials' }, OPERATOR);
+      await harness.sut.updateSettings(ORGANIZATION_ID, { localRecord: 'essentials' }, OPERATOR);
 
       expect(harness.auditService.logOrganizationSettingsChange).toHaveBeenCalledWith(
         harness.dataSource,
@@ -131,7 +128,11 @@ describe('OrganizationSettingsService', () => {
     it('neither writes nor audits an unchanged value', async () => {
       const harness = createSut({ localRecord: 'essentials' });
 
-      const result = await harness.sut.updateSettings({ localRecord: 'essentials' }, OPERATOR);
+      const result = await harness.sut.updateSettings(
+        ORGANIZATION_ID,
+        { localRecord: 'essentials' },
+        OPERATOR,
+      );
 
       expect(result).toEqual({ localRecord: 'essentials' });
       expect(harness.repository.upsertLocalRecord).not.toHaveBeenCalled();
@@ -142,7 +143,7 @@ describe('OrganizationSettingsService', () => {
     it('neither writes nor audits setting full on an organization with no row', async () => {
       const harness = createSut(null);
 
-      await harness.sut.updateSettings({ localRecord: 'full' }, OPERATOR);
+      await harness.sut.updateSettings(ORGANIZATION_ID, { localRecord: 'full' }, OPERATOR);
 
       expect(harness.repository.upsertLocalRecord).not.toHaveBeenCalled();
       expect(harness.auditService.logOrganizationSettingsChange).not.toHaveBeenCalled();

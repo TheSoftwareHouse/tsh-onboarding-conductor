@@ -32,6 +32,7 @@ export class WorkflowCompilationService {
   constructor(private readonly workflowRegistryService: WorkflowRegistryService) {}
 
   async compile(
+    organizationId: string,
     document: unknown,
     manager?: EntityManager,
   ): Promise<WorkflowCompilationResponseDto> {
@@ -44,7 +45,11 @@ export class WorkflowCompilationService {
       // because its checks — the adapters', the source-key sweep — are stated over what startup
       // would be handed, and compiling a graph twice costs less than a second seam would.
       const report = compileWorkflowReport(document);
-      const normalized = await this.workflowRegistryService.validateDefinition(document, manager);
+      const normalized = await this.workflowRegistryService.validateDefinition(
+        organizationId,
+        document,
+        manager,
+      );
 
       return {
         definition: report.definition,

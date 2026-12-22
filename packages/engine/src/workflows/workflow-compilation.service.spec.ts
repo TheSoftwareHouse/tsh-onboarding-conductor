@@ -9,6 +9,8 @@ import { WorkflowSourceKeyConflictException } from './errors/workflow-source-key
 import { WorkflowCompilationService } from './workflow-compilation.service';
 import type { WorkflowRegistryService } from './workflow-registry.service';
 
+const ORGANIZATION_ID = 'org-1';
+
 const authored = {
   id: 'graph',
   version: 1,
@@ -29,15 +31,17 @@ const createService = (failure?: Error) => {
     createConnectorSelectionRules: jest
       .fn()
       .mockReturnValue(new ConnectorSelectionRules(undefined, [])),
-    validateDefinition: jest.fn(async (definition: Record<string, unknown>) => {
-      if (failure) {
-        throw failure;
-      }
+    validateDefinition: jest.fn(
+      async (_organizationId: string, definition: Record<string, unknown>) => {
+        if (failure) {
+          throw failure;
+        }
 
-      const { validateAndNormalizeWorkflow } = await import('@tsh/ddl-schema');
+        const { validateAndNormalizeWorkflow } = await import('@tsh/ddl-schema');
 
-      return validateAndNormalizeWorkflow(definition);
-    }),
+        return validateAndNormalizeWorkflow(definition);
+      },
+    ),
   } as unknown as WorkflowRegistryService;
 
   return { service: new WorkflowCompilationService(registry), registry };
@@ -46,7 +50,7 @@ const createService = (failure?: Error) => {
 describe('WorkflowCompilationService', () => {
   it('compiles a workflow and reports the compiled steps, each step and the read-side projection', async () => {
     const { service, registry } = createService();
-    const response = await service.compile(authored);
+    const response = await service.compile(ORGANIZATION_ID, authored);
 
     expect(response.definition.steps.map((step) => step.name)).toEqual(['ask', 'done']);
     expect(response.steps).toEqual([
@@ -75,7 +79,7 @@ describe('WorkflowCompilationService', () => {
       expect.objectContaining({ name: 'email', type: 'text', required: true, persist: true }),
     ]);
     // The registry is handed the authored document: its checks are the ones startup would run.
-    expect(registry.validateDefinition).toHaveBeenCalledWith(authored, undefined);
+    expect(registry.validateDefinition).toHaveBeenCalledWith(ORGANIZATION_ID, authored, undefined);
     expect(registry.createConnectorSelectionRules).toHaveBeenCalledTimes(1);
   });
 
@@ -83,16 +87,16 @@ describe('WorkflowCompilationService', () => {
     const { service, registry } = createService();
     const manager = {} as EntityManager;
 
-    await service.compile(authored, manager);
+    await service.compile(ORGANIZATION_ID, authored, manager);
 
-    expect(registry.validateDefinition).toHaveBeenCalledWith(authored, manager);
+    expect(registry.validateDefinition).toHaveBeenCalledWith(ORGANIZATION_ID, authored, manager);
   });
 
   it('refuses a document still written as untyped steps, naming the step that lacks a type', async () => {
     const { service } = createService();
 
     await expect(
-      service.compile({
+      service.compile(ORGANIZATION_ID, {
         id: 'untyped',
         version: 1,
         steps: [{ name: 'done', status: 'approved', data: {}, transitions: [] }],
@@ -106,7 +110,10 @@ describe('WorkflowCompilationService', () => {
     const { service } = createService();
 
     await expect(
-      service.compile({ ...authored, steps: [{ ...authored.steps[0], edges: {} }] }),
+      service.compile(ORGANIZATION_ID, {
+        ...authored,
+        steps: [{ ...authored.steps[0], edges: {} }],
+      }),
     ).rejects.toMatchObject({
       response: {
         code: 'WORKFLOW_INVALID',
@@ -114,7 +121,7 @@ describe('WorkflowCompilationService', () => {
         path: 'steps[0].edges.success',
       },
     });
-    await expect(service.compile('not a document')).rejects.toBeInstanceOf(
+    await expect(service.compile(ORGANIZATION_ID, 'not a document')).rejects.toBeInstanceOf(
       WorkflowInvalidException,
     );
   });
@@ -127,14 +134,14 @@ describe('WorkflowCompilationService', () => {
       ),
     );
 
-    await expect(service.compile(authored)).rejects.toMatchObject({
+    await expect(service.compile(ORGANIZATION_ID, authored)).rejects.toMatchObject({
       response: {
         code: 'WORKFLOW_CONNECTOR_DECLARATION_INVALID',
         stepName: 'ask',
         detail: 'Invalid sumsub_kyc connector config key "levelName"',
       },
     });
-    await expect(service.compile(authored)).rejects.toBeInstanceOf(
+    await expect(service.compile(ORGANIZATION_ID, authored)).rejects.toBeInstanceOf(
       WorkflowConnectorDeclarationInvalidException,
     );
   });
@@ -144,14 +151,14 @@ describe('WorkflowCompilationService', () => {
       new DuplicateWorkflowSourceKeyError('other-workflow', 'graph', 'shared_key'),
     );
 
-    await expect(service.compile(authored)).rejects.toMatchObject({
+    await expect(service.compile(ORGANIZATION_ID, authored)).rejects.toMatchObject({
       response: {
         code: 'WORKFLOW_SOURCE_KEY_CONFLICT',
         sourceKey: 'shared_key',
         conflictingWorkflowId: 'other-workflow',
       },
     });
-    await expect(service.compile(authored)).rejects.toBeInstanceOf(
+    await expect(service.compile(ORGANIZATION_ID, authored)).rejects.toBeInstanceOf(
       WorkflowSourceKeyConflictException,
     );
   });
@@ -160,7 +167,7 @@ describe('WorkflowCompilationService', () => {
     const cause = new Error('connection terminated');
     const { service } = createService(cause);
 
-    await expect(service.compile(authored)).rejects.toBe(cause);
+    await expect(service.compile(ORGANIZATION_ID, authored)).rejects.toBe(cause);
     // Sanity: the DDL error class is not what a plain Error is mapped to.
     expect(cause).not.toBeInstanceOf(WorkflowInvalidError);
   });

@@ -34,6 +34,8 @@ const createAgreement = (version: number) =>
     }),
   });
 
+const ORGANIZATION = 'organization-1';
+
 const createServiceStub = (): jest.Mocked<AgreementsService> =>
   ({
     publish: jest.fn(),
@@ -88,9 +90,14 @@ describe('AgreementsController', () => {
         type: 'terms_and_conditions' as const,
       });
 
-      const response = await controller.publish(dto, createRequest({ userId: 'operator-oid' }));
+      const response = await controller.publish(
+        dto,
+        createRequest({ userId: 'operator-oid' }),
+        ORGANIZATION,
+      );
 
       expect(service.publish).toHaveBeenCalledWith(
+        ORGANIZATION,
         KEY,
         'terms_and_conditions',
         'operator-oid',
@@ -114,9 +121,10 @@ describe('AgreementsController', () => {
         type: 'terms_and_conditions' as const,
       });
 
-      await controller.publish(dto, createRequest(undefined));
+      await controller.publish(dto, createRequest(undefined), ORGANIZATION);
 
       expect(service.publish).toHaveBeenCalledWith(
+        ORGANIZATION,
         KEY,
         'terms_and_conditions',
         ADMIN_ACCESS_UNKNOWN_ACTOR,
@@ -134,9 +142,15 @@ describe('AgreementsController', () => {
         expectedVersion: 1,
       });
 
-      await controller.publish(dto, createRequest({ userId: 'operator-oid' }));
+      await controller.publish(dto, createRequest({ userId: 'operator-oid' }), ORGANIZATION);
 
-      expect(service.publish).toHaveBeenCalledWith(KEY, 'terms_and_conditions', 'operator-oid', 1);
+      expect(service.publish).toHaveBeenCalledWith(
+        ORGANIZATION,
+        KEY,
+        'terms_and_conditions',
+        'operator-oid',
+        1,
+      );
     });
 
     it.each([
@@ -192,9 +206,9 @@ describe('AgreementsController', () => {
       const controller = new AgreementsController(service);
       const query = Object.assign(new ListAgreementFamiliesQueryDto(), { search: 'eu' });
 
-      const response = await controller.listFamilies(query);
+      const response = await controller.listFamilies(query, ORGANIZATION);
 
-      expect(service.listFamilies).toHaveBeenCalledWith(query);
+      expect(service.listFamilies).toHaveBeenCalledWith(ORGANIZATION, query);
       expect(response.items[0]).toEqual({
         key: KEY,
         type: 'terms_and_conditions',
@@ -247,9 +261,9 @@ describe('AgreementsController', () => {
       const controller = new AgreementsController(service);
       const query = Object.assign(new PaginationQueryDto(), { page: 1, limit: 20 });
 
-      const response = await controller.listVersions({ key: KEY }, query);
+      const response = await controller.listVersions({ key: KEY }, query, ORGANIZATION);
 
-      expect(service.listVersions).toHaveBeenCalledWith(KEY, query);
+      expect(service.listVersions).toHaveBeenCalledWith(ORGANIZATION, KEY, query);
       expect(response.items.map(({ version, current }) => [version, current])).toEqual([
         [2, true],
         [1, false],
@@ -276,9 +290,17 @@ describe('AgreementsController', () => {
       });
       const controller = new AgreementsController(service);
 
-      const response = await controller.listWorkflows({ key: KEY }, new PaginationQueryDto());
+      const response = await controller.listWorkflows(
+        { key: KEY },
+        new PaginationQueryDto(),
+        ORGANIZATION,
+      );
 
-      expect(service.listWorkflows).toHaveBeenCalledWith(KEY, expect.any(PaginationQueryDto));
+      expect(service.listWorkflows).toHaveBeenCalledWith(
+        ORGANIZATION,
+        KEY,
+        expect.any(PaginationQueryDto),
+      );
       expect(response.items).toEqual([
         {
           workflowId: 'kyc',

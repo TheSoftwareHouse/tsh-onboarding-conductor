@@ -203,7 +203,7 @@ describe('WebhookService delivery integration', () => {
        ) VALUES ($1, (SELECT id FROM auth."organization" ORDER BY "createdAt", id LIMIT 1), (
          SELECT wv.workflow_version_id FROM workflow_versions wv
          JOIN workflows w ON w.workflow_id = wv.workflow_id
-         WHERE w.key = $2 AND wv.version = $3
+         WHERE w.key = $2 AND w.organization_id = (SELECT id FROM auth."organization" ORDER BY "createdAt", id LIMIT 1) AND wv.version = $3
        ), $4, $5, $6::jsonb, $7, NOW(), NOW(), $8)`,
       [id, 'base', 1, 'awaiting_user', 'collect_email', '{}', null, null],
     );

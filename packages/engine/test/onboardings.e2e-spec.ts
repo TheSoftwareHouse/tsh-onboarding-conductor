@@ -179,16 +179,19 @@ describe('OnboardingsController (e2e)', () => {
     const originalGetById = workflowRegistryService.getById.bind(workflowRegistryService);
     const originalGetByVersionId =
       workflowRegistryService.getByVersionId.bind(workflowRegistryService);
+    const defaultOrganizationId = await getApp()
+      .get(OrganizationsRepository)
+      .getDefaultId((getApp().get(DataSource) as DataSource).manager);
     const { workflow: pinnedWorkflow, versionId: pinnedVersionId } =
-      await workflowRegistryService.resolveForStart(workflowId, version);
+      await workflowRegistryService.resolveForStart(defaultOrganizationId, workflowId, version);
 
     pinnedWorkflowSpy = jest
       .spyOn(workflowRegistryService, 'getById')
-      .mockImplementation(async (requestedId, requestedVersion, manager) =>
+      .mockImplementation(async (organizationId, requestedId, requestedVersion, manager) =>
         requestedId === workflowId &&
         (requestedVersion === undefined || requestedVersion === version)
           ? pinnedWorkflow
-          : originalGetById(requestedId, requestedVersion, manager),
+          : originalGetById(organizationId, requestedId, requestedVersion, manager),
       );
 
     pinnedWorkflowByVersionIdSpy = jest
@@ -450,7 +453,7 @@ describe('OnboardingsController (e2e)', () => {
       await dataSource.query(
         `INSERT INTO workflows (workflow_id, key, scope, organization_id)
          VALUES (gen_random_uuid(), $1, 'fixtures', (SELECT id FROM auth."organization" ORDER BY "createdAt", id LIMIT 1))
-         ON CONFLICT (key) DO NOTHING`,
+         ON CONFLICT (organization_id, key) DO NOTHING`,
         [fixture.workflowId],
       );
       await dataSource.query(
@@ -458,10 +461,10 @@ describe('OnboardingsController (e2e)', () => {
          SELECT gen_random_uuid(), w.workflow_id, $2, 'published', (
            SELECT base_wv.definition FROM workflow_versions base_wv
            JOIN workflows base_w ON base_w.workflow_id = base_wv.workflow_id
-           WHERE base_w.key = 'base' AND base_wv.version = 1
+           WHERE base_w.key = 'base' AND base_w.organization_id = (SELECT id FROM auth."organization" ORDER BY "createdAt", id LIMIT 1) AND base_wv.version = 1
          )
            FROM workflows w
-          WHERE w.key = $1
+          WHERE w.key = $1 AND w.organization_id = (SELECT id FROM auth."organization" ORDER BY "createdAt", id LIMIT 1)
          ON CONFLICT (workflow_id, version) DO UPDATE SET definition = EXCLUDED.definition`,
         [fixture.workflowId, fixture.workflowVersion],
       );
@@ -481,7 +484,7 @@ describe('OnboardingsController (e2e)', () => {
         ) VALUES ($1, (SELECT id FROM auth."organization" ORDER BY "createdAt", id LIMIT 1), (
           SELECT wv.workflow_version_id FROM workflow_versions wv
           JOIN workflows w ON w.workflow_id = wv.workflow_id
-          WHERE w.key = $2 AND wv.version = $3
+          WHERE w.key = $2 AND w.organization_id = (SELECT id FROM auth."organization" ORDER BY "createdAt", id LIMIT 1) AND wv.version = $3
         ), $4, $5, $6::jsonb, $7, $8, $9, $10)`,
         [
           onboardingId,
@@ -3897,6 +3900,7 @@ describe('OnboardingsController (e2e)', () => {
       { name: '0018_api_keys_2057356800000' },
       { name: '0019_customer_kept_data_2057443200000' },
       { name: '0020_user_must_change_password_2057529600000' },
+      { name: '0021_organization_scoped_keys_2057615600000' },
     ]);
 
     const tables = await dataSource.query(
@@ -4196,7 +4200,7 @@ describe('OnboardingsController (e2e)', () => {
           ) VALUES ($1, (SELECT id FROM auth."organization" ORDER BY "createdAt", id LIMIT 1), (
             SELECT wv.workflow_version_id FROM workflow_versions wv
             JOIN workflows w ON w.workflow_id = wv.workflow_id
-            WHERE w.key = $2 AND wv.version = $3
+            WHERE w.key = $2 AND w.organization_id = (SELECT id FROM auth."organization" ORDER BY "createdAt", id LIMIT 1) AND wv.version = $3
           ), $4, $5, $6::jsonb, $7, $8, $9, $10, $11)`,
           [
             allowedId,
@@ -4231,7 +4235,7 @@ describe('OnboardingsController (e2e)', () => {
           ) VALUES ($1, (SELECT id FROM auth."organization" ORDER BY "createdAt", id LIMIT 1), (
             SELECT wv.workflow_version_id FROM workflow_versions wv
             JOIN workflows w ON w.workflow_id = wv.workflow_id
-            WHERE w.key = $2 AND wv.version = $3
+            WHERE w.key = $2 AND w.organization_id = (SELECT id FROM auth."organization" ORDER BY "createdAt", id LIMIT 1) AND wv.version = $3
           ), $4, $5, $6::jsonb, $7, $8, $9, $10, $11)`,
           [
             randomUUID(),
@@ -4266,7 +4270,7 @@ describe('OnboardingsController (e2e)', () => {
           ) VALUES ($1, (SELECT id FROM auth."organization" ORDER BY "createdAt", id LIMIT 1), (
             SELECT wv.workflow_version_id FROM workflow_versions wv
             JOIN workflows w ON w.workflow_id = wv.workflow_id
-            WHERE w.key = $2 AND wv.version = $3
+            WHERE w.key = $2 AND w.organization_id = (SELECT id FROM auth."organization" ORDER BY "createdAt", id LIMIT 1) AND wv.version = $3
           ), $4, $5, $6::jsonb, $7, $8, $9, $10, $11)`,
           [
             randomUUID(),
@@ -4301,7 +4305,7 @@ describe('OnboardingsController (e2e)', () => {
           ) VALUES ($1, (SELECT id FROM auth."organization" ORDER BY "createdAt", id LIMIT 1), (
             SELECT wv.workflow_version_id FROM workflow_versions wv
             JOIN workflows w ON w.workflow_id = wv.workflow_id
-            WHERE w.key = $2 AND wv.version = $3
+            WHERE w.key = $2 AND w.organization_id = (SELECT id FROM auth."organization" ORDER BY "createdAt", id LIMIT 1) AND wv.version = $3
           ), $4, $5, $6::jsonb, $7, $8, $9, $10, $11)`,
           [
             randomUUID(),

@@ -13,6 +13,7 @@ import type { OnboardingsService } from './onboardings.service';
 import { PendingConnectorReconcileService } from './pending-connector-reconcile.service';
 import { createOnboarding, manager } from './testing/onboardings-service.harness';
 
+const ORGANIZATION_ID = '01912345-6789-7abc-8def-0123456789aa';
 const ONBOARDING_ID = '01912345-6789-7abc-8def-0123456789ab';
 const OPERATOR_ID = 'operator-oid';
 const PARK: ConnectorPendingExecution = {
@@ -38,7 +39,7 @@ const createSut = (
     id: 'veriff_kyc',
     reconcilePending: jest.fn().mockResolvedValue({ outcome: 'still_pending' }),
   };
-  const repository = { findById: jest.fn().mockResolvedValue(onboarding) };
+  const repository = { findByIdInOrganization: jest.fn().mockResolvedValue(onboarding) };
   const onboardingsService = {
     submit: jest.fn().mockResolvedValue(undefined),
     getForAdmin: jest.fn().mockResolvedValue(SUMMARY),
@@ -58,10 +59,15 @@ const createSut = (
 
 describe('PendingConnectorReconcileService', () => {
   it('refuses an unknown onboarding', async () => {
-    const { sut } = createSut({ onboarding: null });
+    const { sut, repository } = createSut({ onboarding: null });
 
-    await expect(sut.reconcile(ONBOARDING_ID, OPERATOR_ID)).rejects.toBeInstanceOf(
+    await expect(sut.reconcile(ORGANIZATION_ID, ONBOARDING_ID, OPERATOR_ID)).rejects.toBeInstanceOf(
       NotFoundException,
+    );
+    expect(repository.findByIdInOrganization).toHaveBeenCalledWith(
+      manager,
+      ORGANIZATION_ID,
+      ONBOARDING_ID,
     );
   });
 
@@ -69,7 +75,7 @@ describe('PendingConnectorReconcileService', () => {
     const { sut, port } = createSut({ onboarding: createOnboarding({ id: ONBOARDING_ID }) });
 
     const error: unknown = await sut
-      .reconcile(ONBOARDING_ID, OPERATOR_ID)
+      .reconcile(ORGANIZATION_ID, ONBOARDING_ID, OPERATOR_ID)
       .catch((caught: unknown) => caught);
 
     expect(error).toBeInstanceOf(ConflictException);
@@ -83,7 +89,7 @@ describe('PendingConnectorReconcileService', () => {
     const { sut } = createSut({ adapter: { id: 'veriff_kyc' } });
 
     const error: unknown = await sut
-      .reconcile(ONBOARDING_ID, OPERATOR_ID)
+      .reconcile(ORGANIZATION_ID, ONBOARDING_ID, OPERATOR_ID)
       .catch((caught: unknown) => caught);
 
     expect(error).toBeInstanceOf(ConflictException);
@@ -98,7 +104,7 @@ describe('PendingConnectorReconcileService', () => {
   it('answers still_pending with an observed audit row and no submit when the provider has not decided', async () => {
     const { sut, adapter, onboardingsService, auditService } = createSut();
 
-    await expect(sut.reconcile(ONBOARDING_ID, OPERATOR_ID)).resolves.toEqual({
+    await expect(sut.reconcile(ORGANIZATION_ID, ONBOARDING_ID, OPERATOR_ID)).resolves.toEqual({
       outcome: 'still_pending',
       onboarding: SUMMARY,
     });
@@ -128,7 +134,7 @@ describe('PendingConnectorReconcileService', () => {
       },
     });
 
-    await expect(sut.reconcile(ONBOARDING_ID, OPERATOR_ID)).resolves.toEqual({
+    await expect(sut.reconcile(ORGANIZATION_ID, ONBOARDING_ID, OPERATOR_ID)).resolves.toEqual({
       outcome: 'applied',
       onboarding: SUMMARY,
     });
@@ -142,6 +148,7 @@ describe('PendingConnectorReconcileService', () => {
         operatorId: OPERATOR_ID,
         resolvedConnector: { connectorOrder: 1, result, pendingConnector: PARK },
       },
+      ORGANIZATION_ID,
     );
     // The applied row is the submit path's to write, inside its transaction.
     expect(auditService.logPendingConnectorReconcile).not.toHaveBeenCalled();
@@ -183,7 +190,7 @@ describe('PendingConnectorReconcileService', () => {
     const { sut, onboardingsService, auditService } = createSut({ adapter: adapter() });
     arrange(onboardingsService);
 
-    await expect(sut.reconcile(ONBOARDING_ID, OPERATOR_ID)).resolves.toEqual({
+    await expect(sut.reconcile(ORGANIZATION_ID, ONBOARDING_ID, OPERATOR_ID)).resolves.toEqual({
       outcome: 'superseded',
       onboarding: SUMMARY,
     });
@@ -202,6 +209,6 @@ describe('PendingConnectorReconcileService', () => {
       adapter: { id: 'veriff_kyc', reconcilePending: jest.fn().mockRejectedValue(failure) },
     });
 
-    await expect(sut.reconcile(ONBOARDING_ID, OPERATOR_ID)).rejects.toBe(failure);
+    await expect(sut.reconcile(ORGANIZATION_ID, ONBOARDING_ID, OPERATOR_ID)).rejects.toBe(failure);
   });
 });

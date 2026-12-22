@@ -4,7 +4,7 @@
 - **Date:** 2026-12-02
 - **Tags:** agreements, workflows, persistence, migrations, api
 - **Supersedes:** [0028](0028-identity-and-version-tables.md), its choice to keep `agreements.workflow_id` declared for future scoping
-- **Superseded by:** —
+- **Superseded by:** [0077](0077-keys-and-file-workflows-belong-to-each-organisation.md), its point 5 (`uq_agreements_key` unchanged) only
 
 ## Decision
 

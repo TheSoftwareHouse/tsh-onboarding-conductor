@@ -4,6 +4,7 @@ import { Logger } from '@nestjs/common';
 import { NestExpressApplication } from '@nestjs/platform-express';
 import request from 'supertest';
 import { DataSource, type FindOptionsWhere, Like, Not } from 'typeorm';
+import { OrganizationsRepository } from '../src/organizations/organizations.repository';
 import { AuditLogEntity } from '../src/audit/entity/audit-log.entity';
 import { OnboardingEntity } from '../src/onboardings/entity/onboarding.entity';
 import { MockAsyncCallbackConnector } from '../src/connectors/adapters/fixtures/mock-async-callback.connector';
@@ -146,7 +147,7 @@ const dataSource = (): DataSource => getApp().get(DataSource);
 const WORKFLOW_VERSION_ID_SUBQUERY = `(
       SELECT wv.workflow_version_id FROM workflow_versions wv
       JOIN workflows w ON w.workflow_id = wv.workflow_id
-      WHERE w.key = $2 AND wv.version = $3
+      WHERE w.key = $2 AND w.organization_id = (SELECT id FROM auth."organization" ORDER BY "createdAt", id LIMIT 1) AND wv.version = $3
     )`;
 
 const seedAcceptedSubmitOnboarding = async (): Promise<string> => {
@@ -438,11 +439,14 @@ const overrideResolveForStart = (build: (previous: ResolveForStart) => ResolveFo
     .mockImplementation(build(previousResolveForStart));
 };
 
+const getDefaultOrganizationId = (): Promise<string> =>
+  getApp().get(OrganizationsRepository).getDefaultId(getApp().get(DataSource).manager);
+
 /** The `workflow_versions` row id one revision is stored under, which is what in-flight lookups use. */
 const resolveWorkflowVersionId = async (workflowId: string, version: number): Promise<string> => {
   const { versionId } = await getApp()
     .get(WorkflowRegistryService)
-    .resolveForStart(workflowId, version);
+    .resolveForStart(await getDefaultOrganizationId(), workflowId, version);
 
   return versionId;
 };
@@ -455,14 +459,18 @@ const resolveWorkflowVersionId = async (workflowId: string, version: number): Pr
  */
 const pinWorkflowInstance = async (workflowId: string, version: number): Promise<Workflow> => {
   const workflowRegistryService = getApp().get(WorkflowRegistryService);
-  const pinnedWorkflow = await workflowRegistryService.getById(workflowId, version);
+  const pinnedWorkflow = await workflowRegistryService.getById(
+    await getDefaultOrganizationId(),
+    workflowId,
+    version,
+  );
   const pinnedVersionId = await resolveWorkflowVersionId(workflowId, version);
 
   overrideGetById(
-    (originalGetById) => async (requestedId, requestedVersion, manager) =>
+    (originalGetById) => async (organizationId, requestedId, requestedVersion, manager) =>
       requestedId === workflowId && (requestedVersion === undefined || requestedVersion === version)
         ? pinnedWorkflow
-        : originalGetById(requestedId, requestedVersion, manager),
+        : originalGetById(organizationId, requestedId, requestedVersion, manager),
   );
 
   overrideGetByVersionId(
@@ -473,10 +481,10 @@ const pinWorkflowInstance = async (workflowId: string, version: number): Promise
   );
 
   overrideResolveForStart(
-    (originalResolveForStart) => async (requestedId, requestedVersion, manager) =>
+    (originalResolveForStart) => async (organizationId, requestedId, requestedVersion, manager) =>
       requestedId === workflowId && (requestedVersion === undefined || requestedVersion === version)
         ? { workflow: pinnedWorkflow, versionId: pinnedVersionId }
-        : originalResolveForStart(requestedId, requestedVersion, manager),
+        : originalResolveForStart(organizationId, requestedId, requestedVersion, manager),
   );
 
   return pinnedWorkflow;
@@ -486,12 +494,12 @@ const installNestedCallbackWorkflowMock = async () => {
   nestedCallbackWorkflow = createNestedCallbackWorkflow();
   const baseVersionId = await resolveWorkflowVersionId('base', 1);
 
-  overrideGetById((originalGetById) => async (workflowId, version, manager) => {
+  overrideGetById((originalGetById) => async (organizationId, workflowId, version, manager) => {
     if (workflowId === 'base' && (version === undefined || version === 1)) {
       return nestedCallbackWorkflow;
     }
 
-    return originalGetById(workflowId, version, manager);
+    return originalGetById(organizationId, workflowId, version, manager);
   });
 
   overrideGetByVersionId((originalGetByVersionId) => async (versionId, manager) => {
@@ -502,13 +510,15 @@ const installNestedCallbackWorkflowMock = async () => {
     return originalGetByVersionId(versionId, manager);
   });
 
-  overrideResolveForStart((originalResolveForStart) => async (workflowId, version, manager) => {
-    if (workflowId === 'base' && (version === undefined || version === 1)) {
-      return { workflow: nestedCallbackWorkflow, versionId: baseVersionId };
-    }
+  overrideResolveForStart(
+    (originalResolveForStart) => async (organizationId, workflowId, version, manager) => {
+      if (workflowId === 'base' && (version === undefined || version === 1)) {
+        return { workflow: nestedCallbackWorkflow, versionId: baseVersionId };
+      }
 
-    return originalResolveForStart(workflowId, version, manager);
-  });
+      return originalResolveForStart(organizationId, workflowId, version, manager);
+    },
+  );
 };
 
 const prepareMockAsyncCallback = async (
@@ -2949,7 +2959,9 @@ describe('Audit transaction slice (e2e)', () => {
 
     const onboardingId = await seedAcceptedSubmitOnboarding();
     const webhookService = getApp().get(WebhookService);
-    const workflow = await getApp().get(WorkflowRegistryService).getById('base', 1);
+    const workflow = await getApp()
+      .get(WorkflowRegistryService)
+      .getById(await getDefaultOrganizationId(), 'base', 1);
 
     await expect(
       webhookService.notify(

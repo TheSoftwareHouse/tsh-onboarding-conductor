@@ -17,4 +17,14 @@ export class OrganizationsRepository {
 
     return oldest.id;
   }
+
+  /** The id of every organization, oldest first. */
+  async listIds(manager: EntityManager): Promise<string[]> {
+    const rows = await manager.getRepository(OrganizationEntity).find({
+      select: { id: true },
+      order: { createdAt: 'ASC', id: 'ASC' },
+    });
+
+    return rows.map((row) => row.id);
+  }
 }

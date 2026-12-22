@@ -37,11 +37,13 @@ export class PendingConnectorReconcileService {
   ) {}
 
   async reconcile(
+    organizationId: string,
     onboardingId: string,
     operatorId: string,
   ): Promise<ReconcilePendingConnectorResponseDto> {
-    const onboarding = await this.onboardingsRepository.findById(
+    const onboarding = await this.onboardingsRepository.findByIdInOrganization(
       this.dataSource.manager,
+      organizationId,
       onboardingId,
     );
 
@@ -72,29 +74,34 @@ export class PendingConnectorReconcileService {
     });
 
     if (reconciled === undefined) {
-      return this.answerNoop(onboardingId, operatorId, park, 'superseded');
+      return this.answerNoop(organizationId, onboardingId, operatorId, park, 'superseded');
     }
 
     if (reconciled.outcome === 'still_pending') {
-      return this.answerNoop(onboardingId, operatorId, park, 'still_pending');
+      return this.answerNoop(organizationId, onboardingId, operatorId, park, 'still_pending');
     }
 
     const { callback } = reconciled;
 
     try {
-      await this.onboardingsService.submit(onboardingId, callback.submittedData, {
-        providerIdentity: adapter.id,
-        origin: 'admin_reconcile',
-        operatorId,
-        resolvedConnector: {
-          connectorOrder: callback.resolvedConnector.connectorOrder,
-          result: callback.result,
-          pendingConnector: callback.resolvedConnector.pendingConnector,
+      await this.onboardingsService.submit(
+        onboardingId,
+        callback.submittedData,
+        {
+          providerIdentity: adapter.id,
+          origin: 'admin_reconcile',
+          operatorId,
+          resolvedConnector: {
+            connectorOrder: callback.resolvedConnector.connectorOrder,
+            result: callback.result,
+            pendingConnector: callback.resolvedConnector.pendingConnector,
+          },
         },
-      });
+        organizationId,
+      );
     } catch (error) {
       if (error instanceof ConnectorCallbackSupersededError) {
-        return this.answerNoop(onboardingId, operatorId, park, 'superseded');
+        return this.answerNoop(organizationId, onboardingId, operatorId, park, 'superseded');
       }
 
       throw error;
@@ -106,11 +113,12 @@ export class PendingConnectorReconcileService {
 
     return {
       outcome: 'applied',
-      onboarding: await this.onboardingsService.getForAdmin(onboardingId),
+      onboarding: await this.onboardingsService.getForAdmin(organizationId, onboardingId),
     };
   }
 
   private async answerNoop(
+    organizationId: string,
     onboardingId: string,
     operatorId: string,
     park: ConnectorPendingExecution,
@@ -123,6 +131,9 @@ export class PendingConnectorReconcileService {
       metadata: { connectorId: park.connectorId, connectorOrder: park.connectorOrder, outcome },
     });
 
-    return { outcome, onboarding: await this.onboardingsService.getForAdmin(onboardingId) };
+    return {
+      outcome,
+      onboarding: await this.onboardingsService.getForAdmin(organizationId, onboardingId),
+    };
   }
 }

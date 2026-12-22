@@ -59,13 +59,14 @@ export class WorkflowConnectorSelectionService {
 
   /** Binds the step's connector slot on the targeted versions, all or nothing. */
   async select(
+    organizationId: string,
     key: string,
     stepName: string,
     connectorId: string,
     target: ConnectorSelectionTarget,
     actorId: string | null,
   ): Promise<WorkflowStepConnectorWithFallbacksResponseDto> {
-    const revisions = await this.findRevisions(key);
+    const revisions = await this.findRevisions(organizationId, key);
     const { declaring, targets } = this.resolveTargets(key, revisions, stepName, target);
     const rules = this.workflowRegistryService.createConnectorSelectionRules();
 
@@ -121,6 +122,7 @@ export class WorkflowConnectorSelectionService {
     });
 
     const projection = await this.workflowRegistryService.describeForAdmin(
+      organizationId,
       key,
       versions[versions.length - 1],
     );
@@ -130,12 +132,13 @@ export class WorkflowConnectorSelectionService {
 
   /** Returns the step to its authored connector on the targeted versions; a no-op is still audited. */
   async clear(
+    organizationId: string,
     key: string,
     stepName: string,
     target: ConnectorSelectionTarget,
     actorId: string | null,
   ): Promise<void> {
-    const revisions = await this.findRevisions(key);
+    const revisions = await this.findRevisions(organizationId, key);
     const { targets } = this.resolveTargets(key, revisions, stepName, target);
     const workflowId = revisions[0].workflowId;
     const versions = targets.map(({ revision }) => revision.version);
@@ -233,9 +236,13 @@ export class WorkflowConnectorSelectionService {
     });
   }
 
-  private async findRevisions(key: string): Promise<WorkflowVersionEntity[]> {
+  private async findRevisions(
+    organizationId: string,
+    key: string,
+  ): Promise<WorkflowVersionEntity[]> {
     const revisions = await this.workflowsRepository.findRevisions(
       this.dataSource.manager,
+      organizationId,
       this.workflowRegistryService.getActiveScopes(),
       key,
     );

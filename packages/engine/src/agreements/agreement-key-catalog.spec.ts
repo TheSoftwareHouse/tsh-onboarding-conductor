@@ -14,10 +14,9 @@ describe('AgreementKeyCatalog', () => {
       findLatestForKeys,
     } as unknown as AgreementsRepository);
 
-    await expect(catalog.findUnpublished(manager, ['b', 'terms', 'a'])).resolves.toEqual([
-      'b',
-      'a',
-    ]);
-    expect(findLatestForKeys).toHaveBeenCalledWith(manager, ['b', 'terms', 'a']);
+    await expect(
+      catalog.findUnpublished(manager, 'organization-1', ['b', 'terms', 'a']),
+    ).resolves.toEqual(['b', 'a']);
+    expect(findLatestForKeys).toHaveBeenCalledWith(manager, 'organization-1', ['b', 'terms', 'a']);
   });
 });

@@ -1,7 +1,12 @@
 import { BadRequestException } from '@nestjs/common';
 import { WorkflowEvaluationResult } from '../workflows/domain/workflow';
 import { WorkflowNotFoundException } from '../workflows/errors/workflow-not-found.exception';
-import { createHarness, createOnboarding, manager } from './testing/onboardings-service.harness';
+import {
+  createHarness,
+  createOnboarding,
+  DEFAULT_ORGANIZATION_ID,
+  manager,
+} from './testing/onboardings-service.harness';
 
 describe('OnboardingsService webhook integration', () => {
   it('notifies once after start commits', async () => {
@@ -331,7 +336,7 @@ describe('OnboardingsService webhook integration', () => {
     const harness = createHarness({ onboarding });
 
     await expect(
-      harness.service.manualReview('onboarding-id', 'manual.approve'),
+      harness.service.manualReview(DEFAULT_ORGANIZATION_ID, 'onboarding-id', 'manual.approve'),
     ).rejects.toMatchObject({
       response: {
         code: 'ONBOARDING_COMPLETED',
@@ -370,7 +375,7 @@ describe('OnboardingsService webhook integration', () => {
     });
 
     await expect(
-      harness.service.manualReview('onboarding-id', 'manual.reject'),
+      harness.service.manualReview(DEFAULT_ORGANIZATION_ID, 'onboarding-id', 'manual.reject'),
     ).rejects.toMatchObject({
       response: {
         code: 'MANUAL_TRANSITION_NOT_AVAILABLE',
@@ -413,7 +418,7 @@ describe('OnboardingsService webhook integration', () => {
     });
 
     await expect(
-      harness.service.manualReview('onboarding-id', 'manual.approve'),
+      harness.service.manualReview(DEFAULT_ORGANIZATION_ID, 'onboarding-id', 'manual.approve'),
     ).rejects.toMatchObject({
       response: {
         code: 'UNKNOWN_WORKFLOW_EVALUATION',
@@ -466,7 +471,9 @@ describe('OnboardingsService webhook integration', () => {
       harness.transactionOrder.push('notify:called');
     });
 
-    await expect(harness.service.manualReview('onboarding-id', 'manual.approve')).resolves.toEqual({
+    await expect(
+      harness.service.manualReview(DEFAULT_ORGANIZATION_ID, 'onboarding-id', 'manual.approve'),
+    ).resolves.toEqual({
       appliedStep: 'manual_review',
       status: 'approved',
       currentStep: null,

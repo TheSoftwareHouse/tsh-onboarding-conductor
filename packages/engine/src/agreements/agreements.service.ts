@@ -3,6 +3,7 @@ import { DataSource, EntityManager } from 'typeorm';
 import { AuditService } from '../audit/audit.service';
 import { type AgreementLinkOrigin } from '../audit/audit.types';
 import { isUniqueViolation } from '../database/unique-violation';
+import { OrganizationsRepository } from '../organizations/organizations.repository';
 import { OnboardingAgreementsRepository } from '../onboardings/onboarding-agreements.repository';
 import {
   countTotalPages,
@@ -53,23 +54,29 @@ export class AgreementsService implements OnApplicationBootstrap {
     private readonly workflowRegistryService: WorkflowRegistryService,
     private readonly auditService: AuditService,
     private readonly agreementKeyCatalog: AgreementKeyCatalog,
+    private readonly organizationsRepository: OrganizationsRepository,
   ) {}
 
   /** Warns about each declared agreement key with no published version; a diagnostic, so it never fails the boot. */
   async onApplicationBootstrap(): Promise<void> {
     try {
-      const declaredKeys = await this.workflowRegistryService.listDeclaredAgreementKeys();
-      const unpublished = new Set(
-        await this.agreementKeyCatalog.findUnpublished(this.dataSource.manager, [
-          ...declaredKeys.keys(),
-        ]),
-      );
+      for (const organizationId of await this.organizationsRepository.listIds(
+        this.dataSource.manager,
+      )) {
+        const declaredKeys =
+          await this.workflowRegistryService.listDeclaredAgreementKeys(organizationId);
+        const unpublished = new Set(
+          await this.agreementKeyCatalog.findUnpublished(this.dataSource.manager, organizationId, [
+            ...declaredKeys.keys(),
+          ]),
+        );
 
-      for (const [key, workflowIds] of declaredKeys) {
-        if (unpublished.has(key)) {
-          this.logger.warn(
-            `AGREEMENT_NOT_PUBLISHED key=${key} workflows=${workflowIds.join(',')}: onboarding starts of these workflows fail until a version is published`,
-          );
+        for (const [key, workflowIds] of declaredKeys) {
+          if (unpublished.has(key)) {
+            this.logger.warn(
+              `AGREEMENT_NOT_PUBLISHED organization=${organizationId} key=${key} workflows=${workflowIds.join(',')}: onboarding starts of these workflows fail until a version is published`,
+            );
+          }
         }
       }
     } catch (error) {
@@ -81,6 +88,7 @@ export class AgreementsService implements OnApplicationBootstrap {
 
   /** Publishes the next version and its audit row in one transaction; it touches no onboarding (ADR 0064). */
   async publish(
+    organizationId: string,
     key: string,
     type: AgreementType,
     operator: string,
@@ -88,7 +96,7 @@ export class AgreementsService implements OnApplicationBootstrap {
   ): Promise<AgreementVersionEntity> {
     return this.dataSource.transaction(async (manager) => {
       const agreement = await this.agreementsRepository
-        .createNextVersion(manager, key, type, expectedVersion)
+        .createNextVersion(manager, organizationId, key, type, expectedVersion)
         .catch((error: unknown) => {
           // Read off the driver error rather than caught in the repository: deriving the version
           // inside the INSERT is what keeps the number from going stale, and the price of that is
@@ -117,10 +125,15 @@ export class AgreementsService implements OnApplicationBootstrap {
 
   /** One page of families, each with the number of workflows declaring its key. */
   async listFamilies(
+    organizationId: string,
     filters: AgreementFamilyFilters,
   ): Promise<PaginatedResult<AgreementFamilyListing>> {
-    const page = await this.agreementsRepository.listFamilies(this.dataSource.manager, filters);
-    const references = await this.workflowRegistryService.listAgreementReferences();
+    const page = await this.agreementsRepository.listFamilies(
+      this.dataSource.manager,
+      organizationId,
+      filters,
+    );
+    const references = await this.workflowRegistryService.listAgreementReferences(organizationId);
 
     return {
       ...page,
@@ -133,10 +146,11 @@ export class AgreementsService implements OnApplicationBootstrap {
 
   /** One page of a family's versions, newest first, or a 404 when the key names no family. */
   async listVersions(
+    organizationId: string,
     key: string,
     window: Partial<PaginationWindow>,
   ): Promise<PaginatedResult<AgreementVersionListing>> {
-    const family = await this.getFamily(key);
+    const family = await this.getFamily(organizationId, key);
     const page = await this.agreementsRepository.listVersions(
       this.dataSource.manager,
       family.id,
@@ -154,13 +168,14 @@ export class AgreementsService implements OnApplicationBootstrap {
 
   /** One page of the workflows declaring the family's key, or a 404 when the key names no family. */
   async listWorkflows(
+    organizationId: string,
     key: string,
     window: Partial<PaginationWindow>,
   ): Promise<PaginatedResult<AgreementReference>> {
-    await this.getFamily(key);
+    await this.getFamily(organizationId, key);
 
     const references =
-      (await this.workflowRegistryService.listAgreementReferences()).get(key) ?? [];
+      (await this.workflowRegistryService.listAgreementReferences(organizationId)).get(key) ?? [];
     const { page, limit } = resolvePaginationWindow(window);
 
     return {
@@ -182,18 +197,20 @@ export class AgreementsService implements OnApplicationBootstrap {
    */
   async findLatestForKeys(
     manager: EntityManager,
+    organizationId: string,
     keys: readonly string[],
   ): Promise<Map<string, AgreementVersionEntity>> {
-    return this.agreementsRepository.findLatestForKeys(manager, keys);
+    return this.agreementsRepository.findLatestForKeys(manager, organizationId, keys);
   }
 
   /** The version of each family a submit records for this onboarding: its linked one, else the current one. */
   async findForOnboarding(
     manager: EntityManager,
+    organizationId: string,
     onboardingId: string,
     keys: readonly string[],
   ): Promise<Map<string, AgreementVersionEntity>> {
-    return this.agreementsRepository.findForOnboarding(manager, onboardingId, keys);
+    return this.agreementsRepository.findForOnboarding(manager, organizationId, onboardingId, keys);
   }
 
   /**
@@ -225,8 +242,12 @@ export class AgreementsService implements OnApplicationBootstrap {
     return true;
   }
 
-  private async getFamily(key: string): Promise<AgreementEntity> {
-    const family = await this.agreementsRepository.findFamilyByKey(this.dataSource.manager, key);
+  private async getFamily(organizationId: string, key: string): Promise<AgreementEntity> {
+    const family = await this.agreementsRepository.findFamilyByKey(
+      this.dataSource.manager,
+      organizationId,
+      key,
+    );
 
     if (family === undefined) {
       throw new AgreementFamilyNotFoundException();

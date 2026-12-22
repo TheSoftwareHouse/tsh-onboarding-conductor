@@ -107,7 +107,12 @@ export class OnboardingsService {
     dto: CreateOnboardingDto,
     keyOrganizationId: string | null,
   ): Promise<CreateOnboardingResponseDto> {
+    // One organisation drives workflow resolution, agreement lookup and the onboarding row.
+    const organizationId =
+      keyOrganizationId ??
+      (await this.organizationsRepository.getDefaultId(this.dataSource.manager));
     const { workflow, versionId } = await this.workflowRegistryService.resolveForStart(
+      organizationId,
       dto.workflowId,
     );
     const initialState = workflow.initialize();
@@ -159,11 +164,8 @@ export class OnboardingsService {
         declaredKeys,
         declaredKeys.length === 0
           ? new Map()
-          : await this.agreementsService.findLatestForKeys(manager, declaredKeys),
+          : await this.agreementsService.findLatestForKeys(manager, organizationId, declaredKeys),
       );
-
-      const organizationId =
-        keyOrganizationId ?? (await this.organizationsRepository.getDefaultId(manager));
 
       let customerId: string | null = null;
       let customerExternalId = externalId;
@@ -276,9 +278,14 @@ export class OnboardingsService {
   }
 
   async listForAdmin(
+    organizationId: string,
     query: ListAdminOnboardingsQueryDto,
   ): Promise<ListAdminOnboardingsResponseDto> {
-    const result = await this.onboardingsRepository.findForAdmin(this.dataSource.manager, query);
+    const result = await this.onboardingsRepository.findForAdmin(
+      this.dataSource.manager,
+      organizationId,
+      query,
+    );
 
     return {
       items: result.items.map((onboarding) => this.toAdminSummary(onboarding)),
@@ -291,8 +298,11 @@ export class OnboardingsService {
    * asks for it by primary key rather than filtering the list down to one row, so an id that
    * matches nothing is a plain not-found instead of an empty page.
    */
-  async getForAdmin(onboardingId: string): Promise<AdminOnboardingSummaryResponseDto> {
-    return this.toAdminSummary(await this.getOnboarding(onboardingId));
+  async getForAdmin(
+    organizationId: string,
+    onboardingId: string,
+  ): Promise<AdminOnboardingSummaryResponseDto> {
+    return this.toAdminSummary(await this.getOnboarding(organizationId, onboardingId));
   }
 
   /**
@@ -301,8 +311,11 @@ export class OnboardingsService {
    * Read outside a transaction: it is a report, and the link rows it reads are each written
    * atomically by whoever wrote them.
    */
-  async listAgreements(onboardingId: string): Promise<OnboardingAgreementsResponseDto> {
-    const onboarding = await this.getOnboarding(onboardingId);
+  async listAgreements(
+    organizationId: string,
+    onboardingId: string,
+  ): Promise<OnboardingAgreementsResponseDto> {
+    const onboarding = await this.getOnboarding(organizationId, onboardingId);
     const summaries = await this.onboardingAgreementsRepository.findSummaries(
       this.dataSource.manager,
       onboarding.id,
@@ -311,9 +324,13 @@ export class OnboardingsService {
     return toOnboardingAgreementsResponse(onboarding.id, summaries);
   }
 
-  private async getOnboarding(onboardingId: string): Promise<OnboardingEntity> {
-    const onboarding = await this.onboardingsRepository.findById(
+  private async getOnboarding(
+    organizationId: string,
+    onboardingId: string,
+  ): Promise<OnboardingEntity> {
+    const onboarding = await this.onboardingsRepository.findByIdInOrganization(
       this.dataSource.manager,
+      organizationId,
       onboardingId,
     );
 
@@ -367,11 +384,13 @@ export class OnboardingsService {
   }
 
   async manualReview(
+    organizationId: string,
     onboardingId: string,
     trigger: WorkflowManualTransitionStatus,
   ): Promise<ManualReviewResponseDto> {
-    const onboarding = await this.onboardingsRepository.findById(
+    const onboarding = await this.onboardingsRepository.findByIdInOrganization(
       this.dataSource.manager,
+      organizationId,
       onboardingId,
     );
 
@@ -1047,7 +1066,12 @@ export class OnboardingsService {
     // onboarding was asked to accept (ADR 0064).
     const agreements = this.requirePublished(
       acceptedKeys,
-      await this.agreementsService.findForOnboarding(manager, onboarding.id, acceptedKeys),
+      await this.agreementsService.findForOnboarding(
+        manager,
+        onboarding.organizationId,
+        onboarding.id,
+        acceptedKeys,
+      ),
     );
     const acceptedAt = new Date();
 

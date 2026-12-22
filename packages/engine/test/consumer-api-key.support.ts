@@ -21,7 +21,13 @@ export interface ConsumerApiKey {
   organizationId: string;
 }
 
-/** Creates an organization API key over the plugin's HTTP route, as an organization admin would. */
+/**
+ * Creates an organization API key over the plugin's HTTP route, as an organization admin would.
+ *
+ * Start resolves workflows and agreements in the key's organization. A new organization gets the
+ * file workflows when it is created, but no agreements: a spec that starts an onboarding with this
+ * key must publish the workflow's agreements there first (`ensureAgreementPublishedAs`).
+ */
 export async function createConsumerApiKey(
   app: INestApplication,
   operator: Operator,

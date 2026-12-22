@@ -8,7 +8,6 @@ import {
   type PaginationWindow,
 } from '../pagination';
 import { escapeLikeValue } from '../database/escape-like-value';
-import { OrganizationsRepository } from '../organizations/organizations.repository';
 import { generateUuidV7 } from '../utils/uuid.util';
 import { type AgreementType } from './agreement.types';
 import { AgreementEntity } from './entity/agreement.entity';
@@ -76,10 +75,8 @@ function toAgreementVersion(
  */
 @Injectable()
 export class AgreementsRepository {
-  constructor(private readonly organizationsRepository: OrganizationsRepository) {}
-
   /**
-   * Publishes the next version of a family: `1` when the family is new, `MAX(version) + 1`
+   * Publishes the next version of a family within `organizationId`: `1` when the family is new, `MAX(version) + 1`
    * otherwise. The family row is inserted only when `key` is new — an existing one is left
    * untouched and re-read, the same "insert, then re-read by the unique column" shape
    * `WorkflowsRepository.publishFromFiles` uses for the same reason: `DO NOTHING` never trusts the
@@ -104,16 +101,15 @@ export class AgreementsRepository {
    */
   async createNextVersion(
     manager: EntityManager,
+    organizationId: string,
     key: string,
     type: AgreementType,
     expectedVersion?: number,
   ): Promise<AgreementVersionEntity> {
-    const organizationId = await this.organizationsRepository.getDefaultId(manager);
-
     await manager.query(
       `INSERT INTO agreements (id, key, type, organization_id)
        VALUES ($1::uuid, $2::varchar, $3::varchar, $4::text)
-       ON CONFLICT ON CONSTRAINT uq_agreements_key DO NOTHING`,
+       ON CONFLICT ON CONSTRAINT uq_agreements_organization_key DO NOTHING`,
       [generateUuidV7(), key, type, organizationId],
     );
 
@@ -122,8 +118,8 @@ export class AgreementsRepository {
         `SELECT a.id, a.type,
                 (SELECT MAX(v.version) FROM agreement_versions v WHERE v.agreement_id = a.id) AS current_version
            FROM agreements a
-          WHERE a.key = $1::varchar`,
-        [key],
+          WHERE a.organization_id = $1::text AND a.key = $2::varchar`,
+        [organizationId, key],
       );
 
     if (expectedVersion !== undefined && expectedVersion !== (currentVersion ?? 0) + 1) {
@@ -167,6 +163,7 @@ export class AgreementsRepository {
    */
   async findLatestForKeys(
     manager: EntityManager,
+    organizationId: string,
     keys: readonly string[],
   ): Promise<Map<string, AgreementVersionEntity>> {
     if (keys.length === 0) {
@@ -183,8 +180,8 @@ export class AgreementsRepository {
               version.created_at AS created_at
          FROM agreements agreement
          JOIN agreement_versions version ON version.agreement_version_id = agreement.current_version_id
-        WHERE agreement.key = ANY($1::text[])`,
-      [[...keys]],
+        WHERE agreement.organization_id = $1::text AND agreement.key = ANY($2::text[])`,
+      [organizationId, [...keys]],
     );
 
     return new Map(rows.map((row) => [row.key, toAgreementVersion(row, row.key, row.type)]));
@@ -197,6 +194,7 @@ export class AgreementsRepository {
    */
   async findForOnboarding(
     manager: EntityManager,
+    organizationId: string,
     onboardingId: string,
     keys: readonly string[],
   ): Promise<Map<string, AgreementVersionEntity>> {
@@ -217,19 +215,26 @@ export class AgreementsRepository {
          JOIN agreement_versions version ON version.agreement_id = agreement.id
          LEFT JOIN onboarding_agreements link
            ON link.agreement_version_id = version.agreement_version_id
-          AND link.onboarding_id = $2::uuid
-        WHERE agreement.key = ANY($1::text[])
+          AND link.onboarding_id = $3::uuid
+        WHERE agreement.organization_id = $1::text
+          AND agreement.key = ANY($2::text[])
           AND (link.onboarding_id IS NOT NULL OR version.agreement_version_id = agreement.current_version_id)
         ORDER BY agreement.key, (link.onboarding_id IS NOT NULL) DESC, version.version DESC`,
-      [[...keys], onboardingId],
+      [organizationId, [...keys], onboardingId],
     );
 
     return new Map(rows.map((row) => [row.key, toAgreementVersion(row, row.key, row.type)]));
   }
 
-  /** One family by its key, or `undefined` when the key matches no row. */
-  async findFamilyByKey(manager: EntityManager, key: string): Promise<AgreementEntity | undefined> {
-    const family = await manager.getRepository(AgreementEntity).findOne({ where: { key } });
+  /** One family by its key within the organization, or `undefined` when the key matches no row there. */
+  async findFamilyByKey(
+    manager: EntityManager,
+    organizationId: string,
+    key: string,
+  ): Promise<AgreementEntity | undefined> {
+    const family = await manager
+      .getRepository(AgreementEntity)
+      .findOne({ where: { organizationId, key } });
 
     return family ?? undefined;
   }
@@ -237,11 +242,12 @@ export class AgreementsRepository {
   /** One page of families with their computed counts, ordered by key. */
   async listFamilies(
     manager: EntityManager,
+    organizationId: string,
     filters?: AgreementFamilyFilters,
   ): Promise<PaginatedResult<AgreementFamily>> {
     const { page, limit } = resolvePaginationWindow(filters);
-    const conditions: string[] = ['TRUE'];
-    const parameters: unknown[] = [];
+    const parameters: unknown[] = [organizationId];
+    const conditions: string[] = ['a.organization_id = $1::text'];
 
     if (filters?.search !== undefined) {
       parameters.push(`%${escapeLikeValue(filters.search)}%`);

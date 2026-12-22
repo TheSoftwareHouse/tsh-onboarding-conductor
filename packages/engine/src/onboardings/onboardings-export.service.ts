@@ -28,27 +28,32 @@ export class OnboardingsExportService {
 
   /** Resolves the columns, audits the export by `actorId`, then hands back the CSV stream. */
   async exportCsv(
+    organizationId: string,
     filters: AdminOnboardingFilters,
     actorId: string,
   ): Promise<AsyncGenerator<string>> {
-    const columns = await this.resolveColumns(filters);
+    const columns = await this.resolveColumns(organizationId, filters);
 
     await this.auditService.logOnboardingsExport(this.dataSource, { actorId, filters });
 
-    return this.streamCsv(filters, columns);
+    return this.streamCsv(organizationId, filters, columns);
   }
 
-  private async resolveColumns(filters: AdminOnboardingFilters): Promise<OnboardingsCsvColumns> {
+  private async resolveColumns(
+    organizationId: string,
+    filters: AdminOnboardingFilters,
+  ): Promise<OnboardingsCsvColumns> {
     const versions = await this.onboardingsRepository.findWorkflowVersionsForAdmin(
       this.dataSource.manager,
+      organizationId,
       filters,
     );
     const definitions: NormalizedWorkflowDefinition[] = [];
 
-    for (const { workflowKey, version } of versions) {
+    for (const { workflowVersionId } of versions) {
       try {
         definitions.push(
-          await this.workflowRegistryService.getDefinitionForAdmin(workflowKey, version),
+          await this.workflowRegistryService.getDefinitionByVersionId(workflowVersionId),
         );
       } catch (error: unknown) {
         // A version outside the active scopes contributes no columns; its context lands in `Other data`.
@@ -63,6 +68,7 @@ export class OnboardingsExportService {
 
   /** Read outside a transaction, like the list: a long export must not hold one open. */
   private async *streamCsv(
+    organizationId: string,
     filters: AdminOnboardingFilters,
     columns: OnboardingsCsvColumns,
   ): AsyncGenerator<string> {
@@ -76,6 +82,7 @@ export class OnboardingsExportService {
     do {
       batch = await this.onboardingsRepository.findAdminExportBatch(
         manager,
+        organizationId,
         filters,
         afterId,
         EXPORT_BATCH_SIZE,

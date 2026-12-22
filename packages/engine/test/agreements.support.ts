@@ -28,9 +28,34 @@ export async function ensureAgreementPublished(
   key: string,
   type: AgreementType,
 ): Promise<void> {
-  const published = await request(app.getHttpServer())
-    .get(`/v1/admin/agreements/${key}/versions`)
-    .query({ limit: 1 });
+  await publishWhenMissing(app, key, type);
+}
+
+/**
+ * `ensureAgreementPublished` for the organization an admin session acts on: pass a session whose
+ * active organization is the target (`createOperator` with `activeOrganizationId`, or an
+ * organization admin for their own). Families are per organization, so each one needs its own.
+ */
+export async function ensureAgreementPublishedAs(
+  app: NestExpressApplication,
+  operator: { cookie: string },
+  key: string,
+  type: AgreementType,
+): Promise<void> {
+  await publishWhenMissing(app, key, type, operator.cookie);
+}
+
+async function publishWhenMissing(
+  app: NestExpressApplication,
+  key: string,
+  type: AgreementType,
+  cookie?: string,
+): Promise<void> {
+  const withSession = (req: request.Test): request.Test =>
+    cookie ? req.set('Cookie', cookie) : req;
+  const published = await withSession(
+    request(app.getHttpServer()).get(`/v1/admin/agreements/${key}/versions`).query({ limit: 1 }),
+  );
 
   // 404 AGREEMENT_FAMILY_NOT_FOUND means nothing is published under the key yet.
   if (published.status === 200) {
@@ -41,5 +66,7 @@ export async function ensureAgreementPublished(
     throw new Error(`Listing versions of ${key} answered ${published.status}`);
   }
 
-  await request(app.getHttpServer()).post('/v1/admin/agreements').send({ key, type }).expect(201);
+  await withSession(request(app.getHttpServer()).post('/v1/admin/agreements'))
+    .send({ key, type })
+    .expect(201);
 }

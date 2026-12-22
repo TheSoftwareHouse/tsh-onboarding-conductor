@@ -10,6 +10,7 @@ import { startE2eServer } from './e2e-server';
 import {
   changePassword,
   createOperator,
+  deleteOperators,
   OPERATOR_EMAIL_DOMAIN,
   OPERATOR_PASSWORD,
   signIn,
@@ -753,6 +754,10 @@ describe('Admin endpoint authentication (e2e)', () => {
     };
 
     it('creates exactly one superadmin across two boots', async () => {
+      // Each boot publishes the file workflows into every organization, so the ones the cases above
+      // left behind would only make the two boots slow.
+      await deleteOperators(app);
+
       const keep = await createOperator(app);
 
       await makeOnlySuperadmin(keep.userId);

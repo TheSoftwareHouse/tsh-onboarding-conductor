@@ -9,6 +9,7 @@ import { OnboardingNotFoundException } from './errors/onboarding-not-found.excep
 import { OnboardingTransitionsService } from './onboarding-transitions.service';
 import type { OnboardingsRepository } from './onboardings.repository';
 
+const ORGANIZATION_ID = '018f1e2a-0000-7000-8000-0000000000aa';
 const ONBOARDING_ID = '018f1e2a-1111-7000-8000-000000000001';
 const WORKFLOW_VERSION_ID = '018f1e2a-2222-7000-8000-000000000002';
 
@@ -41,6 +42,7 @@ const entry = (overrides: Record<string, unknown> = {}) => ({
 type Harness = {
   service: OnboardingTransitionsService;
   registry: { getByVersionId: jest.Mock };
+  onboardingsRepository: jest.Mocked<Pick<OnboardingsRepository, 'findByIdInOrganization'>>;
   auditService: { listOnboardingLifecycle: jest.Mock };
 };
 
@@ -53,10 +55,10 @@ function createService(options: {
   const manager = {} as EntityManager;
   const dataSource = { manager } as DataSource;
   const onboardingsRepository = {
-    findById: jest
+    findByIdInOrganization: jest
       .fn()
       .mockResolvedValue('onboarding' in options ? options.onboarding : onboarding),
-  } as unknown as OnboardingsRepository;
+  } as unknown as jest.Mocked<Pick<OnboardingsRepository, 'findByIdInOrganization'>>;
   const auditService = {
     listOnboardingLifecycle: jest
       .fn()
@@ -71,11 +73,12 @@ function createService(options: {
   return {
     service: new OnboardingTransitionsService(
       dataSource,
-      onboardingsRepository,
+      onboardingsRepository as unknown as OnboardingsRepository,
       auditService as unknown as AuditService,
       registry as unknown as WorkflowRegistryService,
     ),
     registry,
+    onboardingsRepository,
     auditService,
   };
 }
@@ -99,15 +102,27 @@ describe('OnboardingTransitionsService', () => {
   it('reports an id that matches no onboarding as not found', async () => {
     const { service } = createService({ onboarding: null });
 
-    await expect(service.listTransitions(ONBOARDING_ID)).rejects.toThrow(
+    await expect(service.listTransitions(ORGANIZATION_ID, ONBOARDING_ID)).rejects.toThrow(
       OnboardingNotFoundException,
+    );
+  });
+
+  it('looks the onboarding up inside the organization it was asked in', async () => {
+    const { service, onboardingsRepository } = createService({});
+
+    await service.listTransitions(ORGANIZATION_ID, ONBOARDING_ID);
+
+    expect(onboardingsRepository.findByIdInOrganization).toHaveBeenCalledWith(
+      expect.anything(),
+      ORGANIZATION_ID,
+      ONBOARDING_ID,
     );
   });
 
   it('reads the trail against the onboarding it was asked for, capped at one page', async () => {
     const { service, auditService } = createService({});
 
-    await service.listTransitions(ONBOARDING_ID);
+    await service.listTransitions(ORGANIZATION_ID, ONBOARDING_ID);
 
     expect(auditService.listOnboardingLifecycle).toHaveBeenCalledWith(
       expect.anything(),
@@ -123,7 +138,7 @@ describe('OnboardingTransitionsService', () => {
       workflow: { resolveEnteredStep } as unknown as Partial<Workflow>,
     });
 
-    const response = await service.listTransitions(ONBOARDING_ID);
+    const response = await service.listTransitions(ORGANIZATION_ID, ONBOARDING_ID);
 
     expect(registry.getByVersionId).toHaveBeenCalledWith(WORKFLOW_VERSION_ID, expect.anything());
     expect(resolveEnteredStep).toHaveBeenCalledWith({
@@ -155,7 +170,7 @@ describe('OnboardingTransitionsService', () => {
       workflow: { resolveEnteredStep: () => 'review_documents' } as unknown as Partial<Workflow>,
     });
 
-    const response = await service.listTransitions(ONBOARDING_ID);
+    const response = await service.listTransitions(ORGANIZATION_ID, ONBOARDING_ID);
 
     expect(response.items.map((item) => item.current)).toEqual([false, false, true]);
   });
@@ -169,7 +184,7 @@ describe('OnboardingTransitionsService', () => {
       workflow: { resolveEnteredStep: () => 'approved' } as unknown as Partial<Workflow>,
     });
 
-    const response = await service.listTransitions(ONBOARDING_ID);
+    const response = await service.listTransitions(ORGANIZATION_ID, ONBOARDING_ID);
 
     expect(response.items[0].trigger).toBe('manual.approve');
   });
@@ -177,7 +192,7 @@ describe('OnboardingTransitionsService', () => {
   it('passes on that the trail was clipped so a reader is not shown part of one as the whole', async () => {
     const { service } = createService({ trail: { entries: [], truncated: true } });
 
-    await expect(service.listTransitions(ONBOARDING_ID)).resolves.toMatchObject({
+    await expect(service.listTransitions(ORGANIZATION_ID, ONBOARDING_ID)).resolves.toMatchObject({
       meta: { truncated: true },
     });
   });
@@ -192,7 +207,7 @@ describe('OnboardingTransitionsService', () => {
       workflowError: new WorkflowNotFoundException(),
     });
 
-    const response = await service.listTransitions(ONBOARDING_ID);
+    const response = await service.listTransitions(ORGANIZATION_ID, ONBOARDING_ID);
 
     // The move is still reported; only the name of the terminal step it entered is lost.
     expect(response.items).toHaveLength(1);
