@@ -40,6 +40,8 @@ Every repository and registry method that finds a family by key gains an `organi
 
 Every boot publishes the file workflows once per organisation, so boot time and `workflows` rows grow with the number of organisations. An organisation created after boot depends on the hook; one created while the engine is down gets its copies at the next boot.
 
+The boot is shared: a file that conflicts with one organisation's stored workflow, a duplicate `sourceKey` within one organisation, or a stored definition that no longer validates stops the engine for every organisation. Boot failures must be isolated per organisation before more than one runs ([0055](0055-one-organization-in-the-mvp.md)).
+
 `sourceKey` is unique within one organisation, but connectors stay global (0054), so organisations that share a `sourceKey` share one provider account and the provider cannot tell them apart. The connector settings get an organisation owner before more than one organisation runs ([0055](0055-one-organization-in-the-mvp.md)).
 
 A superadmin sees one organisation at a time; the cross-organisation customer query is Story 1.8. With auth off, everything acts on the default organisation, as today.
