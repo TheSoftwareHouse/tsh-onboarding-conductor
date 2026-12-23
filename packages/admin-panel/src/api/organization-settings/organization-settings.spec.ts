@@ -32,28 +32,40 @@ describe('LOCAL_RECORD_VALUES', () => {
 
 describe('fetchOrganizationSettings', () => {
   it('requests the settings path and returns the parsed value', async () => {
-    mockedGet.mockResolvedValueOnce({ data: { localRecord: 'essentials' } });
+    mockedGet.mockResolvedValueOnce({
+      data: { localRecord: 'essentials', generalNotificationUrl: 'https://hooks.example.com/a' },
+    });
 
-    await expect(fetchOrganizationSettings()).resolves.toEqual({ localRecord: 'essentials' });
+    await expect(fetchOrganizationSettings()).resolves.toEqual({
+      localRecord: 'essentials',
+      generalNotificationUrl: 'https://hooks.example.com/a',
+    });
     expect(mockedGet).toHaveBeenCalledWith(ORGANIZATION_SETTINGS_ENDPOINT);
   });
 
-  it('drops fields beyond the one the panel renders', async () => {
-    mockedGet.mockResolvedValueOnce({ data: { localRecord: 'full', extra: 'nope' } });
+  it('reads an unset address as null and drops fields the panel does not render', async () => {
+    mockedGet.mockResolvedValueOnce({
+      data: { localRecord: 'full', generalNotificationUrl: null, extra: 'nope' },
+    });
 
-    await expect(fetchOrganizationSettings()).resolves.toEqual({ localRecord: 'full' });
+    await expect(fetchOrganizationSettings()).resolves.toEqual({
+      localRecord: 'full',
+      generalNotificationUrl: null,
+    });
   });
 
-  it.each([{ localRecord: 'everything' }, {}, null])(
-    'rejects a malformed payload %j',
-    async (data) => {
-      mockedGet.mockResolvedValueOnce({ data });
+  it.each([
+    { localRecord: 'everything', generalNotificationUrl: null },
+    { localRecord: 'full' },
+    {},
+    null,
+  ])('rejects a malformed payload %j', async (data) => {
+    mockedGet.mockResolvedValueOnce({ data });
 
-      await expect(fetchOrganizationSettings()).rejects.toMatchObject({
-        message: 'Response contains malformed organization settings.',
-      });
-    },
-  );
+    await expect(fetchOrganizationSettings()).rejects.toMatchObject({
+      message: 'Response contains malformed organization settings.',
+    });
+  });
 
   it.each([
     [401, 'Your session is no longer accepted by the engine. Sign in again.'],
@@ -70,13 +82,40 @@ describe('fetchOrganizationSettings', () => {
 
 describe('updateOrganizationSettings', () => {
   it('patches the settings path with the chosen value and returns the answer', async () => {
-    mockedPatch.mockResolvedValueOnce({ data: { localRecord: 'essentials' } });
+    mockedPatch.mockResolvedValueOnce({
+      data: { localRecord: 'essentials', generalNotificationUrl: null },
+    });
 
     await expect(updateOrganizationSettings({ localRecord: 'essentials' })).resolves.toEqual({
       localRecord: 'essentials',
+      generalNotificationUrl: null,
     });
     expect(mockedPatch).toHaveBeenCalledWith(ORGANIZATION_SETTINGS_ENDPOINT, {
       localRecord: 'essentials',
+    });
+  });
+
+  it('sends only the address when only the address changes, and null clears it', async () => {
+    mockedPatch.mockResolvedValueOnce({
+      data: { localRecord: 'full', generalNotificationUrl: null },
+    });
+
+    await updateOrganizationSettings({ generalNotificationUrl: null });
+
+    expect(mockedPatch).toHaveBeenCalledWith(ORGANIZATION_SETTINGS_ENDPOINT, {
+      generalNotificationUrl: null,
+    });
+  });
+
+  it('names an invalid address in the error', async () => {
+    mockedPatch.mockRejectedValueOnce(axiosFailure(400, { code: 'INVALID_NOTIFICATION_ADDRESS' }));
+
+    await expect(
+      updateOrganizationSettings({ generalNotificationUrl: 'nope' }),
+    ).rejects.toMatchObject({
+      status: 400,
+      code: 'INVALID_NOTIFICATION_ADDRESS',
+      message: 'The notification address is not a valid URL.',
     });
   });
 

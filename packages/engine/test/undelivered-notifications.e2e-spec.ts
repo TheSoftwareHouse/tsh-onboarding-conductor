@@ -19,11 +19,16 @@ import { startE2eServer } from './e2e-server';
 import { AuditLogEntity } from '../src/audit/entity/audit-log.entity';
 import { AppMode } from '../src/config/app.config';
 import { createWebhookEventPayload, WebhookEventType } from '../src/webhook/webhook-event';
+import { WebhookService } from '../src/webhook/webhook.service';
 
 const CONSUMER_URL = '/v1/notifications/undelivered';
 const ADMIN_URL = '/v1/admin/notifications/undelivered';
 const SIGNING_SECRET_REVEAL_URL = '/v1/admin/organization/signing-secret/reveal';
+const SETTINGS_URL = '/v1/admin/organization/settings';
 const RESEND_ACTION = 'webhook.outbound_resend_requested';
+const UNSENT_ACTION = 'webhook.outbound_notification_unsent';
+const INTENT_ACTION = 'webhook.outbound_intent_created';
+const SETTINGS_CHANGED_ACTION = 'organization.settings_changed';
 const OK_PATH = '/ok';
 const FAIL_PATH = '/fail';
 const MAX_ATTEMPTS = 5;
@@ -40,6 +45,7 @@ type Seeded = { outboxId: string; eventId: string };
 
 type OutboxRow = {
   id: string;
+  endpoint_url: string | null;
   status: string;
   attempts: number;
   last_attempted_at: Date | null;
@@ -53,6 +59,7 @@ type ListedNotification = {
   record: { type: string; id: string };
   lastAttemptedAt: string | null;
   attempts: number;
+  reason: 'delivery_failed' | 'no_address';
 };
 
 const verifies = (captured: Captured, secret: string, rawBody = captured.rawBody): boolean => {
@@ -88,6 +95,8 @@ describe('undelivered notifications (e2e)', () => {
   let signingSecret: string;
   /** `ERROR` rows other suites left in the database, parked as `DELIVERED` for this run. */
   let parkedLeftoverIds: string[] = [];
+  /** The organization's general notification address before this run; `undefined` = no settings row. */
+  let savedSettings: { general_notification_url: string | null } | undefined;
 
   const captured: Captured[] = [];
   const createdOutboxIds = new Set<string>();
@@ -185,6 +194,46 @@ describe('undelivered notifications (e2e)', () => {
     return { outboxId, eventId };
   };
 
+  /** Emits `business.stakeholders_updated` the way a producer story will, and finds the row it wrote. */
+  const emitBusinessEvent = async (): Promise<Seeded & { businessId: string }> => {
+    const eventId = randomUUID();
+    const businessId = randomUUID();
+
+    await getApp()
+      .get(WebhookService)
+      .notifyOrganization(
+        defaultOrganizationId,
+        createWebhookEventPayload({
+          eventId,
+          eventType: WebhookEventType.BUSINESS_STAKEHOLDERS_UPDATED,
+          occurredAt: new Date(),
+          business: { id: businessId },
+        }),
+      );
+
+    const rows = await query<{ id: string }>(
+      'SELECT id FROM client_webhook_outbox WHERE event_id = $1',
+      [eventId],
+    );
+
+    expect(rows).toHaveLength(1);
+    createdOutboxIds.add(rows[0].id);
+
+    return { outboxId: rows[0].id, eventId, businessId };
+  };
+
+  const setAddress = (generalNotificationUrl: string | null) =>
+    http()
+      .patch(SETTINGS_URL)
+      .set('Cookie', admin.cookie)
+      .send({ generalNotificationUrl })
+      .expect(200);
+
+  const auditRowsFor = (action: string, outboxId: string) =>
+    dataSource()
+      .getRepository(AuditLogEntity)
+      .find({ where: { action, resourceId: outboxId } });
+
   const readRow = async (outboxId: string): Promise<OutboxRow> => {
     const rows = await query<OutboxRow>('SELECT * FROM client_webhook_outbox WHERE id = $1', [
       outboxId,
@@ -264,6 +313,12 @@ describe('undelivered notifications (e2e)', () => {
     defaultOrganizationId = (
       await query<{ id: string }>('SELECT id FROM auth."organization" ORDER BY "createdAt", id')
     )[0].id;
+    savedSettings = (
+      await query<{ general_notification_url: string | null }>(
+        'SELECT general_notification_url FROM organization_settings WHERE organization_id = $1',
+        [defaultOrganizationId],
+      )
+    )[0];
 
     admin = await createOperator(getApp(), { organizationRole: 'admin', twoFactor: true });
     manager = await createOperator(getApp(), { organizationRole: 'manager', twoFactor: true });
@@ -295,6 +350,11 @@ describe('undelivered notifications (e2e)', () => {
     }
 
     createdOutboxIds.clear();
+    // Every test starts with no address set; the original one comes back in `afterAll`.
+    await query(
+      'UPDATE organization_settings SET general_notification_url = NULL WHERE organization_id = $1',
+      [defaultOrganizationId],
+    );
   });
 
   afterAll(async () => {
@@ -305,6 +365,22 @@ describe('undelivered notifications (e2e)', () => {
             WHERE id = ANY($1::uuid[])`,
           [parkedLeftoverIds],
         );
+      }
+
+      await query('DELETE FROM audit_log WHERE action = $1 AND actor_id = $2', [
+        SETTINGS_CHANGED_ACTION,
+        admin.userId,
+      ]);
+
+      if (savedSettings) {
+        await query(
+          'UPDATE organization_settings SET general_notification_url = $2 WHERE organization_id = $1',
+          [defaultOrganizationId, savedSettings.general_notification_url],
+        );
+      } else {
+        await query('DELETE FROM organization_settings WHERE organization_id = $1', [
+          defaultOrganizationId,
+        ]);
       }
 
       await deleteConsumerApiKeys(getApp());
@@ -334,6 +410,7 @@ describe('undelivered notifications (e2e)', () => {
         record: { type: 'onboarding', id: expect.any(String) },
         lastAttemptedAt: (row.last_attempted_at as Date).toISOString(),
         attempts: MAX_ATTEMPTS,
+        reason: 'delivery_failed',
       },
     ]);
     // Never the payload or the target URL.
@@ -540,6 +617,157 @@ describe('undelivered notifications (e2e)', () => {
         expect.arrayContaining(['delivered', 'eventId', 'eventType', 'onboardingId']),
       );
       expect(row.metadata).not.toHaveProperty('payload');
+    });
+  });
+
+  describe('no general notification address (AC5, AC6)', () => {
+    it('keeps the event as an unsent row and audits it', async () => {
+      const { outboxId, eventId, businessId } = await emitBusinessEvent();
+      const row = await readRow(outboxId);
+
+      expect(row).toMatchObject({
+        status: 'ERROR',
+        endpoint_url: null,
+        attempts: 0,
+        last_attempted_at: null,
+      });
+
+      const [audit, ...rest] = await auditRowsFor(UNSENT_ACTION, outboxId);
+
+      expect(rest).toHaveLength(0);
+      expect(audit).toMatchObject({
+        resourceType: 'client_webhook_outbox',
+        metadata: {
+          eventType: WebhookEventType.BUSINESS_STAKEHOLDERS_UPDATED,
+          reason: 'no_general_notification_address',
+          businessId,
+        },
+      });
+      expect(requestsFor(eventId)).toHaveLength(0);
+    });
+
+    it('lists it on both routes with reason no_address, no last attempt and a business record (AC5)', async () => {
+      const { eventId, businessId } = await emitBusinessEvent();
+      const expected = {
+        eventId,
+        type: WebhookEventType.BUSINESS_STAKEHOLDERS_UPDATED,
+        record: { type: 'business', id: businessId },
+        lastAttemptedAt: null,
+        attempts: 0,
+        reason: 'no_address',
+      };
+
+      expect((await listWithKey().expect(200)).body.items).toEqual([expected]);
+      expect((await listAsAdmin().expect(200)).body.items).toEqual([expected]);
+    });
+
+    it('lists unsent rows after the failed ones', async () => {
+      const unsent = await emitBusinessEvent();
+      const failed = await seedUndelivered(OK_PATH);
+
+      expect(eventIdsOf((await listWithKey().expect(200)).body)).toEqual([
+        failed.eventId,
+        unsent.eventId,
+      ]);
+    });
+
+    it('refuses a resend with 409 on both routes, sends nothing and changes nothing (AC6)', async () => {
+      const { outboxId, eventId } = await emitBusinessEvent();
+      const before = await readRow(outboxId);
+
+      for (const call of [resendWithKey(eventId), resendAsAdmin(eventId)]) {
+        const response = await call;
+
+        expect(response.status).toBe(409);
+        expect(response.body.code).toBe('NOTIFICATION_ADDRESS_NOT_SET');
+      }
+
+      expect(captured).toHaveLength(0);
+      expect(await readRow(outboxId)).toEqual(before);
+      expect(await resendAuditRows([outboxId])).toHaveLength(0);
+      expect(eventIdsOf((await listWithKey().expect(200)).body)).toContain(eventId);
+    });
+
+    it('leaves it out of "resend all" while still resending the others', async () => {
+      const unsent = await emitBusinessEvent();
+      const ok = await seedUndelivered(OK_PATH);
+      const beforeUnsent = await readRow(unsent.outboxId);
+
+      const response = await resendAllAsAdmin().expect(200);
+
+      expect(response.body.attempted).toBe(1);
+      expect(response.body.delivered).toBe(1);
+      expect(requestsFor(ok.eventId)).toHaveLength(1);
+      expect(requestsFor(unsent.eventId)).toHaveLength(0);
+      expect(await readRow(unsent.outboxId)).toEqual(beforeUnsent);
+      expect(eventIdsOf((await listAsAdmin().expect(200)).body)).toEqual([unsent.eventId]);
+    });
+
+    it('delivers it once, signed, to the address current at resend time, and takes it off the list', async () => {
+      const { outboxId, eventId, businessId } = await emitBusinessEvent();
+
+      await resendWithKey(eventId).expect(409);
+      await setAddress(`${receiverUrl}${OK_PATH}`);
+
+      const response = await resendWithKey(eventId).expect(200);
+
+      expect(response.body).toMatchObject({ eventId, delivered: true });
+      expect(requestsFor(eventId)).toHaveLength(1);
+
+      const [delivery] = requestsFor(eventId);
+
+      expect(delivery.path).toBe(OK_PATH);
+      expect(delivery.headers['webhook-id']).toBe(eventId);
+      expect(verifies(delivery, signingSecret)).toBe(true);
+      expect(JSON.parse(delivery.rawBody)).toMatchObject({
+        event: { id: eventId, type: WebhookEventType.BUSINESS_STAKEHOLDERS_UPDATED },
+        business: { id: businessId },
+      });
+
+      const row = await readRow(outboxId);
+
+      expect(row).toMatchObject({
+        status: 'DELIVERED',
+        attempts: 1,
+        endpoint_url: `${receiverUrl}${OK_PATH}`,
+      });
+      expect(eventIdsOf((await listWithKey().expect(200)).body)).not.toContain(eventId);
+
+      const [audit, ...rest] = await resendAuditRows([outboxId]);
+
+      expect(rest).toHaveLength(0);
+      expect(audit.metadata).toMatchObject({ eventId, businessId, delivered: true });
+      expect(audit.metadata).not.toHaveProperty('onboardingId');
+    });
+
+    it('includes it in "resend all" once an address is set', async () => {
+      const { outboxId, eventId } = await emitBusinessEvent();
+
+      await setAddress(`${receiverUrl}${OK_PATH}`);
+
+      const response = await resendAllAsAdmin().expect(200);
+
+      expect(response.body).toMatchObject({ attempted: 1, delivered: 1, stillUndelivered: [] });
+      expect(requestsFor(eventId)).toHaveLength(1);
+      expect((await readRow(outboxId)).status).toBe('DELIVERED');
+    });
+
+    it('writes a PENDING row to the address, with an intent audit, when one is set', async () => {
+      await setAddress(`${receiverUrl}${OK_PATH}`);
+
+      const { outboxId, eventId } = await emitBusinessEvent();
+      const row = await readRow(outboxId);
+
+      expect(row).toMatchObject({
+        status: 'PENDING',
+        endpoint_url: `${receiverUrl}${OK_PATH}`,
+        attempts: 0,
+      });
+      expect(await auditRowsFor(UNSENT_ACTION, outboxId)).toHaveLength(0);
+      expect(await auditRowsFor(INTENT_ACTION, outboxId)).toHaveLength(1);
+      // A pending row is not undelivered; this app runs no worker, so nothing is sent either.
+      expect(eventIdsOf((await listWithKey().expect(200)).body)).not.toContain(eventId);
+      expect(requestsFor(eventId)).toHaveLength(0);
     });
   });
 });

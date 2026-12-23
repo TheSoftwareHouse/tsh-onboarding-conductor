@@ -13,11 +13,17 @@ import {
   type ConnectorPendingExecution,
 } from '../connectors/ports/connector-execution-result';
 import { OnboardingEntity } from '../onboardings/entity/onboarding.entity';
+import { OrganizationSettingsService } from '../organization-settings/organization-settings.service';
 import { generateUuidV7 } from '../utils/uuid.util';
 import { Workflow } from '../workflows/domain/workflow';
 import { CallbackSignatureVerifier } from './callback-signature/callback-signature.verifier';
-import { WebhookEventType, createWebhookEventPayload } from './webhook-event';
-import type { WebhookEventPayload } from './webhook-event';
+import {
+  WebhookEventType,
+  createWebhookEventPayload,
+  findBusinessId,
+  isBusinessEventPayload,
+} from './webhook-event';
+import type { BusinessStakeholdersUpdatedPayload, WebhookEventPayload } from './webhook-event';
 import { AsyncCallbackAuthenticationFailedException } from './errors/async-callback-authentication-failed.exception';
 import { AsyncCallbackProviderKeyInvalidException } from './errors/async-callback-provider-key-invalid.exception';
 import { WebhookOutboxPersistenceError } from './errors/webhook-outbox-persistence.error';
@@ -64,10 +70,20 @@ interface WebhookCommittedOnboardingContext {
 }
 
 type OutboundAuditInput = {
-  action: 'webhook.outbound_endpoint_resolution_failed' | 'webhook.outbound_intent_created';
+  action:
+    | 'webhook.outbound_endpoint_resolution_failed'
+    | 'webhook.outbound_intent_created'
+    | 'webhook.outbound_notification_unsent';
   resourceType: 'onboarding' | 'client_webhook_outbox';
   resourceId: string;
   metadata: Record<string, unknown>;
+};
+
+/** What an intent-failure audit row is filed against, and the key its log line names it by. */
+type OutboundFailureSubject = {
+  resourceType: 'onboarding' | 'business';
+  resourceId: string;
+  logKey: 'onboardingId' | 'businessId';
 };
 
 @Injectable()
@@ -80,6 +96,7 @@ export class WebhookService {
     private readonly dataSource: DataSource,
     private readonly webhookQueueService: WebhookQueueService,
     private readonly callbackSignatureVerifier: CallbackSignatureVerifier,
+    private readonly organizationSettingsService: OrganizationSettingsService,
     @Optional()
     @Inject(WORKFLOW_CONNECTOR_CALLBACK_EXECUTION_PORT)
     private readonly connectorExecutionPort: ConnectorExecutionPort | undefined = undefined,
@@ -366,24 +383,75 @@ export class WebhookService {
       },
     });
 
-    await this.persistAndEnqueue(onboarding.id, onboarding.organizationId, payload, notifyWebhook);
+    try {
+      const endpointUrl = this.resolveEndpointUrl(notifyWebhook, onboarding.id, payload);
+
+      await this.persistAndEnqueue(onboarding.id, onboarding.organizationId, payload, endpointUrl);
+    } catch (error) {
+      await this.recordPersistFailure(error, onboarding.id, payload, undefined);
+    }
+  }
+
+  /**
+   * Routes a business event to the organization's general notification address. With an address it
+   * is queued like any outbound event; without one it is kept as an unsent `ERROR` row, so the
+   * operator can see it and resend once an address is set. Like `persistAndEnqueue`, it swallows
+   * its own failures — a notification must never fail the work that triggered it.
+   */
+  async notifyOrganization(
+    organizationId: string,
+    payload: BusinessStakeholdersUpdatedPayload,
+  ): Promise<void> {
+    try {
+      const endpointUrl = await this.organizationSettingsService.findGeneralNotificationUrl(
+        this.dataSource.manager,
+        organizationId,
+      );
+
+      if (endpointUrl !== undefined) {
+        await this.persistAndEnqueue(null, organizationId, payload, endpointUrl);
+        return;
+      }
+
+      await this.dataSource.transaction(async (manager) => {
+        const entry = await this.webhookRepository.createUnsent(manager, {
+          onboardingId: null,
+          organizationId,
+          eventType: payload.event.type,
+          payload,
+        });
+
+        await this.recordTransactionalOutboundAudit(manager, {
+          action: 'webhook.outbound_notification_unsent',
+          resourceType: 'client_webhook_outbox',
+          resourceId: entry.id,
+          metadata: {
+            eventType: payload.event.type,
+            reason: 'no_general_notification_address',
+            businessId: payload.business.id,
+          },
+        });
+      });
+    } catch (error) {
+      await this.recordPersistFailure(error, null, payload, undefined);
+    }
   }
 
   /**
    * The one path that writes an outbox row and wakes the queue, whatever the event arm. It
    * swallows its own failures — a notification must never fail the work that triggered it.
+   * `onboardingId` is `null` for an event no onboarding triggered, such as a business event.
    */
   private async persistAndEnqueue(
-    onboardingId: string,
+    onboardingId: string | null,
     organizationId: string,
     payload: WebhookEventPayload,
-    notifyWebhook: { path: string },
+    endpointUrl: string,
   ): Promise<void> {
     const eventType = payload.event.type;
     let createdEntryId: string | undefined;
 
     try {
-      const endpointUrl = this.resolveEndpointUrl(notifyWebhook, onboardingId, payload);
       const createdEntry = await this.dataSource.transaction(async (manager) => {
         const entry = await this.webhookRepository.createPending(manager, {
           onboardingId,
@@ -398,7 +466,7 @@ export class WebhookService {
           resourceType: 'client_webhook_outbox',
           resourceId: entry.id,
           metadata: {
-            onboardingId,
+            ...(onboardingId === null ? { businessId: findBusinessId(payload) } : { onboardingId }),
             eventType,
             status: 'pending',
             attempt: 0,
@@ -416,43 +484,55 @@ export class WebhookService {
         throw new WebhookOutboxQueueWakeUpError(createdEntry.id, reason, { cause: error });
       }
     } catch (error) {
-      const reason = error instanceof Error ? error.message : 'unknown error';
-      const outboxPart = createdEntryId ? ` outboxId=${createdEntryId}` : '';
-      if (error instanceof WebhookOutboxPersistenceError) {
-        this.logger.error(
-          `CLIENT_WEBHOOK_OUTBOX_PERSISTENCE_FAILED onboardingId=${onboardingId}${outboxPart} reason=${reason}`,
-        );
-        await this.recordOutboundIntentFailed(
-          onboardingId,
-          eventType,
-          'outbox_persistence_failed',
-          createdEntryId,
-          error,
-        );
-      } else if (error instanceof WebhookOutboxQueueWakeUpError) {
-        this.logger.warn(
-          `CLIENT_WEBHOOK_OUTBOX_ENQUEUE_FAILED outboxId=${error.outboxId} reason=${reason}`,
-        );
-        await this.recordOutboundIntentFailed(
-          onboardingId,
-          eventType,
-          'outbox_enqueue_failed',
-          error.outboxId,
-          error,
-        );
-      } else {
-        this.logger.error(
-          `CLIENT_WEBHOOK_OUTBOX_PERSISTENCE_FAILED onboardingId=${onboardingId}${outboxPart} reason=${reason}`,
-        );
-        await this.recordOutboundIntentFailed(
-          onboardingId,
-          eventType,
-          'intent_failed',
-          createdEntryId,
-          error,
-        );
-      }
+      await this.recordPersistFailure(error, onboardingId, payload, createdEntryId);
     }
+  }
+
+  /** Logs and audits a failure to persist or queue an outbox row; the caller then moves on. */
+  private async recordPersistFailure(
+    error: unknown,
+    onboardingId: string | null,
+    payload: WebhookEventPayload,
+    createdEntryId: string | undefined,
+  ): Promise<void> {
+    const eventType = payload.event.type;
+    const subject = this.getFailureSubject(payload);
+    const reason = error instanceof Error ? error.message : 'unknown error';
+    const outboxPart = createdEntryId ? ` outboxId=${createdEntryId}` : '';
+
+    if (error instanceof WebhookOutboxQueueWakeUpError) {
+      this.logger.warn(
+        `CLIENT_WEBHOOK_OUTBOX_ENQUEUE_FAILED outboxId=${error.outboxId} reason=${reason}`,
+      );
+      await this.recordOutboundIntentFailed(
+        subject,
+        eventType,
+        'outbox_enqueue_failed',
+        error.outboxId,
+        error,
+      );
+      return;
+    }
+
+    this.logger.error(
+      `CLIENT_WEBHOOK_OUTBOX_PERSISTENCE_FAILED ${subject.logKey}=${subject.resourceId}${outboxPart} reason=${reason}`,
+    );
+    await this.recordOutboundIntentFailed(
+      subject,
+      eventType,
+      error instanceof WebhookOutboxPersistenceError
+        ? 'outbox_persistence_failed'
+        : 'intent_failed',
+      createdEntryId,
+      error,
+    );
+  }
+
+  /** What a failure audit is filed against: the onboarding, or the business of a business event. */
+  private getFailureSubject(payload: WebhookEventPayload): OutboundFailureSubject {
+    return isBusinessEventPayload(payload)
+      ? { resourceType: 'business', resourceId: payload.business.id, logKey: 'businessId' }
+      : { resourceType: 'onboarding', resourceId: payload.onboarding.id, logKey: 'onboardingId' };
   }
 
   private async logNotifyFailure(
@@ -466,7 +546,7 @@ export class WebhookService {
         `CLIENT_WEBHOOK_OUTBOX_PERSISTENCE_FAILED onboardingId=${onboardingId} reason=${reason}`,
       );
       await this.recordOutboundIntentFailed(
-        onboardingId,
+        { resourceType: 'onboarding', resourceId: onboardingId, logKey: 'onboardingId' },
         eventType,
         'outbox_persistence_failed',
         undefined,
@@ -481,7 +561,7 @@ export class WebhookService {
         `CLIENT_WEBHOOK_OUTBOX_ENQUEUE_FAILED outboxId=${error.outboxId} reason=${reason}`,
       );
       await this.recordOutboundIntentFailed(
-        onboardingId,
+        { resourceType: 'onboarding', resourceId: onboardingId, logKey: 'onboardingId' },
         eventType,
         'outbox_enqueue_failed',
         error.outboxId,
@@ -496,7 +576,7 @@ export class WebhookService {
   }
 
   private async recordOutboundIntentFailed(
-    onboardingId: string,
+    subject: OutboundFailureSubject,
     eventType: WebhookEventType,
     reason: 'outbox_persistence_failed' | 'outbox_enqueue_failed' | 'intent_failed',
     outboxId: string | undefined,
@@ -509,8 +589,8 @@ export class WebhookService {
     try {
       await this.auditService.logWebhook(this.dataSource.manager, {
         action: 'webhook.outbound_intent_failed',
-        resourceType: 'onboarding',
-        resourceId: onboardingId,
+        resourceType: subject.resourceType,
+        resourceId: subject.resourceId,
         metadata: {
           eventType,
           reason,
@@ -520,7 +600,7 @@ export class WebhookService {
       });
     } catch (auditError) {
       this.logger.warn(
-        `Unable to record webhook intent failure audit event for ${onboardingId}`,
+        `Unable to record webhook intent failure audit event for ${subject.resourceId}`,
         auditError instanceof Error ? auditError.stack : undefined,
       );
     }

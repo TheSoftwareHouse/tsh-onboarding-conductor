@@ -1199,6 +1199,32 @@ describe('AuditService', () => {
       });
     });
 
+    it('keeps a null from and to for the general notification address', async () => {
+      const { sut, repository, manager, dataSource } = createSut();
+
+      await sut.logOrganizationSettingsChange(dataSource, {
+        action: 'organization.settings_changed',
+        actorId: 'operator-oid',
+        resourceId: 'org-1',
+        metadata: {
+          setting: 'generalNotificationUrl',
+          from: null,
+          to: 'https://client.example.com/hook',
+        },
+      });
+
+      expect(repository.insert).toHaveBeenCalledWith(
+        manager,
+        expect.objectContaining({
+          metadata: {
+            setting: 'generalNotificationUrl',
+            from: null,
+            to: 'https://client.example.com/hook',
+          },
+        }),
+      );
+    });
+
     it('rejects an action outside the organization settings allowlist', async () => {
       const { sut, dataSource } = createSut();
 

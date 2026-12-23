@@ -7,7 +7,7 @@ import { WebhookOutboxEntity, WebhookOutboxStatus } from '../entity/webhook-outb
 import { WebhookDeliveryFailedException } from '../errors/webhook-delivery-failed.exception';
 import { WebhookSigningFailedError } from '../errors/webhook-signing-failed.error';
 import { OutboundSigner } from '../../signing-secrets/outbound-signer';
-import { WebhookEventPayload } from '../webhook-event';
+import { findBusinessId, WebhookEventPayload } from '../webhook-event';
 import { WebhookRepository } from '../webhook.repository';
 
 /**
@@ -18,6 +18,15 @@ import { WebhookRepository } from '../webhook.repository';
 type DeliveryFailureReason = 'delivery_failed' | 'signing';
 
 export type ResendOutcome = { delivered: boolean; entry: WebhookOutboxEntity };
+
+/** What every outbound delivery audit row records about its notification; a business event has no onboarding. */
+type DeliveryAuditContext = {
+  onboardingId?: string;
+  businessId?: string;
+  eventType: string;
+  attempt: number;
+  payload: WebhookEventPayload;
+};
 
 @Injectable()
 export class HttpDeliveryService {
@@ -45,12 +54,7 @@ export class HttpDeliveryService {
           action: 'webhook.outbound_delivery_attempted',
           resourceType: 'client_webhook_outbox',
           resourceId: entry.id,
-          metadata: {
-            onboardingId: entry.onboardingId,
-            eventType: entry.eventType,
-            attempt: entry.attempts,
-            payload: entry.payload,
-          },
+          metadata: this.toAuditContext(entry),
         });
       }
 
@@ -69,12 +73,7 @@ export class HttpDeliveryService {
     } catch (error) {
       const finalized = await this.finalizeFailedDelivery(
         claimedEntry.id,
-        {
-          onboardingId: claimedEntry.onboardingId,
-          eventType: claimedEntry.eventType,
-          attempt: claimedEntry.attempts,
-          payload: claimedEntry.payload,
-        },
+        this.toAuditContext(claimedEntry),
         error instanceof WebhookSigningFailedError ? 'signing' : 'delivery_failed',
       );
       if (!finalized) {
@@ -83,12 +82,7 @@ export class HttpDeliveryService {
       throw new WebhookDeliveryFailedException();
     }
 
-    await this.markDelivered(claimedEntry.id, {
-      onboardingId: claimedEntry.onboardingId,
-      eventType: claimedEntry.eventType,
-      attempt: claimedEntry.attempts,
-      payload: claimedEntry.payload,
-    });
+    await this.markDelivered(claimedEntry.id, this.toAuditContext(claimedEntry));
   }
 
   /**
@@ -96,22 +90,24 @@ export class HttpDeliveryService {
    * a failed attempt returns the row to `ERROR` with nothing scheduled. A signing failure sent
    * nothing, so it is audited as `signing` and its attempt is given back, as on a first delivery.
    * Returns `null` when the claim is lost (another resend won, or the row is no longer `ERROR`).
+   *
+   * @param endpointUrl The address to give a row that has none (an unsent notification, ADR 0080);
+   * a row that already has one keeps it.
    */
-  async resend(entry: WebhookOutboxEntity): Promise<ResendOutcome | null> {
+  async resend(entry: WebhookOutboxEntity, endpointUrl?: string): Promise<ResendOutcome | null> {
     const claimedEntry = await this.dataSource.transaction(async (manager) => {
-      const claimed = await this.webhookRepository.claimUndeliveredForResend(manager, entry.id);
+      const claimed = await this.webhookRepository.claimUndeliveredForResend(
+        manager,
+        entry.id,
+        endpointUrl,
+      );
 
       if (claimed) {
         await this.auditService?.logWebhook(manager, {
           action: 'webhook.outbound_delivery_attempted',
           resourceType: 'client_webhook_outbox',
           resourceId: claimed.id,
-          metadata: {
-            onboardingId: claimed.onboardingId,
-            eventType: claimed.eventType,
-            attempt: claimed.attempts,
-            payload: claimed.payload,
-          },
+          metadata: this.toAuditContext(claimed),
         });
       }
 
@@ -122,12 +118,7 @@ export class HttpDeliveryService {
       return null;
     }
 
-    const context = {
-      onboardingId: claimedEntry.onboardingId,
-      eventType: claimedEntry.eventType,
-      attempt: claimedEntry.attempts,
-      payload: claimedEntry.payload,
-    };
+    const context = this.toAuditContext(claimedEntry);
 
     try {
       await this.deliverHttp(claimedEntry);
@@ -165,7 +156,23 @@ export class HttpDeliveryService {
     return { delivered: true, entry: claimedEntry };
   }
 
+  private toAuditContext(entry: WebhookOutboxEntity): DeliveryAuditContext {
+    return {
+      ...(entry.onboardingId === null
+        ? { businessId: findBusinessId(entry.payload) }
+        : { onboardingId: entry.onboardingId }),
+      eventType: entry.eventType,
+      attempt: entry.attempts,
+      payload: entry.payload,
+    };
+  }
+
   private async deliverHttp(entry: WebhookOutboxEntity): Promise<void> {
+    // An unsent row has no address yet (ADR 0080); only a resend may give it one.
+    if (entry.endpointUrl === null) {
+      throw new WebhookDeliveryFailedException();
+    }
+
     const body = JSON.stringify(entry.payload);
     const signatureHeaders = await this.outboundSigner
       .sign(entry.organizationId, entry.payload.event.id, body)
@@ -188,15 +195,7 @@ export class HttpDeliveryService {
     }
   }
 
-  private async markDelivered(
-    outboxId: string,
-    context: {
-      onboardingId: string;
-      eventType: string;
-      attempt: number;
-      payload: WebhookEventPayload;
-    },
-  ): Promise<void> {
+  private async markDelivered(outboxId: string, context: DeliveryAuditContext): Promise<void> {
     const deliveryUpdated = await this.dataSource.transaction(async (manager) => {
       const updated = await this.webhookRepository.markDeliveredFromSending(
         manager,
@@ -246,12 +245,7 @@ export class HttpDeliveryService {
 
   private async finalizeFailedDelivery(
     outboxId: string,
-    context: {
-      onboardingId: string;
-      eventType: string;
-      attempt: number;
-      payload: WebhookEventPayload;
-    },
+    context: DeliveryAuditContext,
     reason: DeliveryFailureReason,
   ): Promise<boolean> {
     const finalizedEntry = await this.dataSource.transaction(async (manager) => {

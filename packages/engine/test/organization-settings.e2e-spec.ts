@@ -16,7 +16,12 @@ process.env.ENCRYPTION_KEY = process.env.ENCRYPTION_KEY ?? DEVELOPMENT_ENCRYPTIO
 const SETTINGS_URL = '/v1/admin/organization/settings';
 const SETTINGS_CHANGED_ACTION = 'organization.settings_changed';
 
-type SettingsRow = { organization_id: string; local_record: string; updated_at: Date };
+type SettingsRow = {
+  organization_id: string;
+  local_record: string;
+  general_notification_url: string | null;
+  updated_at: Date;
+};
 type AuditRow = { resource_type: string; metadata: Record<string, unknown> };
 
 describe('organization settings (e2e)', () => {
@@ -41,7 +46,7 @@ describe('organization settings (e2e)', () => {
 
   const settingsRows = () =>
     query<SettingsRow>(
-      'SELECT organization_id, local_record, updated_at FROM organization_settings',
+      'SELECT organization_id, local_record, general_notification_url, updated_at FROM organization_settings',
     );
 
   // The admin is created by this suite, so its audit rows are exactly the ones its calls wrote.
@@ -56,6 +61,23 @@ describe('organization settings (e2e)', () => {
       resource_type: row.resourceType,
       metadata: row.metadata as Record<string, unknown>,
     }));
+  };
+
+  // The rows written since `before`, whatever order the database returns them in.
+  const changesSince = async (before: AuditRow[]): Promise<AuditRow[]> => {
+    const remaining = before.map((row) => JSON.stringify(row));
+
+    return (await changeRows()).filter((row) => {
+      const index = remaining.indexOf(JSON.stringify(row));
+
+      if (index === -1) {
+        return true;
+      }
+
+      remaining.splice(index, 1);
+
+      return false;
+    });
   };
 
   beforeAll(async () => {
@@ -93,8 +115,10 @@ describe('organization settings (e2e)', () => {
 
         for (const row of savedRows) {
           await query(
-            'INSERT INTO organization_settings (organization_id, local_record, updated_at) VALUES ($1, $2, $3)',
-            [row.organization_id, row.local_record, row.updated_at],
+            `INSERT INTO organization_settings
+               (organization_id, local_record, general_notification_url, updated_at)
+             VALUES ($1, $2, $3, $4)`,
+            [row.organization_id, row.local_record, row.general_notification_url, row.updated_at],
           );
         }
 
@@ -121,7 +145,7 @@ describe('organization settings (e2e)', () => {
   it('reads full for an organization with no row, and writes nothing', async () => {
     const response = await http().get(SETTINGS_URL).set('Cookie', admin.cookie).expect(200);
 
-    expect(response.body).toEqual({ localRecord: 'full' });
+    expect(response.body).toEqual({ localRecord: 'full', generalNotificationUrl: null });
     expect(await settingsRows()).toEqual([]);
   });
 
@@ -132,7 +156,7 @@ describe('organization settings (e2e)', () => {
       .send({ localRecord: 'essentials' })
       .expect(200);
 
-    expect(first.body).toEqual({ localRecord: 'essentials' });
+    expect(first.body).toEqual({ localRecord: 'essentials', generalNotificationUrl: null });
 
     const rows = await settingsRows();
     expect(rows).toHaveLength(1);
@@ -152,12 +176,12 @@ describe('organization settings (e2e)', () => {
     expect(await changeRows()).toHaveLength(1);
 
     const read = await http().get(SETTINGS_URL).set('Cookie', admin.cookie).expect(200);
-    expect(read.body).toEqual({ localRecord: 'essentials' });
+    expect(read.body).toEqual({ localRecord: 'essentials', generalNotificationUrl: null });
   });
 
   it('lets a manager read but not change the setting', async () => {
     const read = await http().get(SETTINGS_URL).set('Cookie', manager.cookie).expect(200);
-    expect(read.body).toEqual({ localRecord: 'essentials' });
+    expect(read.body).toEqual({ localRecord: 'essentials', generalNotificationUrl: null });
 
     const patch = await http()
       .patch(SETTINGS_URL)
@@ -188,6 +212,108 @@ describe('organization settings (e2e)', () => {
       expect(await changeRows()).toHaveLength(1);
     },
   );
+
+  it('sets, changes and clears the general notification address, one audit row each', async () => {
+    const patch = (generalNotificationUrl: string | null) =>
+      http().patch(SETTINGS_URL).set('Cookie', admin.cookie).send({ generalNotificationUrl });
+    const before = await changeRows();
+    const first = 'https://hooks.example.com/general';
+    const second = 'http://localhost:9999/other';
+
+    expect((await patch(first).expect(200)).body).toEqual({
+      localRecord: 'essentials',
+      generalNotificationUrl: first,
+    });
+    expect((await patch(second).expect(200)).body.generalNotificationUrl).toBe(second);
+    expect((await patch(null).expect(200)).body.generalNotificationUrl).toBeNull();
+    // Clearing an address that is already clear changes nothing.
+    await patch(null).expect(200);
+
+    const audit = await changesSince(before);
+
+    // Rows written within one millisecond have no reliable order.
+    expect(audit).toHaveLength(3);
+    expect(audit).toEqual(
+      expect.arrayContaining([
+        {
+          resource_type: 'organization_settings',
+          metadata: { setting: 'generalNotificationUrl', from: null, to: first },
+        },
+        {
+          resource_type: 'organization_settings',
+          metadata: { setting: 'generalNotificationUrl', from: first, to: second },
+        },
+        {
+          resource_type: 'organization_settings',
+          metadata: { setting: 'generalNotificationUrl', from: second, to: null },
+        },
+      ]),
+    );
+    expect((await settingsRows())[0]).toMatchObject({
+      local_record: 'essentials',
+      general_notification_url: null,
+    });
+
+    const read = await http().get(SETTINGS_URL).set('Cookie', admin.cookie).expect(200);
+
+    expect(read.body).toEqual({ localRecord: 'essentials', generalNotificationUrl: null });
+  });
+
+  it('audits only the setting that changed when both are sent', async () => {
+    const before = await changeRows();
+    const url = 'https://hooks.example.com/both';
+
+    await http()
+      .patch(SETTINGS_URL)
+      .set('Cookie', admin.cookie)
+      .send({ localRecord: 'essentials', generalNotificationUrl: url })
+      .expect(200);
+
+    expect((await changesSince(before)).map(({ metadata }) => metadata)).toEqual([
+      { setting: 'generalNotificationUrl', from: null, to: url },
+    ]);
+
+    // Put the cases below back on no address.
+    await http()
+      .patch(SETTINGS_URL)
+      .set('Cookie', admin.cookie)
+      .send({ generalNotificationUrl: null })
+      .expect(200);
+  });
+
+  it.each([
+    'not a url',
+    'ftp://example.com/x',
+    'https://user:secret@example.com/x',
+    'https://example.com/x#fragment',
+    ' https://example.com/x ',
+    '',
+  ])('rejects the address %j with 400 and changes nothing', async (generalNotificationUrl) => {
+    const before = (await changeRows()).length;
+    const response = await http()
+      .patch(SETTINGS_URL)
+      .set('Cookie', admin.cookie)
+      .send({ generalNotificationUrl })
+      .expect(400);
+
+    if (generalNotificationUrl !== '') {
+      expect(response.body.code).toBe('INVALID_NOTIFICATION_ADDRESS');
+    }
+
+    expect((await settingsRows())[0].general_notification_url).toBeNull();
+    expect(await changeRows()).toHaveLength(before);
+  });
+
+  it('refuses a manager changing the address with 403', async () => {
+    const response = await http()
+      .patch(SETTINGS_URL)
+      .set('Cookie', manager.cookie)
+      .send({ generalNotificationUrl: 'https://hooks.example.com/manager' })
+      .expect(403);
+
+    expect(response.body.code).toBe('ADMIN_PERMISSION_MISSING');
+    expect((await settingsRows())[0].general_notification_url).toBeNull();
+  });
 
   // Runs last: the cases above rely on the value still being `essentials` with one audit row.
   it('audits two concurrent identical changes once', async () => {

@@ -14,6 +14,13 @@ export interface UndeliveredNotificationsTableProps {
   notifications: readonly UndeliveredNotification[];
 }
 
+function lastAttemptCell(notification: UndeliveredNotification): string {
+  if (notification.reason === 'no_address') return 'No address set';
+  return notification.lastAttemptedAt === null
+    ? NOT_SET
+    : formatDateTime(notification.lastAttemptedAt);
+}
+
 /** The notifications the Conductor gave up delivering, each with a Resend action for those who may. */
 export function UndeliveredNotificationsTable({
   notifications,
@@ -40,7 +47,7 @@ export function UndeliveredNotificationsTable({
         <tr>
           <Th>Event ID</Th>
           <Th>Type</Th>
-          <Th>Onboarding</Th>
+          <Th>Record</Th>
           <Th>Last attempt</Th>
           <Th>Attempts</Th>
           {canResend ? (
@@ -58,15 +65,15 @@ export function UndeliveredNotificationsTable({
               <Td variant="mono">{notification.eventId}</Td>
               <Td variant="mono">{notification.type}</Td>
               <Td variant="mono">
-                <Link to={ADMIN_ROUTES.onboardings.details(notification.record.id)}>
-                  {notification.record.id}
-                </Link>
+                {notification.record.type === 'onboarding' ? (
+                  <Link to={ADMIN_ROUTES.onboardings.details(notification.record.id)}>
+                    {notification.record.id}
+                  </Link>
+                ) : (
+                  notification.record.id
+                )}
               </Td>
-              <Td variant="nowrap">
-                {notification.lastAttemptedAt === null
-                  ? NOT_SET
-                  : formatDateTime(notification.lastAttemptedAt)}
-              </Td>
+              <Td variant="nowrap">{lastAttemptCell(notification)}</Td>
               <Td variant="nowrap">{notification.attempts}</Td>
               {canResend ? (
                 <Td variant="end">

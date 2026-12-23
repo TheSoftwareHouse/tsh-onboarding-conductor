@@ -4,11 +4,14 @@ import { DataSource } from 'typeorm';
 import { AuditService } from '../audit/audit.service';
 import type { ResendActor } from '../audit/audit.types';
 import { AppConfig } from '../config/app.config';
+import { OrganizationSettingsService } from '../organization-settings/organization-settings.service';
 import { MAX_PAGINATION_LIMIT, PaginationQueryDto, type PaginatedResult } from '../pagination';
 import { HttpDeliveryService, type ResendOutcome } from '../webhook/delivery/http-delivery.service';
 import type { WebhookOutboxEntity } from '../webhook/entity/webhook-outbox.entity';
+import { findBusinessId } from '../webhook/webhook-event';
 import { runBoundedConcurrently } from '../webhook/run-bounded-concurrently';
 import { WebhookRepository } from '../webhook/webhook.repository';
+import { NotificationAddressNotSetException } from './errors/notification-address-not-set.exception';
 import { UndeliveredNotificationNotFoundException } from './errors/undelivered-notification-not-found.exception';
 
 /**
@@ -26,8 +29,9 @@ export type ResendAllResult = {
 };
 
 /**
- * Lists the notifications the Conductor gave up delivering (outbox rows in `ERROR`) and resends
- * them: one signed attempt each, audited with who asked (ADR 0079).
+ * Lists the notifications the Conductor gave up delivering or could not send for lack of a general
+ * notification address (outbox rows in `ERROR`) and resends them: one signed attempt each, audited
+ * with who asked (ADR 0079, ADR 0080).
  */
 @Injectable()
 export class UndeliveredNotificationsService {
@@ -38,6 +42,7 @@ export class UndeliveredNotificationsService {
     private readonly webhookRepository: WebhookRepository,
     private readonly httpDeliveryService: HttpDeliveryService,
     private readonly auditService: AuditService,
+    private readonly organizationSettingsService: OrganizationSettingsService,
     configService: ConfigService<AppConfig, true>,
   ) {
     this.concurrency = configService.getOrThrow<number>('WEBHOOK_OUTBOX_QUEUE_CONCURRENCY');
@@ -60,6 +65,8 @@ export class UndeliveredNotificationsService {
    *
    * @throws UndeliveredNotificationNotFoundException for an unknown event ID, another
    * organization's, one already delivered, and one a concurrent resend is sending.
+   * @throws NotificationAddressNotSetException for an unsent notification while the organization
+   * still has no general notification address; nothing is claimed, sent or audited.
    */
   async resend(
     organizationId: string | null,
@@ -71,7 +78,24 @@ export class UndeliveredNotificationsService {
       organizationId,
       eventId,
     );
-    const outcome = entry ? await this.httpDeliveryService.resend(entry) : null;
+
+    if (!entry) {
+      throw new UndeliveredNotificationNotFoundException();
+    }
+
+    const endpointUrl =
+      entry.endpointUrl === null
+        ? await this.organizationSettingsService.findGeneralNotificationUrl(
+            this.dataSource.manager,
+            entry.organizationId,
+          )
+        : undefined;
+
+    if (entry.endpointUrl === null && endpointUrl === undefined) {
+      throw new NotificationAddressNotSetException();
+    }
+
+    const outcome = await this.httpDeliveryService.resend(entry, endpointUrl);
 
     if (!outcome) {
       throw new UndeliveredNotificationNotFoundException();
@@ -84,19 +108,26 @@ export class UndeliveredNotificationsService {
 
   /**
    * Resends the `RESEND_ALL_LIMIT` most recent undelivered notifications, `WEBHOOK_OUTBOX_QUEUE_CONCURRENCY`
-   * at once; the admin repeats it for the rest.
+   * at once; the admin repeats it for the rest. While the organization has no general notification
+   * address, unsent notifications are left out: neither attempted nor delivered, and still listed.
    */
   async resendAll(organizationId: string, actor: ResendActor): Promise<ResendAllResult> {
+    const generalNotificationUrl =
+      await this.organizationSettingsService.findGeneralNotificationUrl(
+        this.dataSource.manager,
+        organizationId,
+      );
     const { items: entries } = await this.webhookRepository.findUndeliveredPage(
       this.dataSource.manager,
       organizationId,
       { page: 1, limit: RESEND_ALL_LIMIT },
+      generalNotificationUrl === undefined ? { withEndpointOnly: true } : {},
     );
     const outcomes: ResendOutcome[] = [];
 
     await runBoundedConcurrently(entries, this.concurrency, async (entry) => {
       // A lost claim means a concurrent resend took the row; it counts as neither attempted nor delivered.
-      const outcome = await this.httpDeliveryService.resend(entry);
+      const outcome = await this.httpDeliveryService.resend(entry, generalNotificationUrl);
 
       if (outcome) {
         await this.auditResend(actor, outcome, { bulk: true });
@@ -122,7 +153,9 @@ export class UndeliveredNotificationsService {
       metadata: {
         eventId: entry.eventId,
         eventType: entry.eventType,
-        onboardingId: entry.onboardingId,
+        ...(entry.onboardingId === null
+          ? { businessId: findBusinessId(entry.payload) }
+          : { onboardingId: entry.onboardingId }),
         delivered,
         ...options,
       },

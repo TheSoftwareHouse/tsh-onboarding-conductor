@@ -671,23 +671,34 @@ expiry and the customer's essentials") and "Not known" when none is stored. Deci
 
 ### Organization settings
 
-An organization has one setting today, `localRecord`: what the Conductor keeps after a
-send-customer-data step, `full` ("keep the full record") or `essentials` ("keep essentials only").
-An organization with no stored row reads as `full`, so a fresh install and an organization added
-later start the same way, and the migration inserts no rows. The first write upserts the row.
+An organization has two settings.
 
-`GET /v1/admin/organization/settings` (`settings:read`) answers `{ localRecord }`.
-`PATCH /v1/admin/organization/settings` (`settings:write`) takes `{ localRecord }`, required and
-validated against the two values (`400 VALIDATION_ERROR` otherwise), and answers the stored
-settings. Both act on the default organization through `OrganizationsRepository.getDefaultId`, as
+- `localRecord`: what the Conductor keeps after a send-customer-data step, `full` ("keep the full
+  record") or `essentials` ("keep essentials only"). An organization with no stored row reads as
+  `full`, so a fresh install and an organization added later start the same way, and the migration
+  inserts no rows. The first write upserts the row.
+- `generalNotificationUrl`: the general notification address, where events no workflow triggered
+  are sent (§6). It is `null` while none is set, and is stored in
+  `organization_settings.general_notification_url` ([0080](decisions/0080-general-notification-address.md)).
+
+`GET /v1/admin/organization/settings` (`settings:read`) answers `{ localRecord, generalNotificationUrl }`.
+`PATCH /v1/admin/organization/settings` (`settings:write`) is a partial update: `localRecord` and
+`generalNotificationUrl` are both optional, a setting left out is untouched, and `null` clears the
+address. An invalid `localRecord` answers `400 VALIDATION_ERROR`; an address that fails the URL rules
+answers `400 INVALID_NOTIFICATION_ADDRESS`. The URL rules are those of the `http_customer_data`
+connector, shared in `src/utils/http-url/parse-http-url.ts`: absolute `http:` or `https:`, no
+username or password, no fragment, and `https:` only when `NODE_ENV=production`; the settings
+service also rejects an address containing any whitespace, which it neither trims nor normalises. The `PATCH` answers
+the stored settings. Both act on the default organization through `OrganizationsRepository.getDefaultId`, as
 the customers routes do, until the current organization exists (0054). A `PATCH` that holds the
-value the organization already has writes nothing and no audit row; a change writes one
-`organization.settings_changed` row after the write commits (§8). The `PATCH` takes a
+value the organization already has writes nothing and no audit row; each setting that changes writes
+its own `organization.settings_changed` row after the write commits (§8). The `PATCH` takes a
 per-organization advisory lock (`pg_advisory_xact_lock`, key prefixed `organization-settings:`)
 before it reads, so two concurrent changes cannot both audit the same change.
 
 The code is `src/organization-settings/`: `OrganizationSettingsService` (`getSettings`,
-`updateSettings`, and `getLocalRecord(manager, organizationId)`, the read the send resolves in its transaction), `OrganizationSettingsRepository` and `OrganizationSettingsEntity`. The fallback
+`updateSettings`, `getLocalRecord(manager, organizationId)`, the read the send resolves in its transaction, and
+`findGeneralNotificationUrl(manager, organizationId)`, which is `undefined` while no address is set), `OrganizationSettingsRepository` and `OrganizationSettingsEntity`. The fallback
 (`DEFAULT_LOCAL_RECORD` in `domain/local-record.ts`) and the column default name the same value and
 change together. A `send-customer-data` step resolves `step choice ?? organization default` when its
 delivery is acknowledged (§4, "The customer data delivery connector", **Keep or drop**), and the
@@ -2875,9 +2886,11 @@ fragment, HTTPS in production, HTTP only for loopback outside production). Leavi
 empty disables outbound webhooks entirely. An individual transition can opt out with
 `"webhook": { "notify": false }`.
 
-One event type exists, **`onboarding.state_changed`**: payload `version: 1`, carrying event
+Two event types are written. **`onboarding.state_changed`**: payload `version: 1`, carrying event
 id/type/timestamp and `{id, workflowId, workflowVersion, status, currentStep, completedAt}`.
-`WebhookEventPayload` stays a union discriminated on `event.type` with that one arm.
+**`business.stakeholders_updated`** ([0080](decisions/0080-general-notification-address.md)): payload
+`{ version: 1, event: { id, type, occurredAt }, business: { id } }`. No code emits it yet; Story 10.5
+will. `WebhookEventPayload` is a union discriminated on `event.type` with one arm per type.
 The outbox's `event_type` constraint also admits `onboarding.agreement_pending`, which no code path
 writes ([0064](decisions/0064-agreement-publish-triggers-nothing.md)); rows an earlier build wrote
 with it still deliver.
@@ -2929,6 +2942,30 @@ Claiming is a single conditional `UPDATE … WHERE status = 'PENDING' … RETURN
 cannot both claim a row. On failure `finalizeFailedClaimFromSending` either schedules the next
 attempt with exponential backoff or terminalizes to `ERROR` once `attempts >= max_attempts`.
 
+### The general notification address
+
+[0080](decisions/0080-general-notification-address.md). An event no workflow triggered goes to the
+organization's general notification address, not to `CLIENT_WEBHOOK_BASE_URL` and a workflow's
+`notify` path. `WebhookService.notifyOrganization(organizationId, payload)` is the one entry point.
+It reads the address with `OrganizationSettingsService.findGeneralNotificationUrl`, then:
+
+- **Address set:** `persistAndEnqueue` writes a `PENDING` row with that address as `endpoint_url` and a
+  `webhook.outbound_intent_created` audit row in one transaction, then wakes the queue. The worker
+  delivers and retries it, signed, like an onboarding event.
+- **No address:** `WebhookRepository.createUnsent` writes an **unsent** row and a
+  `webhook.outbound_notification_unsent` audit row in one transaction, and the queue is not woken. An
+  unsent row is `ERROR` with `endpoint_url` NULL, `attempts` 0, no `last_attempted_at` and no
+  `next_delivery_at`. No status is added.
+
+Like `persistAndEnqueue`, `notifyOrganization` swallows its own failures, so a notification never
+fails the work that triggered it. A failure before a row exists is audited as
+`webhook.outbound_intent_failed` against resource type `business`.
+
+Migration `0024` makes `client_webhook_outbox.onboarding_id` and `endpoint_url` nullable. Two `CHECK`s
+bound them: an `onboarding.*` event must have an `onboarding_id`, and a row without an endpoint must be
+an untouched `ERROR` row. `HttpDeliveryService.deliverHttp` refuses a row with no endpoint with
+`WebhookDeliveryFailedException`.
+
 ### Undelivered notifications and resend
 
 [0079](decisions/0079-list-and-resend-undelivered-notifications.md). **Undelivered** is
@@ -2957,6 +2994,16 @@ page, so one request stays well inside HTTP timeouts when the receiver is down) 
 concurrency of `WEBHOOK_OUTBOX_QUEUE_CONCURRENCY`, through `runBoundedConcurrently`
 (`src/webhook/run-bounded-concurrently.ts`, shared with `RetryService`). A row whose claim a
 concurrent resend won counts as neither attempted nor delivered. The routes are in §11.
+
+An unsent notification (above) is listed with `reason: 'no_address'`; every other row has
+`reason: 'delivery_failed'`. `record` is `{ type: 'onboarding' | 'business', id }`, taken from the
+payload arm, and `lastAttemptedAt` is `null` for an unsent row. A resend resolves the address at
+resend time: `claimUndeliveredForResend` sets `endpoint_url = COALESCE(endpoint_url, :endpointUrl)` with
+the claim, so the same unsent row is delivered to the address current when it is resent, with its
+original `webhook-id`. While no address is set, resending an unsent row throws
+`409 NOTIFICATION_ADDRESS_NOT_SET` before anything is claimed, sent or audited. Resend-all leaves
+unsent rows out while no address is set; they count as neither attempted nor delivered and stay
+listed.
 
 Two mechanisms drive work:
 
@@ -3102,7 +3149,9 @@ organization's id. It is allowlisted like the other families (`ORGANIZATION_SETT
 `filterOrganizationSettingsMetadata`) and written by `AuditService.logOrganizationSettingsChange` in
 its own transaction after the settings write commits, as the connector settings are, so a failed
 audit write leaves the change in place and untraced. The actor is the operator, and metadata is
-`setting` (`localRecord`), `from` and `to`. A `PATCH` that changes nothing writes no row.
+`setting` (`localRecord` or `generalNotificationUrl`), `from` and `to`; `from` and `to` are `null` for an
+address that was not set or is cleared. A `PATCH` that changes two settings writes two rows, and one that
+changes nothing writes none. The address is not a secret, so the row carries it.
 
 The organisation's signing secret (§9, "Signing secrets") records `signing_secret.created` (actor type
 `system`, actor `ENGINE_ACTOR_ID`, written by the engine when it provisions a secret), `signing_secret.revealed`
@@ -3120,8 +3169,15 @@ one row per notification resent, including each one in "resend all". The family 
 (`WEBHOOK_RESEND_ACTIONS`) and written by `AuditService.logWebhookResend` in its own transaction after
 the attempt. The actor is the operator, the API key (actor type `api_key`, `actorId` the key id,
 `apiKeyName` in metadata) or anonymous when consumer auth is off. Metadata allows `eventId`,
-`eventType`, `onboardingId`, `delivered`, `apiKeyName` and `bulk`, never a payload, header or
-signature.
+`eventType`, `onboardingId` (or `businessId` for a business notification), `delivered`, `apiKeyName` and
+`bulk`, never a payload, header or signature.
+
+A business notification that cannot be sent for lack of a general notification address (§6) records
+`webhook.outbound_notification_unsent`, entry type `observed`, filed under resource type
+`client_webhook_outbox` with `resourceId` the unsent row's id. It is written by
+`recordTransactionalOutboundAudit` in the transaction that inserts the row, so the row and its audit
+fact stand or fall together. Metadata is `eventType`, `reason` (`no_general_notification_address`) and
+`businessId`. The webhook audit allowlists accept `businessId`, and `onboardingId` is optional in them.
 
 A runtime connector selection (§2) records `workflow.connector_selected` on a `PUT` and
 `workflow.connector_selection_cleared` on a `DELETE` of `/v1/admin/workflows/:workflowId/steps/:stepName/connector`,
@@ -3319,6 +3375,9 @@ dropped past the cap with `logger.error`, and flushed on shutdown — the same b
 `workflow-connector-executor.service.ts`'s connector-failure audits already use, so an
 unauthenticated caller flooding `/v1/*` cannot turn one request into one unbounded audit insert.
 
+`webhook.outbound_notification_unsent` (observed, above) is the ninth. `webhook.outbound_intent_failed`
+is filed under resource type `business` when the failed notification is a business event.
+
 `webhook.*` gained eight actions for paths a BullMQ job, poll loop or lease sweep can fail on
 without ever producing an HTTP response: `webhook.inbound_signature_skipped`,
 `webhook.outbound_notification_dropped`, `webhook.outbound_intent_failed`,
@@ -3360,9 +3419,9 @@ so a version is a row rather than half of a composite key — decision record
 | `customers`                     | uuid `id` primary key, `organization_id` (NOT NULL FK to `auth."organization"`, `ON DELETE RESTRICT`, indexed), nullable `external_id` VARCHAR(255), `created_at`. A partial unique index `uq_customers_organization_external_id` on `(organization_id, external_id) WHERE external_id IS NOT NULL` makes an `externalId` unique within an organization. Migration `0006_customers`; nothing to backfill (decision record [0057](decisions/0057-customers-created-by-a-root-declaration.md))                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
 | `businesses`                    | uuid `id` primary key, `organization_id` (NOT NULL FK to `auth."organization"`, `ON DELETE RESTRICT`, indexed), nullable `external_id` VARCHAR(255), `created_at`. A partial unique index `uq_businesses_organization_external_id` on `(organization_id, external_id) WHERE external_id IS NOT NULL` makes an `externalId` unique within an organization. Migration `0015_businesses`; nothing to backfill (decision record [0067](decisions/0067-businesses-created-by-a-root-declaration.md))                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
 | `onboarding_documents`          | reservation lifecycle: staging/final keys, requested vs verified content type/size/etag, expiry, `erased_at` TIMESTAMPTZ (nullable: set once the objects were deleted after a local-record drop; null on a dropped onboarding means the erase is outstanding, §4)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
-| `client_webhook_outbox`         | delivery state, payload, endpoint, retry policy, lease                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
+| `client_webhook_outbox`         | delivery state, payload, endpoint (`endpoint_url` NULL for an unsent notification, §6), `onboarding_id` (NULL for a business event), retry policy, lease                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
 | `audit_log`                     | occurred_at, actor, action, entry_type, resource, before/after jsonb, metadata jsonb (the three payload columns encrypted, §9), unused hash columns                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
-| `organization_settings`         | `organization_id` TEXT primary key (FK to `auth."organization"`, `ON DELETE RESTRICT`), `local_record` TEXT NOT NULL DEFAULT `'full'` with a `CHECK` limiting it to `full` and `essentials`, `updated_at`. No row means `full` (§2, Organization settings)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
+| `organization_settings`         | `organization_id` TEXT primary key (FK to `auth."organization"`, `ON DELETE RESTRICT`), `local_record` TEXT NOT NULL DEFAULT `'full'` with a `CHECK` limiting it to `full` and `essentials`, `general_notification_url` TEXT NULL with a `CHECK` that a value is not blank (`0024`), `updated_at`. No row means `full` (§2, Organization settings)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
 | `organization_signing_secrets`  | uuid `id` primary key, `organization_id` TEXT NOT NULL (UNIQUE, FK to `auth."organization"`, `ON DELETE RESTRICT`), `secret` JSONB NOT NULL and nullable `previous_secret` (both encrypted envelopes, §9 encryption), nullable `previous_expires_at` and `rotated_at`, `created_at`, `updated_at`; a `CHECK` ties `previous_secret` and `previous_expires_at` together (null together or set together)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
 | `otp_challenges`                | one live code per `(onboarding_id, channel)` (`UNIQUE`): `code_hash` (hex SHA-256 of salt and code — never the code), `code_salt`, `expires_at`, `attempts`, `send_count`, timestamps; `onboarding_id` FK `fk_otp_challenges_onboarding` `ON DELETE CASCADE`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
 | `connectors`                    | `id` primary key, `type` (the class it belongs to), `settings jsonb` (plaintext — confidentiality at rest is the database's), `updated_at`, `updated_by`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
@@ -3386,6 +3445,13 @@ specific pinned one, never by following a stored pointer.
 `0010_organization_settings` creates `organization_settings` and its foreign key to
 `auth."organization"`, with `lock_timeout` set to 5 seconds and no rows inserted; `down` drops the
 table ([0065](decisions/0065-organization-local-record-default.md)).
+
+**General notification address.** `0024_general_notification_address` adds
+`organization_settings.general_notification_url` and, on `client_webhook_outbox`, drops `NOT NULL` from
+`onboarding_id` and `endpoint_url`, adds `business.stakeholders_updated` to the event-type `CHECK`, and
+adds the two `CHECK`s of §6. It sets `lock_timeout` to 5 seconds. `down` deletes the
+`business.stakeholders_updated` rows first so `NOT NULL` and the old `CHECK` can return
+([0080](decisions/0080-general-notification-address.md)).
 
 **Signing secrets.** `0022_organization_signing_secrets` creates `organization_signing_secrets` (one row per
 organisation, see the table above), its foreign key and the two plaintext partial indexes the sweep
@@ -3804,8 +3870,8 @@ values; it renders them into the panel's `/config.js` (§12).
 | GET    | `/v1/admin/customers/:id/agreements` — `{ items }`: one row per accepted agreement version, newest `acceptedAt` first; each `{ key, type, version, acceptedAt, onboardingId }` (see "Customers")                                                                                                                                                                                                                                                                                                                                                                                  |
 | GET    | `/v1/admin/customers/:id/data` — `{ customerId, keptData, onboardings }`; `keptData` is `null` or `{ fields: [{ key, label, value }], updatedAt }` ("The kept customer data connector"); `onboardings` newest first; each `{ onboardingId, workflowKey, workflowVersion, createdAt, fields: [{ key, label, value }], otherData }`. Writes one `customer.data_read` audit row before answering (see "Customers" and §8)                                                                                                                                                            |
 | PATCH  | `/v1/admin/customers/:id` — body `{ externalId }`, required: a string of 1 to 255 characters sets it, `null` clears it; rewrites unfinished onboardings' copies (see "Customers")                                                                                                                                                                                                                                                                                                                                                                                                 |
-| GET    | `/v1/admin/organization/settings` — `{ localRecord }` (`full` \| `essentials`); an organization with no stored setting reads `full` (see "Organization settings")                                                                                                                                                                                                                                                                                                                                                                                                                 |
-| PATCH  | `/v1/admin/organization/settings` — body `{ localRecord }`, required; answers the stored settings; `400 VALIDATION_ERROR` for any other value; a change writes `organization.settings_changed`                                                                                                                                                                                                                                                                                                                                                                                    |
+| GET    | `/v1/admin/organization/settings` — `{ localRecord, generalNotificationUrl }`; an organization with no stored setting reads `full` and `null` (see "Organization settings")                                                                                                                                                                                                                                                                                                                                                                                                       |
+| PATCH  | `/v1/admin/organization/settings` — partial body, `localRecord` and `generalNotificationUrl` both optional, at least one required, `null` clears the address; answers the stored settings; `400 VALIDATION_ERROR` for an invalid body, `400 INVALID_NOTIFICATION_ADDRESS` for an address that fails the URL rules; each change writes `organization.settings_changed`                                                                                                                                                                                                             |
 | GET    | `/v1/admin/businesses` — filter `externalId` (1 to 255 characters; the page holds that business or nothing), plus `page`, `limit`; `{ items, meta }`, newest first; each item `{ id, externalId, createdAt }`                                                                                                                                                                                                                                                                                                                                                                     |
 | GET    | `/v1/admin/businesses/:id` — one business `{ id, externalId, createdAt }`; a non-UUID `id` is `400 VALIDATION_ERROR`, an unknown or foreign one `404 BUSINESS_NOT_FOUND`                                                                                                                                                                                                                                                                                                                                                                                                          |
 | GET    | `/v1/admin/businesses/:id/onboardings` — `{ items }`: every onboarding of the business, newest first, unpaginated; each `{ id, workflowKey, workflowVersion, status, createdAt, completedAt }`; `404 BUSINESS_NOT_FOUND` for an unknown or foreign business                                                                                                                                                                                                                                                                                                                       |
@@ -4145,8 +4211,10 @@ and `delivered: false` is still `200`. Resend-all answers `{ attempted, delivere
 `404 UNDELIVERED_NOTIFICATION_NOT_FOUND` covers an unknown event ID, another organisation's
 notification, one already delivered and one being sent right now. `admin` holds `notification:read`
 and `notification:resend`, `manager` neither, and a superadmin passes like on every `@AdminRoute`.
-The list exposes the event ID, type, onboarding id, attempt count and last attempt, never the payload
-or the endpoint URL.
+The list exposes the event ID, type, `record` (`{ type: 'onboarding' | 'business', id }`), `reason`
+(`delivery_failed` or `no_address`), attempt count and last attempt, never the payload or the endpoint
+URL. Both resend-one routes answer `409 NOTIFICATION_ADDRESS_NOT_SET` for an unsent notification while
+the organisation has no general notification address (§6, ADR 0080).
 
 There is no `owner`: one `admin` role carries better-auth's creator rules (`creatorRole: 'admin'`), so
 only an admin grants, changes or invites that role and every organization keeps at least one. No role
@@ -4547,6 +4615,11 @@ the outcome; one without it sees the current value as text, because the panel hi
 PATCH's answer seeds the query cache. A load failure shows the section's retry state
 ([0065](decisions/0065-organization-local-record-default.md)).
 
+A **Notifications** section follows, behind the same `settings:read` gate (`NotificationsSection`). It shows
+the "General notification address" field: an operator with `settings:write` edits it and saves, an empty
+field saves `null`, and one without it sees the address as text. It reads and writes the same settings
+route ([0080](decisions/0080-general-notification-address.md)).
+
 The **API keys** page carries a **Signing secret** section (`SigningSecret`, `src/api/signing-secret/`)
 inside `PermissionGate requires="signingSecret:read" fallback="hidden"`, so a `manager` does not see
 it. It shows a masked value and **Reveal**, which fetches the secret with `POST …/reveal` and shows it
@@ -4557,8 +4630,10 @@ again stops the previous secret working immediately
 ([0078](decisions/0078-signed-outbound-notifications.md)).
 
 The **Undelivered notifications** page (`/notifications`, `src/app/notifications/`, `src/api/notifications/`)
-sits behind `notification:read`. It follows the API keys page: a table of event ID, type, onboarding
-(linked to its details), last attempt and attempts. **Resend** on a row (`notification:resend`)
+sits behind `notification:read`. It follows the API keys page: a table of event ID, type, record
+(an onboarding is linked to its details), last attempt and attempts. An unsent notification shows
+"No address set" in the last-attempt cell. A resend refused with `NOTIFICATION_ADDRESS_NOT_SET` shows the
+toast "Notification not resent" with "No general notification address is set.". **Resend** on a row (`notification:resend`)
 shows a success or error toast and refreshes the list. **Resend all** (`notification:resend`, hidden
 when the list is empty) opens a confirmation dialog, then shows a toast "N of M delivered", in success
 style only when all were delivered, and refreshes the list, which then holds exactly the notifications

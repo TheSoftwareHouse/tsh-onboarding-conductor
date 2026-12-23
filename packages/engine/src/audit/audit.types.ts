@@ -79,6 +79,7 @@ export const WEBHOOK_ACTIONS = [
   'webhook.outbound_lease_expired',
   'webhook.outbound_notification_suppressed',
   'webhook.outbound_notification_dropped',
+  'webhook.outbound_notification_unsent',
   'webhook.outbound_finalization_noop',
 ] as const;
 
@@ -405,6 +406,7 @@ export const AUDIT_ACTION_ENTRY_TYPES: Record<AuditAction, AuditEntryType> = {
   // Correctly deemed undeliverable, or nothing left to write back to: noted, not broken.
   'webhook.outbound_notification_suppressed': 'observed',
   'webhook.outbound_notification_dropped': 'observed',
+  'webhook.outbound_notification_unsent': 'observed',
   'webhook.outbound_finalization_noop': 'observed',
   'webhook.outbound_resend_requested': 'success',
 
@@ -633,7 +635,8 @@ export type LifecycleAuditInput =
       manualTrigger: string;
     };
 
-export type WebhookResourceType = 'provider_callback' | 'onboarding' | 'client_webhook_outbox';
+export type WebhookResourceType =
+  'provider_callback' | 'onboarding' | 'business' | 'client_webhook_outbox';
 
 export type WebhookAuditInput = {
   action: WebhookAction;
@@ -701,14 +704,20 @@ export type ConnectorSettingsAuditInput = {
 
 export const ORGANIZATION_SETTINGS_RESOURCE_TYPE = 'organization_settings';
 
-/** The organisation settings an audit row can name; today only the customer-data default. */
-export const ORGANIZATION_SETTINGS_AUDIT_SETTINGS = ['localRecord'] as const;
+/** The organisation settings an audit row can name. */
+export const ORGANIZATION_SETTINGS_AUDIT_SETTINGS = [
+  'localRecord',
+  'generalNotificationUrl',
+] as const;
 
-/** `from` and `to` are the setting's old and new values; `resourceId` is the organization's id. */
+/**
+ * `from` and `to` are the setting's old and new values, null for an address that was not set;
+ * `resourceId` is the organization's id.
+ */
 export type OrganizationSettingsAuditMetadata = {
   setting: (typeof ORGANIZATION_SETTINGS_AUDIT_SETTINGS)[number];
-  from: string;
-  to: string;
+  from: string | null;
+  to: string | null;
 };
 
 export type OrganizationSettingsAuditInput = {
@@ -743,7 +752,9 @@ export const WEBHOOK_RESEND_RESOURCE_TYPE = 'client_webhook_outbox';
 export type WebhookResendAuditMetadata = {
   eventId: string;
   eventType: string;
-  onboardingId: string;
+  /** Set for an onboarding event; a business event carries `businessId` instead. */
+  onboardingId?: string;
+  businessId?: string;
   delivered: boolean;
   apiKeyName?: string | null;
   /** `true` when the row was written by "resend all". */

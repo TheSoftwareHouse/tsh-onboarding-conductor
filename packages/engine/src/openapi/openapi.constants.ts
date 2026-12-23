@@ -95,8 +95,9 @@ export const API_TAGS = {
   adminOrganizationSettings: {
     name: 'Admin: organization settings',
     description:
-      "The organization's settings: read them, and change what a send-customer-data step keeps " +
-      'by default. Requires an operator session.',
+      "The organization's settings: read them, change what a send-customer-data step keeps by " +
+      'default, and set or clear the general notification address that receives events no ' +
+      'workflow triggered. Requires an operator session.',
   },
   adminSigningSecret: {
     name: 'Admin: signing secret',

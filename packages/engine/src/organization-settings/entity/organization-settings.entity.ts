@@ -21,6 +21,10 @@ export class OrganizationSettingsEntity {
   @Column({ name: 'local_record', type: 'text' })
   localRecord!: LocalRecord;
 
+  /** Where events no workflow triggered are sent (ADR 0080); null means no address is set. */
+  @Column({ name: 'general_notification_url', type: 'text', nullable: true })
+  generalNotificationUrl!: string | null;
+
   @UpdateDateColumn({ name: 'updated_at', type: 'timestamptz' })
   updatedAt!: Date;
 }

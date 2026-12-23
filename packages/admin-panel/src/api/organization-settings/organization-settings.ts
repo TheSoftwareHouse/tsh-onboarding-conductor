@@ -15,10 +15,19 @@ export type LocalRecord = (typeof LOCAL_RECORD_VALUES)[number];
 
 export interface OrganizationSettings {
   localRecord: LocalRecord;
+  /** Where events no workflow triggered are sent; `null` when none is set. */
+  generalNotificationUrl: string | null;
 }
+
+/** What a PATCH may carry: any subset of the settings, with `null` clearing the address. */
+export type OrganizationSettingsUpdate = Partial<OrganizationSettings>;
+
+/** The engine's 400 code for a general notification address that is not a valid URL. */
+const INVALID_NOTIFICATION_ADDRESS_CODE = 'INVALID_NOTIFICATION_ADDRESS';
 
 const organizationSettingsSchema = z.object({
   localRecord: z.enum(LOCAL_RECORD_VALUES),
+  generalNotificationUrl: z.string().nullable(),
 });
 
 /** Names the data in `describeRequestFailure`'s role message, so a 403 points at this section. */
@@ -31,7 +40,7 @@ function parseSettings(payload: unknown): OrganizationSettings {
   if (!parsedPayload.success) {
     throw invalidPayloadError(MALFORMED_MESSAGE);
   }
-  return { localRecord: parsedPayload.data.localRecord };
+  return parsedPayload.data;
 }
 
 /** Reads the organization's settings in one GET. */
@@ -44,14 +53,20 @@ export async function fetchOrganizationSettings(): Promise<OrganizationSettings>
   }
 }
 
-/** Chooses what the engine keeps once a customer's data is sent on. Answers with the same shape as the GET. */
-export async function updateOrganizationSettings(input: {
-  localRecord: LocalRecord;
-}): Promise<OrganizationSettings> {
+function describeUpdateCode(code: string): string | undefined {
+  return code === INVALID_NOTIFICATION_ADDRESS_CODE
+    ? 'The notification address is not a valid URL.'
+    : undefined;
+}
+
+/** Changes the settings named in `input` and leaves the rest. Answers with the same shape as the GET. */
+export async function updateOrganizationSettings(
+  input: OrganizationSettingsUpdate,
+): Promise<OrganizationSettings> {
   const response = await httpClient
     .patch<unknown>(ORGANIZATION_SETTINGS_ENDPOINT, input)
     .catch((cause: unknown) => {
-      throw toApiError(cause, RESOURCE_LABEL);
+      throw toApiError(cause, RESOURCE_LABEL, describeUpdateCode);
     });
   return parseSettings(response.data);
 }

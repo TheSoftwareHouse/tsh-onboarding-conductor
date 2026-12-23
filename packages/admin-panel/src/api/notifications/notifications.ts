@@ -13,16 +13,26 @@ export const RESEND_ALL_LIMIT = 100;
 /** The engine path this module reads and writes, beside the only code that requests it. */
 export const UNDELIVERED_NOTIFICATIONS_ENDPOINT = '/v1/admin/notifications/undelivered';
 
+/** Why a notification is undelivered: the endpoint refused it, or no address was set to send it to. */
+export const NOTIFICATION_REASONS = ['delivery_failed', 'no_address'] as const;
+
+/** The engine's 409 code for resending a notification when no general notification address is set. */
+export const NOTIFICATION_ADDRESS_NOT_SET_CODE = 'NOTIFICATION_ADDRESS_NOT_SET';
+
 /** Names the data in `describeRequestFailure`'s role message, so a 403 points at this page. */
 const RESOURCE_LABEL = 'undelivered notifications';
 
 const MALFORMED_MESSAGE = 'Response contains a malformed notification.';
 
+/** What a notification is about: an onboarding, or a business (a customer's company). */
+export const RECORD_TYPES = ['onboarding', 'business'] as const;
+
 const undeliveredNotificationSchema = z.object({
   eventId: z.string(),
   // Any non-empty type: an event type the panel does not know yet renders as its raw value.
   type: z.string().min(1),
-  record: z.object({ type: z.string().min(1), id: z.string() }),
+  record: z.object({ type: z.enum(RECORD_TYPES), id: z.string() }),
+  reason: z.enum(NOTIFICATION_REASONS),
   lastAttemptedAt: z.string().nullable(),
   attempts: z.number().int().nonnegative(),
 });
@@ -87,6 +97,12 @@ export async function fetchUndeliveredNotifications(
   };
 }
 
+function describeResendCode(code: string): string | undefined {
+  return code === NOTIFICATION_ADDRESS_NOT_SET_CODE
+    ? 'No general notification address is set.'
+    : undefined;
+}
+
 /** Makes one signed attempt now; a failed attempt still answers 200 with `delivered: false`. */
 export async function resendUndeliveredNotification(
   eventId: string,
@@ -94,7 +110,7 @@ export async function resendUndeliveredNotification(
   const response = await httpClient
     .post<unknown>(`${UNDELIVERED_NOTIFICATIONS_ENDPOINT}/${encodeURIComponent(eventId)}/resend`)
     .catch((cause: unknown) => {
-      throw toApiError(cause, RESOURCE_LABEL);
+      throw toApiError(cause, RESOURCE_LABEL, describeResendCode);
     });
   const parsedPayload = resendResultSchema.safeParse(response.data);
   if (!parsedPayload.success) {

@@ -17,7 +17,11 @@ import {
   CallbackSignatureVerifier,
 } from './callback-signature/callback-signature.verifier';
 import { CallbackSignatureInvalidException } from './errors/callback-signature-invalid.exception';
-import { WebhookEventPayload, WebhookEventType } from './webhook-event';
+import {
+  BusinessStakeholdersUpdatedPayload,
+  WebhookEventPayload,
+  WebhookEventType,
+} from './webhook-event';
 import { WebhookRepository } from './webhook.repository';
 import { WebhookService } from './webhook.service';
 
@@ -140,6 +144,7 @@ describe('WebhookService', () => {
     } as unknown as DataSource;
     const webhookRepository = {
       createPending: jest.fn(),
+      createUnsent: jest.fn(),
       findById: jest.fn(),
       claimPendingForDelivery: jest.fn(),
       markDeliveredFromSending: jest.fn(),
@@ -154,6 +159,9 @@ describe('WebhookService', () => {
     const webhookQueueService = {
       enqueue: jest.fn().mockResolvedValue(undefined),
     };
+    const organizationSettingsService = {
+      findGeneralNotificationUrl: jest.fn(),
+    };
 
     return {
       service: new WebhookService(
@@ -162,9 +170,11 @@ describe('WebhookService', () => {
         dataSource,
         webhookQueueService as never,
         callbackSignatureVerifier,
+        organizationSettingsService as never,
         connectorExecutionPort,
         auditService as never,
       ),
+      organizationSettingsService,
       dataSource,
       webhookRepository,
       clientWebhookUrlResolver,
@@ -598,6 +608,171 @@ describe('WebhookService', () => {
     expect(loggerSpy).toHaveBeenCalledWith(
       `CLIENT_WEBHOOK_OUTBOX_PERSISTENCE_FAILED onboardingId=${onboarding.id} reason=CLIENT_WEBHOOK_BASE_URL is required when webhook declaration is configured`,
     );
+  });
+
+  describe('notifyOrganization', () => {
+    const organizationId = 'org-1';
+    const businessPayload: BusinessStakeholdersUpdatedPayload = {
+      version: 1,
+      event: {
+        id: '01912345-6789-7abc-8def-0123456789b1',
+        type: WebhookEventType.BUSINESS_STAKEHOLDERS_UPDATED,
+        occurredAt: '2026-07-22T10:00:00.000Z',
+      },
+      business: { id: '01912345-6789-7abc-8def-0123456789b2' },
+    };
+    const outboxEntry = {
+      id: '01912345-6789-7abc-8def-0123456789ac',
+      payload: businessPayload,
+    };
+
+    it('queues a pending row to the general notification address and wakes the queue', async () => {
+      const harness = createHarness();
+      harness.organizationSettingsService.findGeneralNotificationUrl.mockResolvedValue(
+        'https://client.example/general',
+      );
+      (harness.webhookRepository.createPending as jest.Mock).mockResolvedValue(outboxEntry);
+
+      await expect(
+        harness.service.notifyOrganization(organizationId, businessPayload),
+      ).resolves.toBeUndefined();
+
+      expect(harness.organizationSettingsService.findGeneralNotificationUrl).toHaveBeenCalledWith(
+        manager,
+        organizationId,
+      );
+      expect(harness.clientWebhookUrlResolver.resolve).not.toHaveBeenCalled();
+      expect(harness.webhookRepository.createPending).toHaveBeenCalledWith(
+        harness.transactionManager,
+        {
+          onboardingId: null,
+          organizationId,
+          eventType: WebhookEventType.BUSINESS_STAKEHOLDERS_UPDATED,
+          endpointUrl: 'https://client.example/general',
+          payload: businessPayload,
+        },
+      );
+      expect(harness.webhookRepository.createUnsent).not.toHaveBeenCalled();
+      expect(harness.auditService.logWebhook).toHaveBeenCalledWith(
+        harness.transactionManager,
+        expect.objectContaining({
+          action: 'webhook.outbound_intent_created',
+          resourceType: 'client_webhook_outbox',
+          resourceId: outboxEntry.id,
+          metadata: expect.objectContaining({ businessId: businessPayload.business.id }),
+        }),
+      );
+      expect(harness.webhookQueueService.enqueue).toHaveBeenCalledWith(outboxEntry.id);
+    });
+
+    it('keeps an unsent row and audits it, without waking the queue, when no address is set', async () => {
+      const harness = createHarness();
+      harness.organizationSettingsService.findGeneralNotificationUrl.mockResolvedValue(undefined);
+      (harness.webhookRepository.createUnsent as jest.Mock).mockResolvedValue(outboxEntry);
+
+      await expect(
+        harness.service.notifyOrganization(organizationId, businessPayload),
+      ).resolves.toBeUndefined();
+
+      expect(harness.webhookRepository.createUnsent).toHaveBeenCalledWith(
+        harness.transactionManager,
+        {
+          onboardingId: null,
+          organizationId,
+          eventType: WebhookEventType.BUSINESS_STAKEHOLDERS_UPDATED,
+          payload: businessPayload,
+        },
+      );
+      expect(harness.webhookRepository.createPending).not.toHaveBeenCalled();
+      expect(harness.auditService.logWebhook).toHaveBeenCalledWith(harness.transactionManager, {
+        action: 'webhook.outbound_notification_unsent',
+        resourceType: 'client_webhook_outbox',
+        resourceId: outboxEntry.id,
+        metadata: {
+          eventType: WebhookEventType.BUSINESS_STAKEHOLDERS_UPDATED,
+          reason: 'no_general_notification_address',
+          businessId: businessPayload.business.id,
+        },
+      });
+      expect(harness.webhookQueueService.enqueue).not.toHaveBeenCalled();
+    });
+
+    it('swallows and audits a failure to write the unsent row against the business', async () => {
+      const harness = createHarness();
+      harness.organizationSettingsService.findGeneralNotificationUrl.mockResolvedValue(undefined);
+      (harness.webhookRepository.createUnsent as jest.Mock).mockRejectedValue(
+        new Error('insert failed'),
+      );
+      const loggerSpy = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+
+      await expect(
+        harness.service.notifyOrganization(organizationId, businessPayload),
+      ).resolves.toBeUndefined();
+
+      expect(loggerSpy).toHaveBeenCalledWith(
+        `CLIENT_WEBHOOK_OUTBOX_PERSISTENCE_FAILED businessId=${businessPayload.business.id} reason=insert failed`,
+      );
+      expect(harness.auditService.logWebhook).toHaveBeenCalledWith(manager, {
+        action: 'webhook.outbound_intent_failed',
+        resourceType: 'business',
+        resourceId: businessPayload.business.id,
+        metadata: {
+          eventType: WebhookEventType.BUSINESS_STAKEHOLDERS_UPDATED,
+          reason: 'intent_failed',
+          errorName: 'Error',
+          outboxId: null,
+        },
+      });
+    });
+
+    it('swallows and audits a failure to read the address', async () => {
+      const harness = createHarness();
+      harness.organizationSettingsService.findGeneralNotificationUrl.mockRejectedValue(
+        new Error('read failed'),
+      );
+      jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+
+      await expect(
+        harness.service.notifyOrganization(organizationId, businessPayload),
+      ).resolves.toBeUndefined();
+
+      expect(harness.webhookRepository.createPending).not.toHaveBeenCalled();
+      expect(harness.webhookRepository.createUnsent).not.toHaveBeenCalled();
+      expect(harness.auditService.logWebhook).toHaveBeenCalledWith(
+        manager,
+        expect.objectContaining({
+          action: 'webhook.outbound_intent_failed',
+          resourceType: 'business',
+          resourceId: businessPayload.business.id,
+        }),
+      );
+    });
+
+    it('swallows and audits a failed queue wake-up against the business', async () => {
+      const harness = createHarness();
+      harness.organizationSettingsService.findGeneralNotificationUrl.mockResolvedValue(
+        'https://client.example/general',
+      );
+      (harness.webhookRepository.createPending as jest.Mock).mockResolvedValue(outboxEntry);
+      harness.webhookQueueService.enqueue.mockRejectedValue(new Error('redis down'));
+      jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+
+      await expect(
+        harness.service.notifyOrganization(organizationId, businessPayload),
+      ).resolves.toBeUndefined();
+
+      expect(harness.auditService.logWebhook).toHaveBeenCalledWith(manager, {
+        action: 'webhook.outbound_intent_failed',
+        resourceType: 'business',
+        resourceId: businessPayload.business.id,
+        metadata: {
+          eventType: WebhookEventType.BUSINESS_STAKEHOLDERS_UPDATED,
+          reason: 'outbox_enqueue_failed',
+          errorName: 'WebhookOutboxQueueWakeUpError',
+          outboxId: outboxEntry.id,
+        },
+      });
+    });
   });
 
   describe('process', () => {

@@ -3,10 +3,12 @@ import { ConfigService } from '@nestjs/config';
 import { DataSource, EntityManager } from 'typeorm';
 import { AuditService } from '../audit/audit.service';
 import type { ResendActor } from '../audit/audit.types';
+import { OrganizationSettingsService } from '../organization-settings/organization-settings.service';
 import { HttpDeliveryService } from '../webhook/delivery/http-delivery.service';
 import { WebhookOutboxEntity } from '../webhook/entity/webhook-outbox.entity';
 import { WebhookEventType } from '../webhook/webhook-event';
 import { WebhookRepository } from '../webhook/webhook.repository';
+import { NotificationAddressNotSetException } from './errors/notification-address-not-set.exception';
 import { UndeliveredNotificationNotFoundException } from './errors/undelivered-notification-not-found.exception';
 import {
   RESEND_ALL_LIMIT,
@@ -15,6 +17,7 @@ import {
 
 const ORG = 'org-1';
 const OTHER_ORG = 'org-2';
+const GENERAL_URL = 'https://client.example/notifications';
 const CONCURRENCY = 2;
 const QUERY = { page: 1, limit: 20 };
 const OPERATOR: ResendActor = { type: 'operator', operatorId: 'operator-1' };
@@ -30,20 +33,50 @@ function entry(id: string, organizationId = ORG): WebhookOutboxEntity {
     onboardingId: `onboarding-${id}`,
     eventId: `event-${id}`,
     eventType: WebhookEventType.ONBOARDING_STATE_CHANGED,
+    endpointUrl: 'https://client.example/webhooks',
+    payload: { onboarding: { id: `onboarding-${id}` } },
     attempts: 6,
     lastAttemptedAt: new Date('2026-12-21T10:00:00.000Z'),
   });
 }
 
-function createSut(rows: WebhookOutboxEntity[]) {
+function unsentEntry(id: string, organizationId = ORG): WebhookOutboxEntity {
+  return Object.assign(entry(id, organizationId), {
+    onboardingId: null,
+    endpointUrl: null,
+    eventType: WebhookEventType.BUSINESS_STAKEHOLDERS_UPDATED,
+    payload: {
+      version: 1,
+      event: {
+        id: `event-${id}`,
+        type: WebhookEventType.BUSINESS_STAKEHOLDERS_UPDATED,
+        occurredAt: '2026-12-23T10:00:00.000Z',
+      },
+      business: { id: `business-${id}` },
+    },
+    attempts: 0,
+    lastAttemptedAt: null,
+  });
+}
+
+function createSut(rows: WebhookOutboxEntity[], generalNotificationUrl?: string) {
   const manager = {} as EntityManager;
   const dataSource = { manager } as unknown as jest.Mocked<DataSource>;
   const inOrganization = (row: WebhookOutboxEntity, organizationId: string | null) =>
     organizationId === null || row.organizationId === organizationId;
   const webhookRepository = {
     findUndeliveredPage: jest.fn(
-      async (_m: EntityManager, organizationId: string | null, query: typeof QUERY) => {
-        const matching = rows.filter((row) => inOrganization(row, organizationId));
+      async (
+        _m: EntityManager,
+        organizationId: string | null,
+        query: typeof QUERY,
+        options: { withEndpointOnly?: true } = {},
+      ) => {
+        const matching = rows.filter(
+          (row) =>
+            inOrganization(row, organizationId) &&
+            !(options.withEndpointOnly && row.endpointUrl === null),
+        );
         const start = (query.page - 1) * query.limit;
 
         return {
@@ -66,6 +99,9 @@ function createSut(rows: WebhookOutboxEntity[]) {
   const auditService = {
     logWebhookResend: jest.fn().mockResolvedValue(undefined),
   } as unknown as jest.Mocked<AuditService>;
+  const organizationSettingsService = {
+    findGeneralNotificationUrl: jest.fn().mockResolvedValue(generalNotificationUrl),
+  } as unknown as jest.Mocked<OrganizationSettingsService>;
   const configService = {
     getOrThrow: jest.fn(() => CONCURRENCY),
   } as unknown as ConfigService<never, true>;
@@ -74,10 +110,18 @@ function createSut(rows: WebhookOutboxEntity[]) {
     webhookRepository,
     httpDeliveryService,
     auditService,
+    organizationSettingsService,
     configService,
   );
 
-  return { service, webhookRepository, httpDeliveryService, auditService, manager };
+  return {
+    service,
+    webhookRepository,
+    httpDeliveryService,
+    auditService,
+    organizationSettingsService,
+    manager,
+  };
 }
 
 describe('UndeliveredNotificationsService', () => {
@@ -111,6 +155,7 @@ describe('UndeliveredNotificationsService', () => {
 
       expect(outcome.delivered).toBe(true);
       expect(httpDeliveryService.resend).toHaveBeenCalledTimes(1);
+      expect(httpDeliveryService.resend).toHaveBeenCalledWith(expect.anything(), undefined);
       expect(auditService.logWebhookResend).toHaveBeenCalledTimes(1);
       expect(auditService.logWebhookResend).toHaveBeenCalledWith(expect.anything(), {
         actor: API_KEY,
@@ -122,6 +167,54 @@ describe('UndeliveredNotificationsService', () => {
           delivered: true,
         },
       });
+    });
+
+    it('refuses an unsent notification while no address is set: no claim, delivery or audit', async () => {
+      const { service, httpDeliveryService, auditService, organizationSettingsService } = createSut(
+        [unsentEntry('a')],
+      );
+
+      await expect(service.resend(ORG, 'event-a', OPERATOR)).rejects.toBeInstanceOf(
+        NotificationAddressNotSetException,
+      );
+      expect(organizationSettingsService.findGeneralNotificationUrl).toHaveBeenCalledWith(
+        expect.anything(),
+        ORG,
+      );
+      expect(httpDeliveryService.resend).not.toHaveBeenCalled();
+      expect(auditService.logWebhookResend).not.toHaveBeenCalled();
+    });
+
+    it('resends an unsent notification to the current address and audits it with the business id', async () => {
+      const { service, httpDeliveryService, auditService } = createSut(
+        [unsentEntry('a')],
+        GENERAL_URL,
+      );
+
+      await service.resend(ORG, 'event-a', OPERATOR);
+
+      expect(httpDeliveryService.resend).toHaveBeenCalledWith(
+        expect.objectContaining({ id: 'a' }),
+        GENERAL_URL,
+      );
+      expect(auditService.logWebhookResend).toHaveBeenCalledWith(expect.anything(), {
+        actor: OPERATOR,
+        outboxId: 'a',
+        metadata: {
+          eventId: 'event-a',
+          eventType: WebhookEventType.BUSINESS_STAKEHOLDERS_UPDATED,
+          businessId: 'business-a',
+          delivered: true,
+        },
+      });
+    });
+
+    it('does not look up the address for a notification that has an endpoint', async () => {
+      const { service, organizationSettingsService } = createSut([entry('a')], GENERAL_URL);
+
+      await service.resend(ORG, 'event-a', OPERATOR);
+
+      expect(organizationSettingsService.findGeneralNotificationUrl).not.toHaveBeenCalled();
     });
 
     it('audits a failed attempt with delivered false and the operator actor', async () => {
@@ -199,13 +292,46 @@ describe('UndeliveredNotificationsService', () => {
       const result = await service.resendAll(ORG, OPERATOR);
 
       expect(webhookRepository.findUndeliveredPage).toHaveBeenCalledTimes(1);
-      expect(webhookRepository.findUndeliveredPage).toHaveBeenCalledWith(manager, ORG, {
-        page: 1,
-        limit: RESEND_ALL_LIMIT,
-      });
+      expect(webhookRepository.findUndeliveredPage).toHaveBeenCalledWith(
+        manager,
+        ORG,
+        { page: 1, limit: RESEND_ALL_LIMIT },
+        { withEndpointOnly: true },
+      );
       expect(result.attempted).toBe(RESEND_ALL_LIMIT);
       expect(httpDeliveryService.resend).toHaveBeenCalledTimes(RESEND_ALL_LIMIT);
-      expect(httpDeliveryService.resend).not.toHaveBeenCalledWith(rows[RESEND_ALL_LIMIT]);
+      expect(httpDeliveryService.resend).not.toHaveBeenCalledWith(
+        rows[RESEND_ALL_LIMIT],
+        undefined,
+      );
+    });
+
+    it('leaves unsent notifications out while no address is set', async () => {
+      const { service, httpDeliveryService } = createSut([entry('a'), unsentEntry('b')]);
+
+      const result = await service.resendAll(ORG, OPERATOR);
+
+      expect(result.attempted).toBe(1);
+      expect(httpDeliveryService.resend).toHaveBeenCalledTimes(1);
+      expect(httpDeliveryService.resend).not.toHaveBeenCalledWith(
+        expect.objectContaining({ id: 'b' }),
+        expect.anything(),
+      );
+    });
+
+    it('resends unsent notifications with the rest once an address is set', async () => {
+      const { service, httpDeliveryService } = createSut(
+        [entry('a'), unsentEntry('b')],
+        GENERAL_URL,
+      );
+
+      const result = await service.resendAll(ORG, OPERATOR);
+
+      expect(result.attempted).toBe(2);
+      expect(httpDeliveryService.resend).toHaveBeenCalledWith(
+        expect.objectContaining({ id: 'b' }),
+        GENERAL_URL,
+      );
     });
 
     it('answers zeros when nothing is undelivered', async () => {

@@ -6,6 +6,7 @@ import { ApiErrorResponses, VALIDATION_ERROR } from '../openapi/api-error-respon
 import { API_TAGS } from '../openapi/openapi.constants';
 import { OrganizationSettingsResponseDto } from './dto/organization-settings.response.dto';
 import { UpdateOrganizationSettingsRequestDto } from './dto/update-organization-settings.request.dto';
+import { InvalidNotificationAddressException } from './errors/invalid-notification-address.exception';
 import { OrganizationSettingsService } from './organization-settings.service';
 
 /** Admin surface for the organization's settings. Acts on the default organization (ADR 0065). */
@@ -20,7 +21,8 @@ export class OrganizationSettingsController {
     operationId: 'getOrganizationSettings',
     summary: "Read the organization's settings",
     description:
-      'An organization that has never had a setting written reads as `localRecord: full`.',
+      'An organization that has never had a setting written reads as `localRecord: full` and ' +
+      '`generalNotificationUrl: null`.',
   })
   @ApiOkResponse({
     type: OrganizationSettingsResponseDto,
@@ -36,21 +38,22 @@ export class OrganizationSettingsController {
     operationId: 'updateOrganizationSettings',
     summary: "Change the organization's settings",
     description:
-      '`localRecord` is required and must be `full` or `essentials`. Setting the value the ' +
-      'organization already holds changes nothing and writes no audit row. A change is audited ' +
-      'as `organization.settings_changed`.',
+      'Send `localRecord` (`full` or `essentials`), `generalNotificationUrl` (a URL, or `null` ' +
+      'to clear it), or both; at least one is required, and a setting left out stays as it is. ' +
+      'Setting the value the organization already holds changes nothing and writes no audit ' +
+      'row. Each setting that changes is audited as its own `organization.settings_changed` row.',
   })
   @ApiOkResponse({
     type: OrganizationSettingsResponseDto,
     description: 'The stored settings after the change.',
   })
-  @ApiErrorResponses(VALIDATION_ERROR)
+  @ApiErrorResponses(VALIDATION_ERROR, InvalidNotificationAddressException)
   async update(
     @Body() dto: UpdateOrganizationSettingsRequestDto,
     @Req() request: AdminAuthenticatedRequest,
   ): Promise<OrganizationSettingsResponseDto> {
     return this.organizationSettingsService.updateSettings(
-      { localRecord: dto.localRecord },
+      { localRecord: dto.localRecord, generalNotificationUrl: dto.generalNotificationUrl },
       resolveOperatorId(request.adminSession),
     );
   }

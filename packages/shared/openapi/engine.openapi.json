@@ -9405,7 +9405,7 @@
     },
     "/v1/admin/organization/settings": {
       "get": {
-        "description": "An organization that has never had a setting written reads as `localRecord: full`.",
+        "description": "An organization that has never had a setting written reads as `localRecord: full` and `generalNotificationUrl: null`.",
         "operationId": "getOrganizationSettings",
         "parameters": [],
         "responses": {
@@ -9508,7 +9508,7 @@
         ]
       },
       "patch": {
-        "description": "`localRecord` is required and must be `full` or `essentials`. Setting the value the organization already holds changes nothing and writes no audit row. A change is audited as `organization.settings_changed`.",
+        "description": "Send `localRecord` (`full` or `essentials`), `generalNotificationUrl` (a URL, or `null` to clear it), or both; at least one is required, and a setting left out stays as it is. Setting the value the organization already holds changes nothing and writes no audit row. Each setting that changes is audited as its own `organization.settings_changed` row.",
         "operationId": "updateOrganizationSettings",
         "parameters": [],
         "requestBody": {
@@ -9533,11 +9533,33 @@
             }
           },
           "400": {
-            "description": "The body or query violates its declared shape; `message` names each violated rule.",
+            "description": "The body or query violates its declared shape; `message` names each violated rule.\n\n`INVALID_NOTIFICATION_ADDRESS`: The general notification address is not an absolute http(s) URL without credentials or a fragment, or is plain http in production.",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/NestHttpError"
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/NestHttpError"
+                    },
+                    {
+                      "allOf": [
+                        {
+                          "$ref": "#/components/schemas/ApiError"
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "code": {
+                              "type": "string",
+                              "enum": [
+                                "INVALID_NOTIFICATION_ADDRESS"
+                              ]
+                            }
+                          }
+                        }
+                      ]
+                    }
+                  ]
                 }
               }
             }
@@ -10060,6 +10082,31 @@
               }
             }
           },
+          "409": {
+            "description": "`NOTIFICATION_ADDRESS_NOT_SET`: The notification was not sent because the organization has no general notification address, and none is set yet: set one in the organization's settings, then resend.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ApiError"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "NOTIFICATION_ADDRESS_NOT_SET"
+                          ]
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
           "503": {
             "description": "`AUTH_UNAVAILABLE`: The auth store could not be reached, so the session was never judged. Retry.",
             "content": {
@@ -10455,6 +10502,31 @@
               }
             }
           },
+          "409": {
+            "description": "`NOTIFICATION_ADDRESS_NOT_SET`: The notification was not sent because the organization has no general notification address, and none is set yet: set one in the organization's settings, then resend.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ApiError"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "NOTIFICATION_ADDRESS_NOT_SET"
+                          ]
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
           "503": {
             "description": "`AUTH_UNAVAILABLE`: The auth store could not be reached, so the session was never judged. Retry.",
             "content": {
@@ -10538,7 +10610,7 @@
     },
     {
       "name": "Admin: organization settings",
-      "description": "The organization's settings: read them, and change what a send-customer-data step keeps by default. Requires an operator session."
+      "description": "The organization's settings: read them, change what a send-customer-data step keeps by default, and set or clear the general notification address that receives events no workflow triggered. Requires an operator session."
     },
     {
       "name": "Admin: signing secret",
@@ -14306,28 +14378,42 @@
                 "$ref": "#/components/schemas/LocalRecord"
               }
             ]
+          },
+          "generalNotificationUrl": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Where events no workflow triggered are sent; `null` while no address is set.",
+            "example": "https://client.example.com/notifications"
           }
         },
         "required": [
-          "localRecord"
+          "localRecord",
+          "generalNotificationUrl"
         ]
       },
       "UpdateOrganizationSettingsRequestDto": {
         "type": "object",
         "properties": {
           "localRecord": {
-            "description": "The organization's new default for what a send-customer-data step keeps. Required.",
+            "description": "The organization's new default for what a send-customer-data step keeps. Required when `generalNotificationUrl` is absent.",
             "example": "essentials",
             "allOf": [
               {
                 "$ref": "#/components/schemas/LocalRecord"
               }
             ]
+          },
+          "generalNotificationUrl": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Where events no workflow triggered are sent: an absolute `http` or `https` URL with no username, password or fragment, and `https` only in production. `null` clears the address. Required when `localRecord` is absent.",
+            "example": "https://client.example.com/notifications"
           }
-        },
-        "required": [
-          "localRecord"
-        ]
+        }
       },
       "NotificationRecordResponseDto": {
         "type": "object",
@@ -14335,7 +14421,8 @@
           "type": {
             "type": "string",
             "enum": [
-              "onboarding"
+              "onboarding",
+              "business"
             ],
             "description": "The kind of record the notification is about."
           },
@@ -14361,12 +14448,21 @@
           "type": {
             "type": "string",
             "enum": [
-              "onboarding.state_changed"
+              "onboarding.state_changed",
+              "business.stakeholders_updated"
             ],
             "description": "The type of the event."
           },
           "record": {
             "$ref": "#/components/schemas/NotificationRecordResponseDto"
+          },
+          "reason": {
+            "type": "string",
+            "enum": [
+              "delivery_failed",
+              "no_address"
+            ],
+            "description": "`delivery_failed`: every delivery attempt failed. `no_address`: nothing was sent because the organization had no general notification address."
           },
           "lastAttemptedAt": {
             "type": [
@@ -14374,7 +14470,7 @@
               "null"
             ],
             "format": "date-time",
-            "description": "When the latest delivery attempt started; `null` if none was recorded.",
+            "description": "When the latest delivery attempt started; `null` if none was recorded, as for a notification that was never sent.",
             "example": "2026-12-21T10:00:00.000Z"
           },
           "attempts": {
@@ -14387,6 +14483,7 @@
           "eventId",
           "type",
           "record",
+          "reason",
           "lastAttemptedAt",
           "attempts"
         ]

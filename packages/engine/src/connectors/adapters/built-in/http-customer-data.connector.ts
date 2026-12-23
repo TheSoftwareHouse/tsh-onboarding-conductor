@@ -12,6 +12,7 @@ import type {
 } from '../../ports/connector-adapter.port';
 import { ConnectorExecutionResult } from '../../ports/connector-execution-result';
 import { CustomerDataDeliveryFailedException } from '../../errors/customer-data-delivery-failed.exception';
+import { parseHttpUrl } from '../../../utils/http-url/parse-http-url';
 import {
   bodyMessageId,
   OutboundSigner,
@@ -55,7 +56,12 @@ export class HttpCustomerDataConnector implements ConnectorAdapter {
     const { organizationId, onboardingId, stepName, customerId, customerExternalId } =
       input.execution;
     const settings = await this.connectorSettingsService.resolve(this);
-    const url = this.parseUrl(settings.get(URL_SETTING));
+    const url = parseHttpUrl(settings.get(URL_SETTING), this.isProduction);
+
+    if (url === undefined) {
+      throw new ConnectorNotConfiguredException(this.id, URL_SETTING);
+    }
+
     const authorization = settings.find(AUTHORIZATION_SETTING);
 
     if (customerId === null) {
@@ -112,28 +118,5 @@ export class HttpCustomerDataConnector implements ConnectorAdapter {
     }
 
     throw new CustomerDataDeliveryFailedException('status', response.status);
-  }
-
-  /** Absolute http(s), no credentials, no fragment; https only in production. */
-  private parseUrl(value: string): URL {
-    let url: URL;
-    try {
-      url = new URL(value);
-    } catch {
-      throw new ConnectorNotConfiguredException(this.id, URL_SETTING);
-    }
-
-    const allowedProtocols = this.isProduction ? ['https:'] : ['http:', 'https:'];
-
-    if (
-      !allowedProtocols.includes(url.protocol) ||
-      url.username !== '' ||
-      url.password !== '' ||
-      url.hash !== ''
-    ) {
-      throw new ConnectorNotConfiguredException(this.id, URL_SETTING);
-    }
-
-    return url;
   }
 }

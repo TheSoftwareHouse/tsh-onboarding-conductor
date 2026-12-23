@@ -23,8 +23,9 @@ export class WebhookOutboxEntity {
   @PrimaryColumn({ type: 'uuid' })
   id!: string;
 
-  @Column({ name: 'onboarding_id', type: 'uuid' })
-  onboardingId!: string;
+  /** Null for an event no onboarding triggered, such as a business event. */
+  @Column({ name: 'onboarding_id', type: 'uuid', nullable: true })
+  onboardingId!: string | null;
 
   // Intentionally unenforced: the outbox is an independent delivery ledger and must not be
   // deleted by an onboarding's lifecycle.
@@ -50,8 +51,9 @@ export class WebhookOutboxEntity {
   @Column({ name: 'event_type', type: 'varchar', length: 64 })
   eventType!: WebhookEventType;
 
-  @Column({ name: 'endpoint_url', type: 'text' })
-  endpointUrl!: string;
+  /** Null while the event is unsent for lack of a general notification address (ADR 0080). */
+  @Column({ name: 'endpoint_url', type: 'text', nullable: true })
+  endpointUrl!: string | null;
 
   @Column({ type: 'jsonb' })
   payload!: WebhookEventPayload;
@@ -104,7 +106,7 @@ export class WebhookOutboxEntity {
       entity.id = raw.id as string;
     }
     if (raw.onboarding_id !== undefined) {
-      entity.onboardingId = raw.onboarding_id as string;
+      entity.onboardingId = raw.onboarding_id as string | null;
     }
     if (raw.organization_id !== undefined) {
       entity.organizationId = raw.organization_id as string;
@@ -116,7 +118,7 @@ export class WebhookOutboxEntity {
       entity.eventType = raw.event_type as WebhookEventType;
     }
     if (raw.endpoint_url !== undefined) {
-      entity.endpointUrl = raw.endpoint_url as string;
+      entity.endpointUrl = raw.endpoint_url as string | null;
     }
     if (raw.payload !== undefined) {
       entity.payload = raw.payload as WebhookEventPayload;

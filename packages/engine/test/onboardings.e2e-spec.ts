@@ -3913,6 +3913,7 @@ describe('OnboardingsController (e2e)', () => {
       { name: '0021_onboardings_verification_reference_2057616000000' },
       { name: '0022_organization_signing_secrets_2057702400000' },
       { name: '0023_client_webhook_outbox_resend_2057788800000' },
+      { name: '0024_general_notification_address_2057875200000' },
     ]);
 
     const tables = await dataSource.query(

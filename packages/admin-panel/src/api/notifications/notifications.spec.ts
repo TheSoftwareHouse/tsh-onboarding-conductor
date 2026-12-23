@@ -18,13 +18,14 @@ const ITEM = {
   eventId: EVENT_ID,
   type: 'onboarding.state_changed',
   record: { type: 'onboarding', id: 'ob-1' },
+  reason: 'delivery_failed',
   lastAttemptedAt: '2026-12-21T10:00:00.000Z',
   attempts: 5,
 };
 
-function axiosFailure(status: number): AxiosError {
+function axiosFailure(status: number, data?: unknown): AxiosError {
   const axiosError = new AxiosError(`Request failed with status code ${status}`);
-  axiosError.response = { status, data: undefined } as AxiosError['response'];
+  axiosError.response = { status, data } as AxiosError['response'];
   return axiosError;
 }
 
@@ -62,6 +63,26 @@ describe('fetchUndeliveredNotifications', () => {
     expect(page.records[0].lastAttemptedAt).toBeNull();
   });
 
+  it('accepts an unsent business notification', async () => {
+    const unsent = {
+      ...ITEM,
+      record: { type: 'business', id: 'biz-1' },
+      reason: 'no_address',
+      lastAttemptedAt: null,
+      attempts: 0,
+    };
+    mockedGet.mockResolvedValueOnce({
+      data: {
+        items: [unsent],
+        meta: { pagination: { page: 1, limit: 100, total: 1, totalPages: 1 } },
+      },
+    });
+
+    const page = await fetchUndeliveredNotifications({ page: 1, limit: 100 });
+
+    expect(page.records).toEqual([unsent]);
+  });
+
   it('rejects a malformed payload', async () => {
     mockedGet.mockResolvedValueOnce({ data: { items: [{ eventId: 1 }] } });
 
@@ -89,6 +110,15 @@ describe('resendUndeliveredNotification', () => {
     expect(mockedPost).toHaveBeenCalledWith(
       `${UNDELIVERED_NOTIFICATIONS_ENDPOINT}/${EVENT_ID}/resend`,
     );
+  });
+
+  it('names the missing general notification address on its 409', async () => {
+    mockedPost.mockRejectedValueOnce(axiosFailure(409, { code: 'NOTIFICATION_ADDRESS_NOT_SET' }));
+
+    await expect(resendUndeliveredNotification(EVENT_ID)).rejects.toMatchObject({
+      status: 409,
+      message: 'No general notification address is set.',
+    });
   });
 
   it('rejects a failed request with its status', async () => {

@@ -17,8 +17,8 @@ An integrator with the API key and an organisation admin in the panel can list e
 5. **Addressed by event ID (D5).** A notification is identified by the ID the integrator already received in `webhook-id` and `X-Webhook-Event-Id`. The routes are `GET /v1/notifications/undelivered` and `POST /v1/notifications/undelivered/{eventId}/resend` with the API key, and `GET /v1/admin/notifications/undelivered`, `POST /v1/admin/notifications/undelivered/{eventId}/resend` and `POST /v1/admin/notifications/undelivered/resend` in the admin session. Admin routes act on the default organisation (0065); consumer routes act on the key's organisation. An unknown event ID, another organisation's notification, one already delivered and one being sent right now all answer `404 UNDELIVERED_NOTIFICATION_NOT_FOUND`.
 6. **Admin only (D6).** A new permission resource `notification: ['read', 'resend']` is held by `admin` and not by `manager`; superadmins pass as everywhere. The story names an organisation admin only.
 7. **Audited by who asked (D7).** The new family `webhook.outbound_resend_requested` (resource type `client_webhook_outbox`, resource id the outbox id) writes one row per notification resent, including each one in resend-all, in its own transaction after the attempt. The actor is the operator, the API key (`actorType` `api_key`, `actorId` the key id, `apiKeyName` in metadata, as 0075 does) or anonymous when consumer auth is off. Metadata allows only `eventId`, `eventType`, `onboardingId`, `delivered`, `apiKeyName` and `bulk`, never a payload, header or signature.
-8. **Three acceptance criteria are deferred (D8).**
-   - AC5 and AC6 concern events not sent because no general notification address is set. Story 4.11's address was never built: its branch shipped signing only, every delivery still goes to `CLIENT_WEBHOOK_BASE_URL`, and an empty base URL writes no outbox row, so there is nothing to list. They wait for that address.
+8. **One acceptance criterion is deferred (D8).**
+   - AC5 and AC6 concern events not sent because no general notification address is set. [0080](0080-general-notification-address.md) builds that address and the unsent rows, and extends this list and resend to them.
    - AC11 asks for MCP tools. No MCP server exists in the repository; it arrives with Story 12.1 (0062, 0072). This story ships the HTTP routes such tools would wrap.
 
 ## Context
@@ -29,18 +29,18 @@ The product owner decided on 2026-12-17 that a resend is a single attempt, and t
 
 ## Alternatives
 
-| Option                                                        | Why not                                                                                        |
-| ------------------------------------------------------------- | ---------------------------------------------------------------------------------------------- |
-| Put an `ERROR` row back to `PENDING` for the retry worker     | The row would run the full five-attempt backoff again, and the caller learns nothing at once   |
-| Resend through `finalizeFailedClaimFromSending`               | A row with `attempts < max_attempts` after a lease expiry would re-enter automatic retry       |
-| Resend asynchronously and poll for the outcome                | The caller needs the result of its own request, and the panel reports "N of M delivered"       |
-| Address a notification by its outbox row id                   | The integrator never sees it; the event ID is what `webhook-id` already carries                |
-| Read the event ID from `payload` at query time                | A JSON path cannot carry the unique index that makes the lookup by event ID cheap and safe     |
-| Add a status such as `UNDELIVERED`                            | `ERROR` already means the Conductor stopped trying, and a second status would drift from it    |
-| Let managers resend                                           | The story names an organisation admin only; a resend sends customer data to the receiver again |
-| Offer resend-all on the integrator API                        | The story asks for it in the panel only                                                        |
-| Build the general notification address here to cover AC5, AC6 | It belongs to Story 4.11, which did not ship it                                                |
-| Build MCP tools here to cover AC11                            | No MCP server exists to host them                                                              |
+| Option                                                        | Why not                                                                                              |
+| ------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------- |
+| Put an `ERROR` row back to `PENDING` for the retry worker     | The row would run the full five-attempt backoff again, and the caller learns nothing at once         |
+| Resend through `finalizeFailedClaimFromSending`               | A row with `attempts < max_attempts` after a lease expiry would re-enter automatic retry             |
+| Resend asynchronously and poll for the outcome                | The caller needs the result of its own request, and the panel reports "N of M delivered"             |
+| Address a notification by its outbox row id                   | The integrator never sees it; the event ID is what `webhook-id` already carries                      |
+| Read the event ID from `payload` at query time                | A JSON path cannot carry the unique index that makes the lookup by event ID cheap and safe           |
+| Add a status such as `UNDELIVERED`                            | `ERROR` already means the Conductor stopped trying, and a second status would drift from it          |
+| Let managers resend                                           | The story names an organisation admin only; a resend sends customer data to the receiver again       |
+| Offer resend-all on the integrator API                        | The story asks for it in the panel only                                                              |
+| Build the general notification address here to cover AC5, AC6 | Built separately in [0080](0080-general-notification-address.md), which extends this list and resend |
+| Build MCP tools here to cover AC11                            | No MCP server exists to host them                                                                    |
 
 ## Consequences
 
@@ -50,5 +50,5 @@ The product owner decided on 2026-12-17 that a resend is a single attempt, and t
 - Two requests resending one notification make one attempt; the loser's claim returns zero rows and the loser answers `404`.
 - Every resend leaves an audit row naming the operator or the API key, and no secret, payload or signature.
 - Migration `0023` fails if an existing outbox row has no `payload.event.id`; the project is greenfield, so none is expected.
-- Until the general notification address exists, a notification is only listed when a delivery to `CLIENT_WEBHOOK_BASE_URL` failed; events never enqueued are invisible here.
+- A notification is listed when a delivery failed. Events kept unsent for lack of a general notification address are listed too, as [0080](0080-general-notification-address.md) describes.
 - Reversing this means removing the routes, the `notification` permission, the audit family, the helper extraction and migration `0023`'s columns and indexes. Audit rows already written stay.

@@ -12,6 +12,7 @@ import {
   toNotificationResendResponse,
 } from './dto/notification-resend.response.dto';
 import { toUndeliveredNotificationResponse } from './dto/undelivered-notification.response.dto';
+import { NotificationAddressNotSetException } from './errors/notification-address-not-set.exception';
 import { UndeliveredNotificationNotFoundException } from './errors/undelivered-notification-not-found.exception';
 import { UndeliveredNotificationsService } from './undelivered-notifications.service';
 
@@ -70,7 +71,11 @@ export class UndeliveredNotificationsController {
     type: NotificationResendResponseDto,
     description: 'The outcome of the attempt.',
   })
-  @ApiErrorResponses(VALIDATION_ERROR, UndeliveredNotificationNotFoundException)
+  @ApiErrorResponses(
+    VALIDATION_ERROR,
+    UndeliveredNotificationNotFoundException,
+    NotificationAddressNotSetException,
+  )
   async resend(
     @ConsumerKey() key: ConsumerApiKey | null,
     @Param() { eventId }: NotificationEventIdParamsDto,

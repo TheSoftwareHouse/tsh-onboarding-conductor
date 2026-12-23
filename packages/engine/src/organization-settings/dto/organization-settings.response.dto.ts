@@ -12,4 +12,12 @@ export class OrganizationSettingsResponseDto {
     example: 'full',
   })
   localRecord!: LocalRecord;
+
+  @ApiProperty({
+    type: String,
+    nullable: true,
+    description: 'Where events no workflow triggered are sent; `null` while no address is set.',
+    example: 'https://client.example.com/notifications',
+  })
+  generalNotificationUrl!: string | null;
 }

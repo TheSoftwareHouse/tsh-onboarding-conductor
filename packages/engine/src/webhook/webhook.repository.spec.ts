@@ -32,6 +32,7 @@ describe('WebhookRepository', () => {
       addOrderBy: jest.fn().mockReturnThis(),
       limit: jest.fn().mockReturnThis(),
       returning: jest.fn().mockReturnThis(),
+      setParameters: jest.fn().mockReturnThis(),
       execute: jest.fn(),
       getRawMany: jest.fn(),
     };
@@ -109,6 +110,49 @@ describe('WebhookRepository', () => {
     expect(
       (harness.repositoryMock.create as jest.Mock).mock.calls[0][0].nextDeliveryAt.getTime(),
     ).toBeLessThanOrEqual(after);
+    expect(harness.repositoryMock.save).toHaveBeenCalledWith(created);
+    expect(result).toBe(created);
+  });
+
+  it('creates an unsent outbox row: ERROR, no endpoint, no attempt, nothing scheduled', async () => {
+    const harness = createHarness();
+    const payload: WebhookEventPayload = {
+      version: 1,
+      event: {
+        id: '01912345-6789-7abc-8def-0123456789b1',
+        type: WebhookEventType.BUSINESS_STAKEHOLDERS_UPDATED,
+        occurredAt: '2026-07-22T10:00:00.000Z',
+      },
+      business: { id: '01912345-6789-7abc-8def-0123456789b2' },
+    };
+    const created = Object.assign(new WebhookOutboxEntity(), { id: 'unsent-1' });
+    (harness.repositoryMock.create as jest.Mock).mockReturnValue(created);
+    (harness.repositoryMock.save as jest.Mock).mockResolvedValue(created);
+
+    const result = await harness.sut.createUnsent(harness.manager, {
+      onboardingId: null,
+      organizationId: '01912345-6789-7abc-8def-0123456789cc',
+      eventType: WebhookEventType.BUSINESS_STAKEHOLDERS_UPDATED,
+      payload,
+    });
+
+    expect(harness.manager.getRepository).toHaveBeenCalledWith(WebhookOutboxEntity);
+    expect(harness.repositoryMock.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        onboardingId: null,
+        organizationId: '01912345-6789-7abc-8def-0123456789cc',
+        eventId: payload.event.id,
+        eventType: WebhookEventType.BUSINESS_STAKEHOLDERS_UPDATED,
+        endpointUrl: null,
+        payload,
+        status: WebhookOutboxStatus.ERROR,
+        attempts: 0,
+        nextDeliveryAt: null,
+        sendingStartedAt: null,
+        lastAttemptedAt: null,
+        deliveredAt: null,
+      }),
+    );
     expect(harness.repositoryMock.save).toHaveBeenCalledWith(created);
     expect(result).toBe(created);
   });
@@ -544,10 +588,30 @@ describe('WebhookRepository', () => {
       status: WebhookOutboxStatus.ERROR,
     });
     expect(claimed).toEqual(expect.objectContaining({ id: 'outbox-1', attempts: 6 }));
+    expect(harness.queryBuilderMock.set.mock.calls[0][0]).not.toHaveProperty('endpointUrl');
 
     (harness.queryBuilderMock.execute as jest.Mock).mockResolvedValueOnce({ raw: [] });
 
     expect(await harness.sut.claimUndeliveredForResend(harness.manager, 'outbox-1')).toBeNull();
+  });
+
+  it('gives an unsent row the address with the claim and keeps one it already has', async () => {
+    const harness = createHarness();
+    (harness.queryBuilderMock.execute as jest.Mock).mockResolvedValueOnce({
+      raw: [{ id: 'outbox-1', status: WebhookOutboxStatus.SENDING, attempts: 1 }],
+    });
+
+    await harness.sut.claimUndeliveredForResend(
+      harness.manager,
+      'outbox-1',
+      'https://client.example/notifications',
+    );
+
+    const [setValues] = harness.queryBuilderMock.set.mock.calls[0];
+    expect(setValues.endpointUrl()).toBe('COALESCE(endpoint_url, :endpointUrl)');
+    expect(harness.queryBuilderMock.setParameters).toHaveBeenCalledWith({
+      endpointUrl: 'https://client.example/notifications',
+    });
   });
 
   it('returns a failed resend to ERROR with no retry scheduled, whatever the attempts left', async () => {

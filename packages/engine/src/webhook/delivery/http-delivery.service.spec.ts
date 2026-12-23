@@ -229,6 +229,76 @@ describe('HttpDeliveryService', () => {
     );
   });
 
+  it('delivers a business event row and audits the attempt by business id, not onboarding id', async () => {
+    const harness = createHarness();
+    const claimedEntry = {
+      id: 'outbox-business',
+      organizationId: ORGANIZATION_ID,
+      onboardingId: null,
+      endpointUrl: 'https://client.example/notifications',
+      eventType: WebhookEventType.BUSINESS_STAKEHOLDERS_UPDATED,
+      attempts: 1,
+      payload: {
+        version: 1,
+        event: {
+          id: '01912345-6789-7abc-8def-0123456789bb',
+          type: WebhookEventType.BUSINESS_STAKEHOLDERS_UPDATED,
+          occurredAt: '2026-12-23T10:00:00.000Z',
+        },
+        business: { id: 'business-1' },
+      } satisfies WebhookEventPayload,
+    };
+    const fetchSpy = jest.spyOn(globalThis, 'fetch').mockResolvedValue({ ok: true } as Response);
+    (harness.webhookRepository.claimPendingForDelivery as jest.Mock).mockResolvedValue(
+      claimedEntry,
+    );
+    (harness.webhookRepository.markDeliveredFromSending as jest.Mock).mockResolvedValue(true);
+
+    await harness.service.deliverDue(claimedEntry.id);
+
+    expect(fetchSpy).toHaveBeenCalledWith(claimedEntry.endpointUrl, expect.anything());
+    expect(harness.auditService.logWebhook).toHaveBeenCalledWith(
+      harness.manager,
+      expect.objectContaining({
+        action: 'webhook.outbound_delivery_attempted',
+        metadata: expect.objectContaining({ businessId: 'business-1' }),
+      }),
+    );
+    expect(harness.auditService.logWebhook).not.toHaveBeenCalledWith(
+      harness.manager,
+      expect.objectContaining({
+        metadata: expect.objectContaining({ onboardingId: expect.anything() }),
+      }),
+    );
+  });
+
+  it('fails a claimed row that has no address as a delivery failure without calling fetch', async () => {
+    const harness = createHarness();
+    const claimedEntry = {
+      id: 'outbox-no-address',
+      organizationId: ORGANIZATION_ID,
+      endpointUrl: null,
+      payload: createPayload(),
+    };
+    const fetchSpy = jest.spyOn(globalThis, 'fetch').mockResolvedValue({ ok: true } as Response);
+    (harness.webhookRepository.claimPendingForDelivery as jest.Mock).mockResolvedValue(
+      claimedEntry,
+    );
+    (harness.webhookRepository.finalizeFailedClaimFromSending as jest.Mock).mockResolvedValue({
+      id: claimedEntry.id,
+      status: WebhookOutboxStatus.ERROR,
+    });
+
+    await expect(harness.service.deliverDue(claimedEntry.id)).rejects.toBeInstanceOf(
+      WebhookDeliveryFailedException,
+    );
+    expect(fetchSpy).not.toHaveBeenCalled();
+    expect(harness.webhookRepository.finalizeFailedClaimFromSending).toHaveBeenCalledWith(
+      harness.manager,
+      claimedEntry.id,
+    );
+  });
+
   it('finalizes failed delivery attempts from the database policy for non-2xx responses', async () => {
     const harness = createHarness(5000);
     const claimedEntry = {
@@ -533,6 +603,7 @@ describe('HttpDeliveryService', () => {
       expect(harness.webhookRepository.claimUndeliveredForResend).toHaveBeenCalledWith(
         harness.manager,
         entry.id,
+        undefined,
       );
       expect(fetchSpy).toHaveBeenCalledTimes(1);
       const [, init] = fetchSpy.mock.calls[0];
@@ -545,6 +616,50 @@ describe('HttpDeliveryService', () => {
         expect.any(Date),
       );
       expect(harness.webhookRepository.markResendFailed).not.toHaveBeenCalled();
+    });
+
+    it('passes the address to the claim and audits a business notification by business id', async () => {
+      const harness = createHarness();
+      const address = 'https://client.example/notifications';
+      const entry = {
+        ...createErrorEntry(),
+        onboardingId: null,
+        endpointUrl: address,
+        eventType: WebhookEventType.BUSINESS_STAKEHOLDERS_UPDATED,
+        payload: {
+          version: 1,
+          event: {
+            id: '01912345-6789-7abc-8def-0123456789bb',
+            type: WebhookEventType.BUSINESS_STAKEHOLDERS_UPDATED,
+            occurredAt: '2026-12-23T10:00:00.000Z',
+          },
+          business: { id: 'business-1' },
+        },
+      };
+      jest.spyOn(globalThis, 'fetch').mockResolvedValue({ ok: true } as Response);
+      (harness.webhookRepository.claimUndeliveredForResend as jest.Mock).mockResolvedValue(entry);
+      (harness.webhookRepository.markDeliveredFromSending as jest.Mock).mockResolvedValue(true);
+
+      await harness.service.resend({ ...entry, endpointUrl: null } as never, address);
+
+      expect(harness.webhookRepository.claimUndeliveredForResend).toHaveBeenCalledWith(
+        harness.manager,
+        entry.id,
+        address,
+      );
+      expect(harness.auditService.logWebhook).toHaveBeenCalledWith(
+        harness.manager,
+        expect.objectContaining({
+          action: 'webhook.outbound_delivery_succeeded',
+          metadata: expect.objectContaining({ businessId: 'business-1' }),
+        }),
+      );
+      expect(harness.auditService.logWebhook).not.toHaveBeenCalledWith(
+        harness.manager,
+        expect.objectContaining({
+          metadata: expect.objectContaining({ onboardingId: expect.anything() }),
+        }),
+      );
     });
 
     it('returns delivered false via markResendFailed and never schedules a retry when fetch fails', async () => {

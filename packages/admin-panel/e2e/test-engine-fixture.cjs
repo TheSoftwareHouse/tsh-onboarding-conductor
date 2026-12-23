@@ -123,6 +123,7 @@ function createSession(email, twoFactorEnabled) {
     activeOrganizationId: organizationsOf(email)[0]?.id ?? null,
     // The organization-settings default, held on the session so tests running in parallel never share it.
     localRecord: 'full',
+    generalNotificationUrl: null,
     // Renames made through `/organization/update`, held on the session for the same reason.
     organizationNames: {},
   };
@@ -1072,9 +1073,20 @@ async function respondToOrganizationSettings(request, response, pathname) {
   const session = findSession(request);
 
   if (request.method === 'PATCH') {
-    const { localRecord } = JSON.parse(await readBody(request));
+    const update = JSON.parse(await readBody(request));
+    const hasLocalRecord = 'localRecord' in update;
+    const hasNotificationUrl = 'generalNotificationUrl' in update;
 
-    if (!LOCAL_RECORD_VALUES.includes(localRecord)) {
+    if (!hasLocalRecord && !hasNotificationUrl) {
+      sendJson(response, 400, {
+        statusCode: 400,
+        message: ['at least one setting must be provided'],
+        error: 'Bad Request',
+      });
+      return true;
+    }
+
+    if (hasLocalRecord && !LOCAL_RECORD_VALUES.includes(update.localRecord)) {
       sendJson(response, 400, {
         statusCode: 400,
         message: ['localRecord must be one of the following values: full, essentials'],
@@ -1083,10 +1095,19 @@ async function respondToOrganizationSettings(request, response, pathname) {
       return true;
     }
 
-    session.localRecord = localRecord;
+    if (hasLocalRecord) {
+      session.localRecord = update.localRecord;
+    }
+
+    if (hasNotificationUrl) {
+      session.generalNotificationUrl = update.generalNotificationUrl;
+    }
   }
 
-  sendJson(response, 200, { localRecord: session?.localRecord ?? 'full' });
+  sendJson(response, 200, {
+    localRecord: session?.localRecord ?? 'full',
+    generalNotificationUrl: session?.generalNotificationUrl ?? null,
+  });
   return true;
 }
 

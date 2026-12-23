@@ -15,6 +15,7 @@ import { InvitationsTable } from './components/InvitationsTable/InvitationsTable
 import { InviteForm } from './components/InviteForm/InviteForm';
 import { LocalRecordSetting } from './components/LocalRecordSetting/LocalRecordSetting';
 import { MembersTable } from './components/MembersTable/MembersTable';
+import { NotificationsSection } from './components/NotificationsSection/NotificationsSection';
 import { useLocalRecordSetting } from './hooks/useLocalRecordSetting';
 
 const PENDING_INVITATION_STATUS = 'pending';
@@ -122,6 +123,7 @@ export function OrganizationPage({ eyebrow, title }: AdminPageProps): ReactEleme
         </PermissionGate>
         <PermissionGate requires="settings:read" fallback="hidden">
           <CustomerDataSection />
+          <NotificationsSection />
         </PermissionGate>
         <section aria-labelledby="organization-members-heading" className="flex flex-col gap-3">
           <Typography

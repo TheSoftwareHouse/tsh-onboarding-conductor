@@ -383,6 +383,7 @@ describe('WebhookController', () => {
       dataSource,
       { enqueue: jest.fn().mockResolvedValue(undefined) } as never,
       createCallbackSignatureVerifier(),
+      {} as never,
       executionPort,
     );
     const submit = jest.fn().mockResolvedValue({

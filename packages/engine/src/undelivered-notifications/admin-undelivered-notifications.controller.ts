@@ -15,6 +15,7 @@ import {
   toNotificationResendResponse,
 } from './dto/notification-resend.response.dto';
 import { toUndeliveredNotificationResponse } from './dto/undelivered-notification.response.dto';
+import { NotificationAddressNotSetException } from './errors/notification-address-not-set.exception';
 import { UndeliveredNotificationNotFoundException } from './errors/undelivered-notification-not-found.exception';
 import {
   RESEND_ALL_LIMIT,
@@ -107,7 +108,11 @@ export class AdminUndeliveredNotificationsController {
     type: NotificationResendResponseDto,
     description: 'The outcome of the attempt.',
   })
-  @ApiErrorResponses(VALIDATION_ERROR, UndeliveredNotificationNotFoundException)
+  @ApiErrorResponses(
+    VALIDATION_ERROR,
+    UndeliveredNotificationNotFoundException,
+    NotificationAddressNotSetException,
+  )
   async resend(
     @Req() request: AdminAuthenticatedRequest,
     @Param() { eventId }: NotificationEventIdParamsDto,

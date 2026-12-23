@@ -37,15 +37,19 @@ describe('OrganizationSettingsRepository', () => {
     );
   });
 
-  it('upserts on the primary key and stamps updated_at itself', async () => {
+  it('upserts both settings on the primary key and stamps updated_at itself', async () => {
     const harness = createHarness();
 
-    await harness.sut.upsertLocalRecord(harness.manager, 'org-1', 'essentials');
+    await harness.sut.upsert(harness.manager, 'org-1', {
+      localRecord: 'essentials',
+      generalNotificationUrl: 'https://client.example.com/hook',
+    });
 
     const [sql, parameters] = (harness.manager.query as jest.Mock).mock.calls[0];
     expect(sql).toContain('INSERT INTO organization_settings');
     expect(sql).toContain('ON CONFLICT ON CONSTRAINT pk_organization_settings DO UPDATE');
     expect(sql).toContain('updated_at = now()');
-    expect(parameters).toEqual(['org-1', 'essentials']);
+    expect(sql).toContain('general_notification_url = EXCLUDED.general_notification_url');
+    expect(parameters).toEqual(['org-1', 'essentials', 'https://client.example.com/hook']);
   });
 });

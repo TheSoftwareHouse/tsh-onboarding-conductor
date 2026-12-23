@@ -167,8 +167,14 @@ describe('OrganizationPage', () => {
 
     it('lets an operator with settings:write change the value, and saves it', async () => {
       vi.mocked(fetchActiveOrganization).mockResolvedValue(ORGANIZATION);
-      vi.mocked(fetchOrganizationSettings).mockResolvedValue({ localRecord: 'full' });
-      vi.mocked(updateOrganizationSettings).mockResolvedValue({ localRecord: 'essentials' });
+      vi.mocked(fetchOrganizationSettings).mockResolvedValue({
+        localRecord: 'full',
+        generalNotificationUrl: null,
+      });
+      vi.mocked(updateOrganizationSettings).mockResolvedValue({
+        localRecord: 'essentials',
+        generalNotificationUrl: null,
+      });
       const user = userEvent.setup();
 
       renderPage(accessWithEngine(['settings:read', 'settings:write']));
@@ -185,7 +191,10 @@ describe('OrganizationPage', () => {
 
     it('shows a manager the value as text, with no control', async () => {
       vi.mocked(fetchActiveOrganization).mockResolvedValue(ORGANIZATION);
-      vi.mocked(fetchOrganizationSettings).mockResolvedValue({ localRecord: 'essentials' });
+      vi.mocked(fetchOrganizationSettings).mockResolvedValue({
+        localRecord: 'essentials',
+        generalNotificationUrl: null,
+      });
 
       renderPage(accessWithEngine(['settings:read']));
 
@@ -202,6 +211,27 @@ describe('OrganizationPage', () => {
       expect(await screen.findByText('Members')).toBeInTheDocument();
       expect(screen.queryByRole('heading', { name: 'Customer data' })).not.toBeInTheDocument();
       expect(fetchOrganizationSettings).not.toHaveBeenCalled();
+    });
+
+    it('omits the Notifications section without settings:read', async () => {
+      vi.mocked(fetchActiveOrganization).mockResolvedValue(ORGANIZATION);
+
+      renderPage(accessWithEngine([]));
+
+      expect(await screen.findByText('Members')).toBeInTheDocument();
+      expect(screen.queryByRole('heading', { name: 'Notifications' })).not.toBeInTheDocument();
+    });
+
+    it('shows the Notifications section to an operator with settings:read', async () => {
+      vi.mocked(fetchActiveOrganization).mockResolvedValue(ORGANIZATION);
+      vi.mocked(fetchOrganizationSettings).mockResolvedValue({
+        localRecord: 'full',
+        generalNotificationUrl: null,
+      });
+
+      renderPage(accessWithEngine(['settings:read']));
+
+      expect(await screen.findByRole('heading', { name: 'Notifications' })).toBeInTheDocument();
     });
 
     it('shows a loader while the setting loads', async () => {

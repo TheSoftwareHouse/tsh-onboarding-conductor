@@ -12,12 +12,15 @@ import { WebhookOutboxEntity, WebhookOutboxStatus } from './entity/webhook-outbo
 const DB_CLOCK_NOW_SQL = 'CURRENT_TIMESTAMP';
 
 export interface CreateWebhookOutboxInput {
-  onboardingId: string;
+  /** `null` for an event no onboarding triggered, such as a business event. */
+  onboardingId: string | null;
   organizationId: string;
   eventType: WebhookEventType;
   endpointUrl: string;
   payload: WebhookEventPayload;
 }
+
+export type CreateUnsentWebhookOutboxInput = Omit<CreateWebhookOutboxInput, 'endpointUrl'>;
 
 export const WEBHOOK_OUTBOX_RETRY_DEFAULTS = Object.freeze({
   maxAttempts: 5,
@@ -48,6 +51,38 @@ export class WebhookRepository {
       maxBackoffMs: WEBHOOK_OUTBOX_RETRY_DEFAULTS.maxBackoffMs,
       nextDeliveryAt: new Date(Date.now()),
       sendingStartedAt: null,
+      deliveredAt: null,
+    });
+
+    return repository.save(outboxEntry);
+  }
+
+  /**
+   * Keeps an event that has nowhere to go: an `ERROR` row with no endpoint, no attempt made and
+   * nothing scheduled. It stays unsent until a resend names an address (ADR 0080).
+   */
+  async createUnsent(
+    manager: EntityManager,
+    input: CreateUnsentWebhookOutboxInput,
+  ): Promise<WebhookOutboxEntity> {
+    const repository = manager.getRepository(WebhookOutboxEntity);
+    const outboxEntry = repository.create({
+      id: generateUuidV7(),
+      onboardingId: input.onboardingId,
+      organizationId: input.organizationId,
+      eventId: input.payload.event.id,
+      eventType: input.eventType,
+      endpointUrl: null,
+      payload: input.payload,
+      status: WebhookOutboxStatus.ERROR,
+      attempts: 0,
+      maxAttempts: WEBHOOK_OUTBOX_RETRY_DEFAULTS.maxAttempts,
+      baseDelayMs: WEBHOOK_OUTBOX_RETRY_DEFAULTS.baseDelayMs,
+      backoffMultiplier: WEBHOOK_OUTBOX_RETRY_DEFAULTS.backoffMultiplier,
+      maxBackoffMs: WEBHOOK_OUTBOX_RETRY_DEFAULTS.maxBackoffMs,
+      nextDeliveryAt: null,
+      sendingStartedAt: null,
+      lastAttemptedAt: null,
       deliveredAt: null,
     });
 
@@ -279,10 +314,14 @@ export class WebhookRepository {
     return (result.affected ?? 0) > 0;
   }
 
-  /** Claims an `ERROR` row for one resend attempt; `null` when another resend won it. */
+  /**
+   * Claims an `ERROR` row for one resend attempt; `null` when another resend won it. An unsent row
+   * (no `endpoint_url`) takes `endpointUrl` with the claim; a row that has one keeps it.
+   */
   async claimUndeliveredForResend(
     manager: EntityManager,
     id: string,
+    endpointUrl?: string,
   ): Promise<WebhookOutboxEntity | null> {
     const result = await manager
       .getRepository(WebhookOutboxEntity)
@@ -294,9 +333,13 @@ export class WebhookRepository {
         sendingStartedAt: () => DB_CLOCK_NOW_SQL,
         lastAttemptedAt: () => DB_CLOCK_NOW_SQL,
         nextDeliveryAt: null,
+        ...(endpointUrl === undefined
+          ? {}
+          : { endpointUrl: () => 'COALESCE(endpoint_url, :endpointUrl)' }),
       })
       .where('id = :id', { id })
       .andWhere('status = :status', { status: WebhookOutboxStatus.ERROR })
+      .setParameters(endpointUrl === undefined ? {} : { endpointUrl })
       .returning('*')
       .execute();
 
@@ -357,11 +400,16 @@ export class WebhookRepository {
     manager: EntityManager,
     organizationId: string | null,
     query: PaginationQueryDto,
+    options: { withEndpointOnly?: true } = {},
   ): Promise<PaginatedResult<WebhookOutboxEntity>> {
     const queryBuilder = manager
       .getRepository(WebhookOutboxEntity)
       .createQueryBuilder('outbox')
       .where('outbox.status = :status', { status: WebhookOutboxStatus.ERROR });
+
+    if (options.withEndpointOnly) {
+      queryBuilder.andWhere('outbox.endpointUrl IS NOT NULL');
+    }
 
     if (organizationId !== null) {
       queryBuilder.andWhere('outbox.organizationId = :organizationId', { organizationId });

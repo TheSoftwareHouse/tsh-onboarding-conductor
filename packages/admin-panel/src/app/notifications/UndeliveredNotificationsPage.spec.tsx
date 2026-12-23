@@ -11,6 +11,7 @@ import {
   type UndeliveredNotification,
 } from '@/api/notifications/notifications';
 import type { EnginePermission } from '@/api/session/session';
+import { ApiError } from '@/services/api/api-error';
 import { AccessContext, type Access } from '@/lib/use-access';
 import { createQueryClient } from '@/services/query-client/create-query-client';
 import { UndeliveredNotificationsPage } from './UndeliveredNotificationsPage';
@@ -36,6 +37,7 @@ function notification(eventId: string, onboardingId: string): UndeliveredNotific
     eventId,
     type: 'onboarding.state_changed',
     record: { type: 'onboarding', id: onboardingId },
+    reason: 'delivery_failed',
     lastAttemptedAt: '2026-12-21T10:00:00.000Z',
     attempts: 5,
   };
@@ -98,6 +100,49 @@ describe('UndeliveredNotificationsPage', () => {
     expect(screen.getAllByText('onboarding.state_changed')).toHaveLength(2);
     expect(screen.getByRole('link', { name: 'ob-1' })).toHaveAttribute('href', '/onboardings/ob-1');
     expect(fetchUndeliveredNotifications).toHaveBeenCalledWith({ page: 1, limit: 100 });
+  });
+
+  it('shows an unsent business notification as "No address set", with its id unlinked', async () => {
+    vi.mocked(fetchUndeliveredNotifications).mockResolvedValue(
+      pageOf([
+        {
+          ...FIRST,
+          eventId: 'evt-3',
+          type: 'business.stakeholders_updated',
+          record: { type: 'business', id: 'biz-1' },
+          reason: 'no_address',
+          lastAttemptedAt: null,
+          attempts: 0,
+        },
+      ]),
+    );
+    renderPage();
+
+    expect(await screen.findByText('evt-3')).toBeInTheDocument();
+    expect(screen.getByRole('columnheader', { name: 'Record' })).toBeInTheDocument();
+    expect(screen.getByText('biz-1')).toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'biz-1' })).not.toBeInTheDocument();
+    expect(screen.getByText('No address set')).toBeInTheDocument();
+  });
+
+  it('explains a resend refused for want of a general notification address', async () => {
+    vi.mocked(resendUndeliveredNotification).mockRejectedValue(
+      new ApiError('No general notification address is set.', {
+        status: 409,
+        code: 'NOTIFICATION_ADDRESS_NOT_SET',
+      }),
+    );
+    renderPage();
+    await screen.findByText('evt-1');
+
+    await userEvent.click(screen.getByRole('button', { name: 'Resend evt-1' }));
+
+    await waitFor(() =>
+      expect(mockedErrorToast).toHaveBeenCalledWith(
+        'Notification not resent',
+        'No general notification address is set.',
+      ),
+    );
   });
 
   it('hides Resend and Resend all without notification:resend', async () => {

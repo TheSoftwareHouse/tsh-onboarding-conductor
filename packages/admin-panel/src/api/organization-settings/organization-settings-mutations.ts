@@ -7,4 +7,9 @@ export const organizationSettingsMutations = {
     mutationOptions({
       mutationFn: (localRecord: LocalRecord) => updateOrganizationSettings({ localRecord }),
     }),
+  setGeneralNotificationUrl: () =>
+    mutationOptions({
+      mutationFn: (generalNotificationUrl: string | null) =>
+        updateOrganizationSettings({ generalNotificationUrl }),
+    }),
 };
