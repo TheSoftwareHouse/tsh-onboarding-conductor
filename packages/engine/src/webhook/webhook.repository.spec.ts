@@ -723,4 +723,34 @@ describe('WebhookRepository', () => {
 
     expect(queryBuilder.andWhere).not.toHaveBeenCalled();
   });
+
+  it('pages ERROR rows oldest attempt first, unsent ones leading, when asked for', async () => {
+    const harness = createHarness();
+    const queryBuilder = {
+      where: jest.fn().mockReturnThis(),
+      andWhere: jest.fn().mockReturnThis(),
+      orderBy: jest.fn().mockReturnThis(),
+      addOrderBy: jest.fn().mockReturnThis(),
+      skip: jest.fn().mockReturnThis(),
+      take: jest.fn().mockReturnThis(),
+      clone: jest.fn().mockReturnThis(),
+      getCount: jest.fn().mockResolvedValue(0),
+      getMany: jest.fn().mockResolvedValue([]),
+    };
+    (harness.repositoryMock.createQueryBuilder as jest.Mock).mockReturnValue(queryBuilder);
+
+    await harness.sut.findUndeliveredPage(
+      harness.manager,
+      'org-1',
+      { page: 1, limit: 10 },
+      { oldestAttemptFirst: true },
+    );
+
+    expect(queryBuilder.orderBy).toHaveBeenCalledWith(
+      'outbox.lastAttemptedAt',
+      'ASC',
+      'NULLS FIRST',
+    );
+    expect(queryBuilder.addOrderBy).toHaveBeenCalledWith('outbox.id', 'ASC');
+  });
 });

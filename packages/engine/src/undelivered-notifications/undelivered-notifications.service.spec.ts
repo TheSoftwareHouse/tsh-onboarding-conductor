@@ -70,7 +70,7 @@ function createSut(rows: WebhookOutboxEntity[], generalNotificationUrl?: string)
         _m: EntityManager,
         organizationId: string | null,
         query: typeof QUERY,
-        options: { withEndpointOnly?: true } = {},
+        options: { withEndpointOnly?: true; oldestAttemptFirst?: true } = {},
       ) => {
         const matching = rows.filter(
           (row) =>
@@ -285,7 +285,7 @@ describe('UndeliveredNotificationsService', () => {
       );
     });
 
-    it('resends only the RESEND_ALL_LIMIT most recent, leaving the rest for the next run', async () => {
+    it('resends only the RESEND_ALL_LIMIT least recently attempted, leaving the rest for the next run', async () => {
       const rows = Array.from({ length: RESEND_ALL_LIMIT + 1 }, (_, index) => entry(String(index)));
       const { service, webhookRepository, httpDeliveryService, manager } = createSut(rows);
 
@@ -296,13 +296,29 @@ describe('UndeliveredNotificationsService', () => {
         manager,
         ORG,
         { page: 1, limit: RESEND_ALL_LIMIT },
-        { withEndpointOnly: true },
+        { oldestAttemptFirst: true, withEndpointOnly: true },
       );
       expect(result.attempted).toBe(RESEND_ALL_LIMIT);
       expect(httpDeliveryService.resend).toHaveBeenCalledTimes(RESEND_ALL_LIMIT);
       expect(httpDeliveryService.resend).not.toHaveBeenCalledWith(
         rows[RESEND_ALL_LIMIT],
         undefined,
+      );
+    });
+
+    it('selects oldest attempt first without the endpoint filter once an address is set', async () => {
+      const { service, webhookRepository, manager } = createSut(
+        [entry('a')],
+        'https://general.example/hook',
+      );
+
+      await service.resendAll(ORG, OPERATOR);
+
+      expect(webhookRepository.findUndeliveredPage).toHaveBeenCalledWith(
+        manager,
+        ORG,
+        { page: 1, limit: RESEND_ALL_LIMIT },
+        { oldestAttemptFirst: true },
       );
     });
 

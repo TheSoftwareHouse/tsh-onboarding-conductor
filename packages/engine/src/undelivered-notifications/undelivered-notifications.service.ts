@@ -107,8 +107,9 @@ export class UndeliveredNotificationsService {
   }
 
   /**
-   * Resends the `RESEND_ALL_LIMIT` most recent undelivered notifications, `WEBHOOK_OUTBOX_QUEUE_CONCURRENCY`
-   * at once; the admin repeats it for the rest. While the organization has no general notification
+   * Resends the `RESEND_ALL_LIMIT` undelivered notifications attempted least recently (unsent ones first),
+   * `WEBHOOK_OUTBOX_QUEUE_CONCURRENCY` at once; a failed one moves to the back, so repeating it works
+   * through the rest. While the organization has no general notification
    * address, unsent notifications are left out: neither attempted nor delivered, and still listed.
    */
   async resendAll(organizationId: string, actor: ResendActor): Promise<ResendAllResult> {
@@ -121,7 +122,10 @@ export class UndeliveredNotificationsService {
       this.dataSource.manager,
       organizationId,
       { page: 1, limit: RESEND_ALL_LIMIT },
-      generalNotificationUrl === undefined ? { withEndpointOnly: true } : {},
+      {
+        oldestAttemptFirst: true,
+        ...(generalNotificationUrl === undefined ? { withEndpointOnly: true as const } : {}),
+      },
     );
     const outcomes: ResendOutcome[] = [];
 

@@ -2989,7 +2989,10 @@ a failed delivery is a normal answer to a resend request. The per-attempt
 `webhook.outbound_delivery_*` audit rows are kept.
 
 `UndeliveredNotificationsService` (`src/undelivered-notifications/`) lists, resends one and resends
-all. Resend-all takes the 100 most recent `ERROR` rows of the organisation (`RESEND_ALL_LIMIT`, one
+all. Resend-all takes the first 100 `ERROR` rows of the organisation (`RESEND_ALL_LIMIT`), ordered
+oldest attempt first with never-sent rows (`last_attempted_at IS NULL`) leading
+(`findUndeliveredPage` with `oldestAttemptFirst`; the list routes keep newest attempt first), so a
+failed resend moves to the back and repeated runs advance through a backlog. One
 page, so one request stays well inside HTTP timeouts when the receiver is down) and resends them with the
 concurrency of `WEBHOOK_OUTBOX_QUEUE_CONCURRENCY`, through `runBoundedConcurrently`
 (`src/webhook/run-bounded-concurrently.ts`, shared with `RetryService`). A row whose claim a

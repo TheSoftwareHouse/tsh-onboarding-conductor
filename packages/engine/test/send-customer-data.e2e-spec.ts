@@ -757,11 +757,16 @@ describe('send-customer-data (e2e)', () => {
   describe('local record', () => {
     // The table exactly as found, so the suite leaves no settings row behind where there was none:
     // a stray row blocks suites that delete every organization (default-organization.e2e-spec.ts).
-    let savedSettingsRows: { organization_id: string; local_record: string; updated_at: Date }[];
+    let savedSettingsRows: {
+      organization_id: string;
+      local_record: string;
+      general_notification_url: string | null;
+      updated_at: Date;
+    }[];
 
     beforeAll(async () => {
       savedSettingsRows = await query(
-        'SELECT organization_id, local_record, updated_at FROM organization_settings',
+        'SELECT organization_id, local_record, general_notification_url, updated_at FROM organization_settings',
         [],
       );
       await setOrganizationLocalRecord('full');
@@ -772,8 +777,10 @@ describe('send-customer-data (e2e)', () => {
 
       for (const row of savedSettingsRows) {
         await query(
-          'INSERT INTO organization_settings (organization_id, local_record, updated_at) VALUES ($1, $2, $3)',
-          [row.organization_id, row.local_record, row.updated_at],
+          `INSERT INTO organization_settings
+             (organization_id, local_record, general_notification_url, updated_at)
+           VALUES ($1, $2, $3, $4)`,
+          [row.organization_id, row.local_record, row.general_notification_url, row.updated_at],
         );
       }
     });

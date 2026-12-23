@@ -395,12 +395,16 @@ export class WebhookRepository {
     return WebhookOutboxEntity.createFromRaw(this.normalizeClaimedRaw(result.raw));
   }
 
-  /** `ERROR` rows, newest attempt first; every organization when `organizationId` is `null`. */
+  /**
+   * `ERROR` rows, newest attempt first; every organization when `organizationId` is `null`.
+   * `oldestAttemptFirst` flips it to least recently attempted first, unsent rows leading, so
+   * repeated resend-all runs advance through a backlog instead of re-picking the same rows.
+   */
   async findUndeliveredPage(
     manager: EntityManager,
     organizationId: string | null,
     query: PaginationQueryDto,
-    options: { withEndpointOnly?: true } = {},
+    options: { withEndpointOnly?: true; oldestAttemptFirst?: true } = {},
   ): Promise<PaginatedResult<WebhookOutboxEntity>> {
     const queryBuilder = manager
       .getRepository(WebhookOutboxEntity)
@@ -415,9 +419,13 @@ export class WebhookRepository {
       queryBuilder.andWhere('outbox.organizationId = :organizationId', { organizationId });
     }
 
-    queryBuilder
-      .orderBy('outbox.lastAttemptedAt', 'DESC', 'NULLS LAST')
-      .addOrderBy('outbox.id', 'ASC');
+    if (options.oldestAttemptFirst) {
+      queryBuilder.orderBy('outbox.lastAttemptedAt', 'ASC', 'NULLS FIRST');
+    } else {
+      queryBuilder.orderBy('outbox.lastAttemptedAt', 'DESC', 'NULLS LAST');
+    }
+
+    queryBuilder.addOrderBy('outbox.id', 'ASC');
 
     return paginateQueryBuilder(queryBuilder, resolvePaginationWindow(query));
   }

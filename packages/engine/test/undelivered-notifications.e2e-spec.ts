@@ -95,8 +95,13 @@ describe('undelivered notifications (e2e)', () => {
   let signingSecret: string;
   /** `ERROR` rows other suites left in the database, parked as `DELIVERED` for this run. */
   let parkedLeftoverIds: string[] = [];
-  /** The organization's general notification address before this run; `undefined` = no settings row. */
-  let savedSettings: { general_notification_url: string | null } | undefined;
+  /** The settings table exactly as found: the suite's calls may create rows, and stray ones block other suites. */
+  let savedSettingsRows: {
+    organization_id: string;
+    local_record: string;
+    general_notification_url: string | null;
+    updated_at: Date;
+  }[];
 
   const captured: Captured[] = [];
   const createdOutboxIds = new Set<string>();
@@ -313,12 +318,9 @@ describe('undelivered notifications (e2e)', () => {
     defaultOrganizationId = (
       await query<{ id: string }>('SELECT id FROM auth."organization" ORDER BY "createdAt", id')
     )[0].id;
-    savedSettings = (
-      await query<{ general_notification_url: string | null }>(
-        'SELECT general_notification_url FROM organization_settings WHERE organization_id = $1',
-        [defaultOrganizationId],
-      )
-    )[0];
+    savedSettingsRows = await query(
+      'SELECT organization_id, local_record, general_notification_url, updated_at FROM organization_settings',
+    );
 
     admin = await createOperator(getApp(), { organizationRole: 'admin', twoFactor: true });
     manager = await createOperator(getApp(), { organizationRole: 'manager', twoFactor: true });
@@ -372,15 +374,15 @@ describe('undelivered notifications (e2e)', () => {
         admin.userId,
       ]);
 
-      if (savedSettings) {
+      await query('DELETE FROM organization_settings');
+
+      for (const row of savedSettingsRows) {
         await query(
-          'UPDATE organization_settings SET general_notification_url = $2 WHERE organization_id = $1',
-          [defaultOrganizationId, savedSettings.general_notification_url],
+          `INSERT INTO organization_settings
+             (organization_id, local_record, general_notification_url, updated_at)
+           VALUES ($1, $2, $3, $4)`,
+          [row.organization_id, row.local_record, row.general_notification_url, row.updated_at],
         );
-      } else {
-        await query('DELETE FROM organization_settings WHERE organization_id = $1', [
-          defaultOrganizationId,
-        ]);
       }
 
       await deleteConsumerApiKeys(getApp());

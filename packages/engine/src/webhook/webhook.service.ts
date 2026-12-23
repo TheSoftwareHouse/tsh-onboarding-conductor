@@ -388,7 +388,7 @@ export class WebhookService {
 
       await this.persistAndEnqueue(onboarding.id, onboarding.organizationId, payload, endpointUrl);
     } catch (error) {
-      await this.recordPersistFailure(error, onboarding.id, payload, undefined);
+      await this.recordPersistFailure(error, payload, undefined);
     }
   }
 
@@ -433,7 +433,7 @@ export class WebhookService {
         });
       });
     } catch (error) {
-      await this.recordPersistFailure(error, null, payload, undefined);
+      await this.recordPersistFailure(error, payload, undefined);
     }
   }
 
@@ -484,14 +484,13 @@ export class WebhookService {
         throw new WebhookOutboxQueueWakeUpError(createdEntry.id, reason, { cause: error });
       }
     } catch (error) {
-      await this.recordPersistFailure(error, onboardingId, payload, createdEntryId);
+      await this.recordPersistFailure(error, payload, createdEntryId);
     }
   }
 
   /** Logs and audits a failure to persist or queue an outbox row; the caller then moves on. */
   private async recordPersistFailure(
     error: unknown,
-    onboardingId: string | null,
     payload: WebhookEventPayload,
     createdEntryId: string | undefined,
   ): Promise<void> {
