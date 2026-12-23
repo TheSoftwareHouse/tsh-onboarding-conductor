@@ -42,25 +42,25 @@ export type SumsubIdDoc = Readonly<{
   termless?: boolean;
 }>;
 
-/** The verified `info` block from `GET /one` — a provider-shaped, genuinely dynamic payload. */
+/** The verified `info` block of the applicant — a provider-shaped, genuinely dynamic payload. */
 export type SumsubApplicantInfo = Readonly<Record<string, unknown>> &
   Readonly<{ idDocs?: readonly SumsubIdDoc[] }>;
+
+/** The applicant from `GET /one` exactly as Sumsub answers it; `info` is its verified block. */
+export type SumsubApplicant = Readonly<Record<string, unknown>> &
+  Readonly<{ info?: SumsubApplicantInfo }>;
 
 export type SumsubRequiredIdDocsStatus = Readonly<Record<string, unknown>>;
 
 export type SumsubAmlCase = Readonly<{ hits: readonly unknown[] }>;
 
 /**
- * One item of `GET .../metadata/resources`. Only the fields the verification detail maps are
- * kept; `deactivated` marks an image Sumsub no longer treats as current.
+ * One item of `GET .../metadata/resources`, kept whole because the verification detail returns it
+ * as Sumsub holds it. Only the fields the engine reads are typed; `deactivated` marks an image
+ * Sumsub no longer treats as current.
  */
-export type SumsubImageResource = Readonly<{
-  id: string;
-  idDocDef?: Readonly<{ country?: string; idDocType?: string; idDocSubType?: string | null }>;
-  fileMetadata?: Readonly<{ fileName?: string; fileType?: string }>;
-  addedDate?: string;
-  deactivated?: boolean;
-}>;
+export type SumsubImageResource = Readonly<Record<string, unknown>> &
+  Readonly<{ id: string; deactivated?: boolean }>;
 
 /** The bytes of one image and the `Content-Type` Sumsub answered with. */
 export type SumsubImageContent = Readonly<{ content: Buffer; mimeType: string }>;
@@ -346,13 +346,15 @@ export class SumsubClient {
   }
 
   /**
-   * `GET /resources/applicants/{applicantId}/one` — exists only for the verified `info` block the
-   * mismatch guard compares against `fixedInfo`. Not the verdict source; see `findApplicantStatus`.
+   * `GET /resources/applicants/{applicantId}/one` — the whole applicant, as Sumsub holds it. The
+   * verdict reads only its verified `info` block, which the mismatch guard compares against
+   * `fixedInfo`; it is not the verdict source (see `findApplicantStatus`). The verification detail
+   * returns it whole.
    */
   async findApplicant(
     credentials: SumsubCredentials,
     applicantId: string,
-  ): Promise<SumsubApplicantInfo> {
+  ): Promise<SumsubApplicant> {
     const path = `/resources/applicants/${applicantId}/one`;
     const response = await this.signedRequest(credentials, 'GET', path);
 
@@ -361,11 +363,10 @@ export class SumsubClient {
     }
 
     const parsed = await this.readJson(response);
-    const record =
-      typeof parsed === 'object' && parsed !== null ? (parsed as Record<string, unknown>) : {};
-    const info = record.info;
 
-    return typeof info === 'object' && info !== null ? (info as SumsubApplicantInfo) : {};
+    return typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed)
+      ? (parsed as SumsubApplicant)
+      : {};
   }
 
   /** `GET /resources/applicants/{applicantId}/requiredIdDocsStatus`. */

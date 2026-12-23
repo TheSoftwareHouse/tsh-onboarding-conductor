@@ -82,8 +82,7 @@ export class VerificationDetailService {
       return {
         connectorId: target.connectorId,
         readAt: new Date().toISOString(),
-        identity: { ...detail.identity },
-        documents: detail.documents.map((document) => ({ ...document })),
+        applicant: { ...detail.applicant },
         images: detail.images.map((image) => ({ ...image })),
         screeningHits: detail.screeningHits.map((hit) => ({ ...hit })),
       };

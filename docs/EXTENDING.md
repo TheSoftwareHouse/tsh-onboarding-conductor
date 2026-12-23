@@ -778,9 +778,10 @@ actionable, hint?}`; set `actionable: false` for a webhook that decides nothing.
      `readVerificationImage(settings, providerReference, imageId)`, so an integrator can read the
      provider's verification detail with its API key
      ([decision 0077](decisions/0077-read-the-providers-verification-detail-on-request.md)).
-     Return the neutral `VerificationDetail` of
+     Return the `VerificationDetail` of
      [verification-detail.ts](../packages/engine/src/connectors/ports/verification-detail.ts)
-     (screening hits may stay provider-shaped), and `undefined` from the image read when the
+     with your provider's own JSON, unmapped, in its three parts (`applicant`, `images` whose
+     items carry the id the image read takes, `screeningHits`), and `undefined` from the image read when the
      provider holds no image by that id. Resolve credentials from `settings` as `submit` does, and
      fail like the rest of the client (`<NAME>_UNAVAILABLE`). Store nothing: the engine keeps only
      the `providerReference` your `submit` returned. A provider that leaves them out answers

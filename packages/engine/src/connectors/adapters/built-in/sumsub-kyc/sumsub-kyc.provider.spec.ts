@@ -101,7 +101,7 @@ const createClient = () => ({
     reviewStatus: 'completed',
     reviewResult: { reviewAnswer: 'GREEN' },
   }),
-  findApplicant: jest.fn().mockResolvedValue({ lastName: 'Kowalski', dob: '1990-01-01' }),
+  findApplicant: jest.fn().mockResolvedValue({ info: { lastName: 'Kowalski', dob: '1990-01-01' } }),
   findAmlCase: jest.fn().mockResolvedValue({ hits: [] }),
   findRequiredIdDocsStatus: jest.fn().mockResolvedValue({}),
   resetStep: jest.fn().mockResolvedValue(undefined),
@@ -666,9 +666,11 @@ describe('SumsubKycProvider', () => {
     it('carries the identity document expiry from the applicant already fetched', async () => {
       const { client, provider } = createProvider();
       client.findApplicant.mockResolvedValue({
-        lastName: 'Kowalski',
-        dob: '1990-01-01',
-        idDocs: [{ idDocType: 'PASSPORT', validUntil: '2031-04-09' }],
+        info: {
+          lastName: 'Kowalski',
+          dob: '1990-01-01',
+          idDocs: [{ idDocType: 'PASSPORT', validUntil: '2031-04-09' }],
+        },
       });
 
       expect(await provider.fetchVerdict(settings, event())).toEqual({
@@ -825,10 +827,16 @@ describe('SumsubKycProvider', () => {
   });
 
   describe('readVerificationDetail', () => {
-    it('reads the applicant, the image resources and the AML case and maps them', async () => {
+    it('returns the applicant, the image resources and the AML hits as Sumsub holds them', async () => {
       const { client, provider } = createProvider();
-      client.findApplicant.mockResolvedValueOnce({ firstName: 'Jan', lastName: 'Kowalski' });
-      client.findImageResources.mockResolvedValueOnce([{ id: 'image-1' }]);
+      const applicant = {
+        id: 'applicant-1',
+        review: { reviewAnswer: 'GREEN' },
+        info: { firstName: 'Jan', idDocs: [{ idDocType: 'PASSPORT', number: 'AB123' }] },
+      };
+      const image = { id: 'image-1', idDocDef: { idDocType: 'PASSPORT' }, fileMetadata: {} };
+      client.findApplicant.mockResolvedValueOnce(applicant);
+      client.findImageResources.mockResolvedValueOnce([image]);
       client.findAmlCase.mockResolvedValueOnce({ hits: [{ matchStatus: 'potential' }] });
 
       const detail = await provider.readVerificationDetail(settings, 'applicant-1');
@@ -836,9 +844,38 @@ describe('SumsubKycProvider', () => {
       expect(client.findApplicant).toHaveBeenCalledWith(CREDENTIALS, 'applicant-1');
       expect(client.findImageResources).toHaveBeenCalledWith(CREDENTIALS, 'applicant-1');
       expect(client.findAmlCase).toHaveBeenCalledWith(CREDENTIALS, 'applicant-1');
-      expect(detail.identity.firstName).toBe('Jan');
-      expect(detail.images).toHaveLength(1);
-      expect(detail.screeningHits).toEqual([{ matchStatus: 'potential' }]);
+      expect(detail).toEqual({
+        applicant,
+        images: [image],
+        screeningHits: [{ matchStatus: 'potential' }],
+      });
+    });
+
+    it('leaves deactivated images out, the ones the image route will not serve', async () => {
+      const { client, provider } = createProvider();
+      client.findImageResources.mockResolvedValueOnce([
+        { id: 'image-1' },
+        { id: 'image-2', deactivated: true },
+      ]);
+
+      const detail = await provider.readVerificationDetail(settings, 'applicant-1');
+
+      expect(detail.images).toEqual([{ id: 'image-1' }]);
+    });
+
+    it('reads no AML case (Sumsub 204) as no hits and drops hits that are not objects', async () => {
+      const { client, provider } = createProvider();
+      client.findAmlCase.mockResolvedValueOnce(undefined);
+
+      expect(
+        (await provider.readVerificationDetail(settings, 'applicant-1')).screeningHits,
+      ).toEqual([]);
+
+      client.findAmlCase.mockResolvedValueOnce({ hits: [{ listName: 'PEP' }, 'noise', null] });
+
+      expect(
+        (await provider.readVerificationDetail(settings, 'applicant-1')).screeningHits,
+      ).toEqual([{ listName: 'PEP' }]);
     });
 
     it('lets a failing read reject the whole detail', async () => {

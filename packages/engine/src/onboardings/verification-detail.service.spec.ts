@@ -21,17 +21,7 @@ describe('VerificationDetailService', () => {
   const key: ConsumerApiKey = { keyId: 'key-1', organizationId: 'org-1', name: 'Back end' };
   const callOrder: string[] = [];
   const detail: VerificationDetail = {
-    identity: {
-      firstName: 'Jane',
-      middleName: null,
-      lastName: 'Doe',
-      dateOfBirth: '1990-01-31',
-      placeOfBirth: null,
-      country: 'POL',
-      nationality: 'POL',
-      gender: null,
-    },
-    documents: [],
+    applicant: { id: 'applicant-1', info: { firstName: 'Jane', lastName: 'Doe' } },
     images: [],
     screeningHits: [{ listName: 'PEP' }],
   };
@@ -136,7 +126,7 @@ describe('VerificationDetailService', () => {
       expect(readVerificationDetail).toHaveBeenCalledWith('applicant-1');
       expect(result).toMatchObject({
         connectorId: 'sumsub_kyc',
-        identity: detail.identity,
+        applicant: detail.applicant,
         screeningHits: [{ listName: 'PEP' }],
       });
       expect(Number.isNaN(Date.parse(result.readAt))).toBe(false);

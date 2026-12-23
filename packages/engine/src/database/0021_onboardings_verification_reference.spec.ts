@@ -34,6 +34,17 @@ describe('0021_onboardings_verification_reference', () => {
     );
   });
 
+  it('backfills the reference of every park carrying one, after the column exists', async () => {
+    const statements = await runMigration('up');
+    const backfill =
+      "UPDATE onboardings SET verification_reference = jsonb_build_object( 'connectorId', pending_connector->'connectorId', 'providerReference', pending_connector->'providerReference') WHERE pending_connector ? 'providerReference'";
+
+    expect(statements).toContain(backfill);
+    expect(statements.indexOf(backfill)).toBeGreaterThan(
+      statements.indexOf('ALTER TABLE onboardings ADD COLUMN verification_reference JSONB'),
+    );
+  });
+
   it('drops the column on down', async () => {
     expect(await runMigration('down')).toContain(
       'ALTER TABLE onboardings DROP COLUMN verification_reference',

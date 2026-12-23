@@ -146,7 +146,7 @@ The body is the uploaded file, not JSON. The content type is the one the engine 
 
 ## Read the provider's verification detail
 
-`GET /v1/onboardings/{id}/verification-detail` answers what the identity provider holds about the person: identity fields, identity documents, the list of document images and any screening hits. The engine reads it from the provider on each call and keeps none of it, so the answer is current and is never cached. It works after the engine dropped its local record, because only a pointer to the provider's check is kept.
+`GET /v1/onboardings/{id}/verification-detail` answers what the identity provider holds about the person: identity fields, identity documents, the list of document images and any screening hits, in the provider's own form. The engine reads it from the provider on each call and keeps none of it, so the answer is current and is never cached. It works after the engine dropped its local record, because only a pointer to the provider's check is kept.
 
 ```bash
 $ curl -i http://localhost:3000/v1/onboardings/01a279ec-082e-70de-9954-78fb258f56b1/verification-detail \
@@ -160,37 +160,36 @@ Content-Type: application/json; charset=utf-8
 {
   "connectorId": "sumsub_kyc",
   "readAt": "2026-12-18T08:53:06.069Z",
-  "identity": {
-    "firstName": "Zofia",
-    "middleName": null,
-    "lastName": "Kowalczyk-Fixture",
-    "dateOfBirth": "1990-04-12",
-    "placeOfBirth": null,
-    "country": "POL",
-    "nationality": "POL",
-    "gender": "F"
-  },
-  "documents": [
-    {
-      "type": "PASSPORT",
-      "country": "POL",
-      "number": "ZZ9990001",
+  "applicant": {
+    "id": "65f0c0ffee0000000000a001",
+    "info": {
       "firstName": "Zofia",
       "lastName": "Kowalczyk-Fixture",
-      "dateOfBirth": "1990-04-12",
-      "issuedDate": "2022-01-10",
-      "validUntil": "2032-01-09"
+      "dob": "1990-04-12",
+      "country": "POL",
+      "nationality": "POL",
+      "gender": "F",
+      "idDocs": [
+        {
+          "idDocType": "PASSPORT",
+          "country": "POL",
+          "number": "ZZ9990001",
+          "firstName": "Zofia",
+          "lastName": "Kowalczyk-Fixture",
+          "dob": "1990-04-12",
+          "issuedDate": "2022-01-10",
+          "validUntil": "2032-01-09"
+        }
+      ]
     }
-  ],
+  },
   "images": [
     {
-      "imageId": "1234567890",
-      "documentType": "PASSPORT",
-      "documentSide": "FRONT_SIDE",
-      "country": "POL",
-      "fileName": "passport-front.png",
-      "fileType": "png",
-      "addedAt": "2026-12-01 09:30:00"
+      "id": "1234567890",
+      "idDocDef": { "idDocType": "PASSPORT", "idDocSubType": "FRONT_SIDE", "country": "POL" },
+      "fileMetadata": { "fileName": "passport-front.png", "fileType": "png" },
+      "addedDate": "2026-12-01 09:30:00",
+      "deactivated": false
     }
   ],
   "screeningHits": [{ "name": "Fixture Screening Hit", "listType": "PEP" }]
@@ -199,14 +198,15 @@ Content-Type: application/json; charset=utf-8
 
 The example comes from the committed end-to-end test `consumer-verification-detail.e2e-spec.ts`, run against the real engine with a fake Sumsub. The values are fixtures, and `readAt` is the time of the read.
 
-| Field           | Meaning                                                                                                                                                                    |
-| --------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `connectorId`   | The connector that ran the check.                                                                                                                                          |
-| `readAt`        | When the engine read the provider.                                                                                                                                         |
-| `identity`      | The person as the provider holds them. A field the provider does not hold is `null`.                                                                                       |
-| `documents`     | The identity documents the provider read.                                                                                                                                  |
-| `images`        | The images the provider holds, as metadata only. Use `imageId` to fetch one. `fileType` is the file format as the provider reports it, e.g. `jpeg`; it is not a MIME type. |
-| `screeningHits` | The provider's screening hits, in the provider's own shape, so the fields differ by provider. Empty when there are none.                                                   |
+`applicant`, `images` and `screeningHits` are passed on exactly as the provider answers, so their fields are the provider's and are documented by the provider, not by the engine. `connectorId` tells you which provider's form you are reading. A common form across providers is not offered yet.
+
+| Field           | Meaning                                                                                                                                                                                                 |
+| --------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `connectorId`   | The connector that ran the check. It names the provider, and so the form of the three fields below.                                                                                                     |
+| `readAt`        | When the engine read the provider.                                                                                                                                                                      |
+| `applicant`     | The provider's record of the person, identity fields and documents included. For `sumsub_kyc` it is Sumsub's applicant (`GET /resources/applicants/{applicantId}/one`); the verified data is in `info`. |
+| `images`        | The provider's description of each current image, as metadata only. For `sumsub_kyc` they are Sumsub's applicant resources that are not deactivated, and `id` is the `imageId` to fetch one by.         |
+| `screeningHits` | The provider's screening hits. For `sumsub_kyc`, the `hits` of Sumsub's AML case. Empty when there are none.                                                                                            |
 
 Only the Sumsub connector supports this read today. A check opened by another connector answers `404 VERIFICATION_DETAIL_NOT_FOUND`.
 
@@ -214,7 +214,7 @@ The check on a company is not available yet. It waits for the company-verificati
 
 ### Fetch an image
 
-Take an `imageId` from `images` and request it with the same key:
+Take an image's id from `images` (for `sumsub_kyc`, its `id`) and request it with the same key:
 
 ```bash
 $ curl -i http://localhost:3000/v1/onboardings/01a279ec-082e-70de-9954-78fb258f56b1/verification-detail/images/1234567890 \

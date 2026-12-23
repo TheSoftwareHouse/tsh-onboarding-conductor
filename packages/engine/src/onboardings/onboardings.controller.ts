@@ -463,9 +463,9 @@ export class OnboardingsController {
     summary: "Read the provider's verification detail of an onboarding",
     description:
       'The identity fields, documents, document images and screening hits the identity provider ' +
-      'holds for the person, read from the provider on this call. The engine stores none of it, ' +
-      "and the answer is never cached. The read is audited under the key's label before the " +
-      'provider is called.',
+      "holds for the person, in the provider's own form and read from the provider on this call; " +
+      '`connectorId` names the provider. The engine stores none of it, and the answer is never ' +
+      "cached. The read is audited under the key's label before the provider is called.",
   })
   @OnboardingIdParam()
   @ApiOkResponse({

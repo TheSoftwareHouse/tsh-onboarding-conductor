@@ -496,17 +496,7 @@ describe('KycConnector', () => {
 
   describe('verification detail', () => {
     const DETAIL = {
-      identity: {
-        firstName: 'Jan',
-        middleName: null,
-        lastName: 'Kowalski',
-        dateOfBirth: '1990-01-01',
-        placeOfBirth: null,
-        country: 'PL',
-        nationality: 'PL',
-        gender: null,
-      },
-      documents: [],
+      applicant: { id: 'reference-1', info: { firstName: 'Jan', lastName: 'Kowalski' } },
       images: [],
       screeningHits: [],
     };

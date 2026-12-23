@@ -55,7 +55,6 @@ import {
   type SumsubScreeningHit,
 } from './sumsub-outcome';
 import { buildSumsubQuestionnaireBody } from './sumsub-questionnaire';
-import { mapSumsubVerificationDetail } from './sumsub-verification-detail';
 
 /**
  * The configured Sumsub level does not exist on the tenant. Thrown before any side-effecting
@@ -281,7 +280,7 @@ export class SumsubKycProvider implements KycProvider<SumsubCallbackEvent> {
       return { kind: 'pending' };
     }
 
-    const [verifiedInfo, amlCase] = await Promise.all([
+    const [applicant, amlCase] = await Promise.all([
       this.sumsubClient.findApplicant(credentials, event.providerReference),
       this.sumsubClient.findAmlCase(credentials, event.providerReference),
     ]);
@@ -307,7 +306,7 @@ export class SumsubKycProvider implements KycProvider<SumsubCallbackEvent> {
       failedDocSet: failed?.docSet,
       moderationComment: status.reviewResult?.moderationComment,
       buttonIds: status.reviewResult?.buttonIds,
-      verifiedInfo,
+      verifiedInfo: applicant.info,
     });
 
     this.logUnresolvedScreening(event, verdict, screeningHits);
@@ -332,13 +331,21 @@ export class SumsubKycProvider implements KycProvider<SumsubCallbackEvent> {
     providerReference: string,
   ): Promise<VerificationDetail> {
     const credentials = this.readCredentials(settings);
-    const [info, resources, amlCase] = await Promise.all([
+    const [applicant, resources, amlCase] = await Promise.all([
       this.sumsubClient.findApplicant(credentials, providerReference),
       this.sumsubClient.findImageResources(credentials, providerReference),
       this.sumsubClient.findAmlCase(credentials, providerReference),
     ]);
 
-    return mapSumsubVerificationDetail({ info, resources, amlCase });
+    // Passed through as Sumsub holds them. Deactivated images are left out because the image
+    // route will not serve them; `undefined` (Sumsub's `204`, no case) reads as no hits.
+    return {
+      applicant,
+      images: resources.filter((resource) => resource.deactivated !== true),
+      screeningHits: (amlCase?.hits ?? []).filter(
+        (hit): hit is Readonly<Record<string, unknown>> => typeof hit === 'object' && hit !== null,
+      ),
+    };
   }
 
   /**

@@ -475,6 +475,29 @@ describe('SumsubClient', () => {
     debugSpy.mockRestore();
   });
 
+  describe('findApplicant', () => {
+    it('signs GET .../one and returns the whole applicant as Sumsub answers it', async () => {
+      const client = new SumsubClient(createConfigService());
+      const applicant = { id: 'applicant-1', review: { reviewStatus: 'completed' }, info: {} };
+      fetchMock.mockResolvedValueOnce(
+        createResponse({ status: 200, bodyText: JSON.stringify(applicant) }),
+      );
+
+      await expect(client.findApplicant(credentials(), 'applicant-1')).resolves.toEqual(applicant);
+
+      const [url, init] = fetchMock.mock.calls[0] as FetchCallArgs;
+      expect(url).toBe(`${BASE_URL}/resources/applicants/applicant-1/one`);
+      expect(init.method).toBe('GET');
+    });
+
+    it('answers an empty applicant for a body that is not an object', async () => {
+      const client = new SumsubClient(createConfigService());
+      fetchMock.mockResolvedValueOnce(createResponse({ status: 200, bodyText: '[]' }));
+
+      await expect(client.findApplicant(credentials(), 'applicant-1')).resolves.toEqual({});
+    });
+  });
+
   describe('findImageResources', () => {
     it('signs GET .../metadata/resources and returns the items that carry an id', async () => {
       const client = new SumsubClient(createConfigService());

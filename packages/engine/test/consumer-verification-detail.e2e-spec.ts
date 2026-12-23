@@ -197,7 +197,7 @@ describe('Consumer verification detail behind an organization API key (e2e)', ()
     sumsub.setDown(false);
   });
 
-  it('reads the identity, documents, images and screening hits from the provider (AC1)', async () => {
+  it("reads the applicant, images and screening hits in the provider's own form (AC1, AC7)", async () => {
     sumsub.requests.length = 0;
 
     const response = await readDetail(withReference)(keyA.key).expect(200);
@@ -205,10 +205,23 @@ describe('Consumer verification detail behind an organization API key (e2e)', ()
     expect(response.body).toMatchObject({
       connectorId: CONNECTOR_ID,
       readAt: expect.any(String),
-      identity: { firstName: 'Zofia', lastName: FAKE_SUMSUB_LAST_NAME, dateOfBirth: '1990-04-12' },
-      documents: [{ type: 'PASSPORT', number: FAKE_SUMSUB_DOCUMENT_NUMBER }],
-      images: [{ imageId: FAKE_SUMSUB_IMAGE_ID, documentType: 'PASSPORT', fileType: 'png' }],
-      screeningHits: [{ name: FAKE_SUMSUB_SCREENING_HIT_NAME }],
+      applicant: {
+        id: FAKE_SUMSUB_APPLICANT_ID,
+        info: {
+          firstName: 'Zofia',
+          lastName: FAKE_SUMSUB_LAST_NAME,
+          dob: '1990-04-12',
+          idDocs: [{ idDocType: 'PASSPORT', number: FAKE_SUMSUB_DOCUMENT_NUMBER }],
+        },
+      },
+      images: [
+        {
+          id: FAKE_SUMSUB_IMAGE_ID,
+          idDocDef: { idDocType: 'PASSPORT' },
+          fileMetadata: { fileType: 'png' },
+        },
+      ],
+      screeningHits: [{ name: FAKE_SUMSUB_SCREENING_HIT_NAME, listType: 'PEP' }],
     });
     expect(sumsub.requests).toEqual(
       expect.arrayContaining([

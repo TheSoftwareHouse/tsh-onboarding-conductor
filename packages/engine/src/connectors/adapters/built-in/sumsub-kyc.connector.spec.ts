@@ -146,7 +146,9 @@ const createDeps = () => {
       reviewStatus: 'completed',
       reviewResult: { reviewAnswer: 'GREEN' },
     }),
-    findApplicant: jest.fn().mockResolvedValue({ lastName: 'Kowalski', dob: '1990-01-01' }),
+    findApplicant: jest
+      .fn()
+      .mockResolvedValue({ info: { lastName: 'Kowalski', dob: '1990-01-01' } }),
     findAmlCase: jest.fn().mockResolvedValue({ hits: [] }),
     findRequiredIdDocsStatus: jest.fn().mockResolvedValue({}),
     resetStep: jest.fn().mockResolvedValue(undefined),
@@ -811,8 +813,10 @@ describe('SumsubKycConnector.mapCallbackResult', () => {
         reviewResult: { reviewAnswer: 'YELLOW' },
       });
       deps.sumsubClient.findApplicant.mockResolvedValue({
-        lastName: 'SomeoneElseEntirely',
-        dob: '1990-01-01',
+        info: {
+          lastName: 'SomeoneElseEntirely',
+          dob: '1990-01-01',
+        },
       });
       const connector = createConnector(deps);
 
@@ -838,15 +842,17 @@ describe('SumsubKycConnector.mapCallbackResult', () => {
         },
       });
       deps.sumsubClient.findApplicant.mockResolvedValue({
-        lastName: 'Kowalski',
-        dob: '1990-01-01',
-        idDocs: [
-          {
-            number: 'AB1234567',
-            mrzLine1: 'P<POLKOWALSKI<<JAN<<<<<<<<<<<<<<<<<<<<<<<<<',
-            mrzLine2: 'AB1234567POL9001014M3001014<<<<<<<<<<<<<<08',
-          },
-        ],
+        info: {
+          lastName: 'Kowalski',
+          dob: '1990-01-01',
+          idDocs: [
+            {
+              number: 'AB1234567',
+              mrzLine1: 'P<POLKOWALSKI<<JAN<<<<<<<<<<<<<<<<<<<<<<<<<',
+              mrzLine2: 'AB1234567POL9001014M3001014<<<<<<<<<<<<<<08',
+            },
+          ],
+        },
       });
       const connector = createConnector(deps);
 
@@ -958,8 +964,10 @@ describe('SumsubKycConnector.mapCallbackResult', () => {
       const logSpy = jest.spyOn(Logger.prototype, 'log').mockImplementation(() => undefined);
       const deps = createDeps();
       deps.sumsubClient.findApplicant.mockResolvedValue({
-        lastName: 'SomeoneElseEntirely',
-        dob: '1990-01-01',
+        info: {
+          lastName: 'SomeoneElseEntirely',
+          dob: '1990-01-01',
+        },
       });
       const connector = createConnector(deps);
 
