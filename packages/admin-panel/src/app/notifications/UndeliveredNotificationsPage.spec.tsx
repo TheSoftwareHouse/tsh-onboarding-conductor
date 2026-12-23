@@ -147,7 +147,7 @@ describe('UndeliveredNotificationsPage', () => {
     await waitFor(() =>
       expect(mockedErrorToast).toHaveBeenCalledWith(
         'Notification not delivered',
-        'The receiver did not accept it.',
+        'It stays on the list.',
       ),
     );
     expect(screen.getByText('evt-1')).toBeInTheDocument();

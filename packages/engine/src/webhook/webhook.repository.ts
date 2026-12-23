@@ -325,6 +325,33 @@ export class WebhookRepository {
     return WebhookOutboxEntity.createFromRaw(this.normalizeClaimedRaw(result.raw));
   }
 
+  /**
+   * Returns a resend whose signing failed to `ERROR` and gives its attempt back: nothing was sent,
+   * so a key problem on our side must not count as the receiver failing. Like `markResendFailed`,
+   * it schedules no retry.
+   */
+  async releaseResendClaimAfterSigningFailure(
+    manager: EntityManager,
+    id: string,
+  ): Promise<WebhookOutboxEntity | null> {
+    const result = await manager
+      .getRepository(WebhookOutboxEntity)
+      .createQueryBuilder()
+      .update(WebhookOutboxEntity)
+      .set({
+        status: WebhookOutboxStatus.ERROR,
+        attempts: () => 'attempts - 1',
+        sendingStartedAt: null,
+        nextDeliveryAt: null,
+      })
+      .where('id = :id', { id })
+      .andWhere('status = :status', { status: WebhookOutboxStatus.SENDING })
+      .returning('*')
+      .execute();
+
+    return WebhookOutboxEntity.createFromRaw(this.normalizeClaimedRaw(result.raw));
+  }
+
   /** `ERROR` rows, newest attempt first; every organization when `organizationId` is `null`. */
   async findUndeliveredPage(
     manager: EntityManager,

@@ -569,6 +569,33 @@ describe('WebhookRepository', () => {
     expect(failed).toEqual(expect.objectContaining({ status: WebhookOutboxStatus.ERROR }));
   });
 
+  it('returns a resend whose signing failed to ERROR, gives its attempt back and schedules no retry', async () => {
+    const harness = createHarness();
+    (harness.queryBuilderMock.execute as jest.Mock).mockResolvedValueOnce({
+      raw: [{ id: 'outbox-1', status: WebhookOutboxStatus.ERROR, attempts: 5 }],
+    });
+
+    const released = await harness.sut.releaseResendClaimAfterSigningFailure(
+      harness.manager,
+      'outbox-1',
+    );
+
+    expect(harness.queryBuilderMock.set).toHaveBeenCalledWith({
+      status: WebhookOutboxStatus.ERROR,
+      attempts: expect.any(Function),
+      sendingStartedAt: null,
+      nextDeliveryAt: null,
+    });
+    const { attempts } = (harness.queryBuilderMock.set as jest.Mock).mock.calls[0][0] as {
+      attempts: () => string;
+    };
+    expect(attempts()).toBe('attempts - 1');
+    expect(harness.queryBuilderMock.andWhere).toHaveBeenCalledWith('status = :status', {
+      status: WebhookOutboxStatus.SENDING,
+    });
+    expect(released).toEqual(expect.objectContaining({ status: WebhookOutboxStatus.ERROR }));
+  });
+
   it('finds an undelivered row by event id, scoped to an organization when given one', async () => {
     const harness = createHarness();
     const row = Object.assign(new WebhookOutboxEntity(), { id: 'outbox-1' });

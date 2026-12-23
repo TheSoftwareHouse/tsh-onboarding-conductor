@@ -89,7 +89,7 @@ The request makes one attempt and waits for your endpoint's answer. The attempt 
 `delivered` tells you how the attempt went:
 
 - `true`: your endpoint answered `2xx`. The notification leaves the list.
-- `false`: your endpoint answered anything else, or did not answer. The request itself still succeeds, so the status is `200`:
+- `false`: your endpoint answered anything else or did not answer, or the Conductor could not sign the notification and sent nothing. The request itself still succeeds, so the status is `200`:
 
 ```json
 {

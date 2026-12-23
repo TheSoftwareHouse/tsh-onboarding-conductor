@@ -27,7 +27,7 @@ export function UndeliveredNotificationsTable({
         if (result.delivered) {
           showSuccessToast('Notification delivered');
         } else {
-          showErrorToast('Notification not delivered', 'The receiver did not accept it.');
+          showErrorToast('Notification not delivered', 'It stays on the list.');
         }
       },
       onError: (error) => showErrorToast('Notification not resent', error.message),

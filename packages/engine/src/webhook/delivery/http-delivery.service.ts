@@ -93,8 +93,9 @@ export class HttpDeliveryService {
 
   /**
    * One signed attempt at an undelivered (`ERROR`) notification. Never re-enters automatic retry:
-   * a failed attempt returns the row to `ERROR` with nothing scheduled. Returns `null` when the
-   * claim is lost (another resend won, or the row is no longer `ERROR`).
+   * a failed attempt returns the row to `ERROR` with nothing scheduled. A signing failure sent
+   * nothing, so it is audited as `signing` and its attempt is given back, as on a first delivery.
+   * Returns `null` when the claim is lost (another resend won, or the row is no longer `ERROR`).
    */
   async resend(entry: WebhookOutboxEntity): Promise<ResendOutcome | null> {
     const claimedEntry = await this.dataSource.transaction(async (manager) => {
@@ -130,9 +131,17 @@ export class HttpDeliveryService {
 
     try {
       await this.deliverHttp(claimedEntry);
-    } catch {
+    } catch (error) {
+      const reason: DeliveryFailureReason =
+        error instanceof WebhookSigningFailedError ? 'signing' : 'delivery_failed';
       const failedEntry = await this.dataSource.transaction(async (manager) => {
-        const failed = await this.webhookRepository.markResendFailed(manager, claimedEntry.id);
+        const failed =
+          reason === 'signing'
+            ? await this.webhookRepository.releaseResendClaimAfterSigningFailure(
+                manager,
+                claimedEntry.id,
+              )
+            : await this.webhookRepository.markResendFailed(manager, claimedEntry.id);
         if (failed) {
           await this.auditService?.logWebhook(manager, {
             action: 'webhook.outbound_delivery_failed',
@@ -141,7 +150,7 @@ export class HttpDeliveryService {
             metadata: {
               ...context,
               status: failed.status.toLowerCase(),
-              reason: 'delivery_failed',
+              reason,
             },
           });
         }

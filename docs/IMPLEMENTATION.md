@@ -2944,7 +2944,10 @@ list.
 the unchanged `deliverHttp`, so it carries the same `webhook-id`, a fresh `webhook-timestamp` and a
 new signature. Success takes the `markDelivered` path. Failure calls `markResendFailed`
 (`SENDING → ERROR`, `next_delivery_at = null`), not `finalizeFailedClaimFromSending`, which would
-return a row with `attempts < max_attempts` to automatic retry. The outcome is returned, not thrown:
+return a row with `attempts < max_attempts` to automatic retry. A signing failure sent nothing, so,
+as on a first delivery, it is audited with `reason: 'signing'` and
+`releaseResendClaimAfterSigningFailure` returns the row to `ERROR` with the attempt given back
+(`attempts - 1`), again with nothing scheduled. The outcome is returned, not thrown:
 a failed delivery is a normal answer to a resend request. The per-attempt
 `webhook.outbound_delivery_*` audit rows are kept.
 
